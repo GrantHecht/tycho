@@ -905,6 +905,122 @@ TEST(Level2Provider, ARereadAfterARelayReflectsTheFreshLayoutNotAFreedSnapshot) 
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// The program's own published stream against the one this view restates.
+///////////////////////////////////////////////////////////////////////////////
+
+namespace {
+
+/// Expands a per-domain partition-offsets table into the per-slot partition
+/// tag of every slot in that domain's block, written into @p out at the
+/// block's own slot positions.
+void l2_provider_expand_offsets(const hven::solvers::ClaimBlock &block,
+                                Eigen::Ref<const Eigen::VectorXi> offsets, Eigen::VectorXi &out) {
+    ASSERT_GE(offsets.size(), 2);
+    ASSERT_EQ(offsets[0], 0);
+    ASSERT_EQ(offsets[offsets.size() - 1], block.count_);
+    for (int p = 0; p + 1 < offsets.size(); p++) {
+        ASSERT_LE(offsets[p], offsets[p + 1]);
+        for (int s = offsets[p]; s < offsets[p + 1]; s++) {
+            out[block.start_ + s] = p;
+        }
+    }
+}
+
+/// Asserts that everything the view publishes equals what the program
+/// publishes, slot for slot, and that the program's offsets tables say the
+/// same thing the view's per-slot partition map says.
+void l2_provider_expect_same_stream(TranscribedAggregate &view, const NonLinearProgram &host) {
+    const Eigen::VectorXi view_rows = view.kkt_claim_rows();
+    const Eigen::VectorXi view_cols = view.kkt_claim_cols();
+    const Eigen::VectorXi view_gradient = view.objective_gradient_claim_rows();
+    const Eigen::VectorXi view_partitions = view.kkt_claim_partitions();
+
+    const Eigen::VectorXi host_rows = host.kkt_claim_rows();
+    const Eigen::VectorXi host_cols = host.kkt_claim_cols();
+    const Eigen::VectorXi host_gradient = host.objective_gradient_claim_rows();
+
+    ASSERT_EQ(host_rows.size(), view_rows.size());
+    ASSERT_EQ(host_cols.size(), view_cols.size());
+    ASSERT_EQ(host_gradient.size(), view_gradient.size());
+    ASSERT_GT(view_rows.size(), 0);
+    EXPECT_TRUE(host_rows == view_rows);
+    EXPECT_TRUE(host_cols == view_cols);
+    EXPECT_TRUE(host_gradient == view_gradient);
+
+    EXPECT_EQ(host.hessian_claims(), view.hessian_claims());
+    EXPECT_EQ(host.equality_jacobian_claims(), view.equality_jacobian_claims());
+    EXPECT_EQ(host.inequality_jacobian_claims(), view.inequality_jacobian_claims());
+
+    Eigen::VectorXi expanded = Eigen::VectorXi::Constant(view_partitions.size(), -1);
+    l2_provider_expand_offsets(host.hessian_claims(), host.hessian_claim_partition_offsets(),
+                               expanded);
+    l2_provider_expand_offsets(host.equality_jacobian_claims(),
+                               host.equality_jacobian_claim_partition_offsets(), expanded);
+    l2_provider_expand_offsets(host.inequality_jacobian_claims(),
+                               host.inequality_jacobian_claim_partition_offsets(), expanded);
+    EXPECT_TRUE(expanded == view_partitions);
+}
+
+} // namespace
+
+// The program now restates its laid slots into the claim convention at lay
+// time and publishes views of them. Before this view stops restating the
+// stream itself, the two statements are compared slot for slot on every shape
+// the suite lays: one partition, several partitions, a host with a variable
+// eliminated, a host with its bounds relaxed instead, and a host re-laid by a
+// partition renegotiation.
+TEST(Level2Provider, TheProgramPublishesTheStreamThisViewRestates) {
+    {
+        SCOPED_TRACE("one partition");
+        L2ProviderFixture fixture;
+        l2_provider_expect_same_stream(fixture.provider(), *fixture.prob_.nlp_);
+    }
+    {
+        SCOPED_TRACE("several partitions");
+        OptimizationProblem prob;
+        l2_provider_build_wide(prob, 4);
+        prob.transcribe();
+        ASSERT_GT(prob.provider_->declaration().partition_count_, 1);
+        l2_provider_expect_same_stream(*prob.provider_, *prob.nlp_);
+    }
+    {
+        SCOPED_TRACE("a variable eliminated");
+        OptimizationProblem prob;
+        l2_provider_build(prob);
+        prob.add_variable_bound(2, 1.25, 1.25);
+        prob.transcribe();
+        ASSERT_TRUE(prob.nlp_->configure_variable_treatment(
+            hven::solvers::FixedVariableTreatments::MakeParameter, 0.0));
+        ASSERT_TRUE(prob.nlp_->is_reduced());
+        l2_provider_expect_same_stream(*prob.provider_, *prob.nlp_);
+    }
+    {
+        SCOPED_TRACE("bounds relaxed");
+        OptimizationProblem prob;
+        l2_provider_build(prob);
+        prob.add_variable_bound(2, 1.25, 1.25);
+        prob.transcribe();
+        // RelaxBounds keeps every variable and touches no row, so it never
+        // rebuilds the KKT/RHS structures and the call reports no change --
+        // documented at NonLinearProgram::configure_variable_treatment's
+        // declaration, and covered on a bare NLP by
+        // NlpVarBoundsReduction.RelaxBoundsRecordsATwoSidedPairAroundTheFixedValue.
+        ASSERT_FALSE(prob.nlp_->configure_variable_treatment(
+            hven::solvers::FixedVariableTreatments::RelaxBounds, 1.0e-8));
+        ASSERT_FALSE(prob.nlp_->is_reduced());
+        l2_provider_expect_same_stream(*prob.provider_, *prob.nlp_);
+    }
+    {
+        SCOPED_TRACE("re-laid by a renegotiation");
+        auto host = l2_provider_relay_host(1);
+        TranscribedAggregate view(host);
+        l2_provider_expect_same_stream(view, *host);
+        ASSERT_GT(view.negotiate_partition_count(4), 1);
+        l2_provider_expect_same_stream(view, *host);
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
 // A declaration whose equality pieces share a constraint row.
 ///////////////////////////////////////////////////////////////////////////////
 
