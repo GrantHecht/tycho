@@ -912,12 +912,17 @@ namespace {
 
 /// Expands a per-domain partition-offsets table into the per-slot partition
 /// tag of every slot in that domain's block, written into @p out at the
-/// block's own slot positions.
+/// block's own slot positions. The table is one entry longer than the
+/// adopted partition count @p adopted, and the block must lie inside the
+/// view's slot range.
 void l2_provider_expand_offsets(const hven::solvers::ClaimBlock &block,
-                                Eigen::Ref<const Eigen::VectorXi> offsets, Eigen::VectorXi &out) {
-    ASSERT_GE(offsets.size(), 2);
+                                Eigen::Ref<const Eigen::VectorXi> offsets, Eigen::VectorXi &out,
+                                int adopted) {
+    ASSERT_EQ(offsets.size(), adopted + 1);
     ASSERT_EQ(offsets[0], 0);
     ASSERT_EQ(offsets[offsets.size() - 1], block.count_);
+    ASSERT_GE(block.start_, 0);
+    ASSERT_LE(block.start_ + block.count_, out.size());
     for (int p = 0; p + 1 < offsets.size(); p++) {
         ASSERT_LE(offsets[p], offsets[p + 1]);
         for (int s = offsets[p]; s < offsets[p + 1]; s++) {
@@ -947,17 +952,19 @@ void l2_provider_expect_same_stream(TranscribedAggregate &view, const NonLinearP
     EXPECT_TRUE(host_cols == view_cols);
     EXPECT_TRUE(host_gradient == view_gradient);
 
-    EXPECT_EQ(host.hessian_claims(), view.hessian_claims());
-    EXPECT_EQ(host.equality_jacobian_claims(), view.equality_jacobian_claims());
-    EXPECT_EQ(host.inequality_jacobian_claims(), view.inequality_jacobian_claims());
+    ASSERT_EQ(host.hessian_claims(), view.hessian_claims());
+    ASSERT_EQ(host.equality_jacobian_claims(), view.equality_jacobian_claims());
+    ASSERT_EQ(host.inequality_jacobian_claims(), view.inequality_jacobian_claims());
 
+    const int adopted = view.declaration().partition_count_;
     Eigen::VectorXi expanded = Eigen::VectorXi::Constant(view_partitions.size(), -1);
     l2_provider_expand_offsets(host.hessian_claims(), host.hessian_claim_partition_offsets(),
-                               expanded);
+                               expanded, adopted);
     l2_provider_expand_offsets(host.equality_jacobian_claims(),
-                               host.equality_jacobian_claim_partition_offsets(), expanded);
+                               host.equality_jacobian_claim_partition_offsets(), expanded, adopted);
     l2_provider_expand_offsets(host.inequality_jacobian_claims(),
-                               host.inequality_jacobian_claim_partition_offsets(), expanded);
+                               host.inequality_jacobian_claim_partition_offsets(), expanded,
+                               adopted);
     EXPECT_TRUE(expanded == view_partitions);
 }
 
@@ -1000,12 +1007,9 @@ TEST(Level2Provider, TheProgramPublishesTheStreamThisViewRestates) {
         l2_provider_build(prob);
         prob.add_variable_bound(2, 1.25, 1.25);
         prob.transcribe();
-        // RelaxBounds keeps every variable and touches no row, so it never
-        // rebuilds the KKT/RHS structures and the call reports no change --
-        // documented at NonLinearProgram::configure_variable_treatment's
-        // declaration, and covered on a bare NLP by
-        // NlpVarBoundsReduction.RelaxBoundsRecordsATwoSidedPairAroundTheFixedValue.
-        ASSERT_FALSE(prob.nlp_->configure_variable_treatment(
+        // The return value says whether the structures were rebuilt, which is
+        // not what this comparison is about; the shape guard below is.
+        static_cast<void>(prob.nlp_->configure_variable_treatment(
             hven::solvers::FixedVariableTreatments::RelaxBounds, 1.0e-8));
         ASSERT_FALSE(prob.nlp_->is_reduced());
         l2_provider_expect_same_stream(*prob.provider_, *prob.nlp_);
