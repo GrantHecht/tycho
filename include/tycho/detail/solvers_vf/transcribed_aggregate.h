@@ -5,20 +5,15 @@
 // The transcribed problem, published as a claim-stream-bearing model provider.
 //
 // A transcription declares pieces and lays them out on the solver program that
-// runs them. That program publishes a declaration and evaluation entries, which
-// is everything a consumer needs in order to ASK for a fill against a
-// destination the program itself laid. It does not publish WHERE each fill
-// lands, and a consumer that wants to lay a destination OF ITS OWN -- a
-// sequential-quadratic driver, an engine-independent scorer -- needs that
-// second half: the per-slot coordinates, and the per-domain slot ranges.
-//
-// This class is that second half. It reads the layout the program produced and
-// restates it in the coordinate convention the claim-stream contract fixes:
-// the square assembled space, n + me + mi on a side, laid
+// runs them. That program lays its claim slots, restates them into the claim
+// convention -- the square assembled space, n + me + mi on a side, laid
 // [primal | equality rows | inequality rows], with the Lagrangian Hessian on
 // the upper triangle, an equality Jacobian claim at (n + r, c) and an
-// inequality Jacobian claim at (n + me + r, c). No slack block and no solver
-// coefficients: those are a consumer's own storage and a consumer's own step.
+// inequality Jacobian claim at (n + me + r, c), no slack block -- and publishes
+// views of the result. This class is that program seen through the provider
+// interface: it forwards the views, the declaration, the epochs and the
+// candidate evaluations, and adds nothing of its own beyond the assembled
+// dimension and the per-domain partition offsets.
 //
 // WHY IT WRAPS THE PROGRAM RATHER THAN REPLACING IT. The interior-point engine
 // consumes the transcribed problem through that program, and the program binds
@@ -30,7 +25,6 @@
 #pragma once
 
 #include <memory>
-#include <stdexcept>
 
 #include <Eigen/Core>
 
@@ -45,12 +39,12 @@ namespace tycho::solvers {
 ///        lays it.
 ///
 /// STREAM SHAPE. The program claims serially, one partition at a time in
-/// partition-index order, and never from a worker thread. This view keeps that
-/// order and groups it: the Lagrangian Hessian's slots first, then the equality
-/// Jacobian's, then the inequality Jacobian's, each one contiguous run, and
-/// within a run the program's own serial partition-index order. The stream is
-/// therefore a pure function of the declaration and the adopted partition
-/// count, and a consumer may address it as three runs.
+/// partition-index order, and never from a worker thread. The published stream
+/// keeps that order and groups it: the Lagrangian Hessian's slots first, then
+/// the equality Jacobian's, then the inequality Jacobian's, each one contiguous
+/// run, partition-major within a run. The stream is therefore a pure function
+/// of the declaration and the adopted partition count, and a consumer may
+/// address it as three runs.
 ///
 /// WHAT A SLOT MEANS. One slot per stored matrix element one piece will sum
 /// into -- not one slot per distinct coordinate. Two pieces contributing to one
@@ -59,53 +53,31 @@ namespace tycho::solvers {
 /// this stream therefore maps slots onto coordinates rather than assuming the
 /// map is injective.
 ///
-/// FIXED-VARIABLE TREATMENTS DO NOT MOVE THE STREAM. A treatment that
-/// ELIMINATES variables re-lays the program in a narrower space: the surviving
-/// coordinates are renumbered and an eliminated one names no entry at all. That
-/// is the engine's own reduction, not declaration data -- the declaration is
-/// the same pieces over the same variables whichever treatment is configured --
-/// and this surface is stated in declared identities. So the stream read at the
-/// last un-eliminated layout is what stays published across such a re-lay, and
-/// the claims a consumer reads are the same under every treatment that leaves
-/// the declaration alone. A treatment that CHANGES the declaration (an internal
-/// equality row per fixed variable) does move the stream, and correctly so.
-///
-/// VIEW VALIDITY. Everything published here describes the program's structures
-/// as last laid. A re-lay replaces them and moves the structure epoch; this
-/// view re-reads the program whenever the epoch it was built against has moved,
-/// except across the elimination above, where it keeps what it has.
-///
-/// WHEN THE STREAM IS STATED. Reading the program's layout and stating it in
-/// the claim convention are two steps, and only the first happens at
-/// construction: the laid coordinates are copied, and the copy is turned into
-/// the published stream the first time an accessor asks for it. A transcribed
-/// problem that is only ever solved never asks -- the interior-point engine
-/// evaluates through the program -- so the restatement is not paid for in the
-/// common case, and the surface is unchanged either way.
-///
-/// One consequence is visible: a refusal about the layout's own consistency --
-/// a claimed slack row, a negative coordinate in a layout reporting no
-/// elimination, an objective-gradient row outside the declared variables --
-/// comes from the first accessor rather than from the constructor. All three
-/// say the program's layout disagrees with its own flags, which a sound
-/// program cannot do. The refusal that IS about how this view is built --
-/// building one over a program whose treatment has already eliminated
-/// variables -- stays at construction, where it can still name the mistake.
+/// VIEW VALIDITY. Every array returned here is the program's own storage, and
+/// it is valid until the program's claim-stream epoch moves. That epoch moves
+/// when the stream is rebuilt or dropped, and NOT on a re-lay that leaves the
+/// declared claim structure standing: a fixed-variable treatment that
+/// eliminates variables re-lays the program in a narrower space, and the
+/// program keeps the declaration-space stream it published before, so a view
+/// held across that re-lay stays valid. On a rebuild the storage a stale view
+/// points at is superseded; on a DROP it is RELEASED, so the epoch read is
+/// mandatory, not advisory, across any operation that can drop. A program
+/// whose stream has been dropped -- re-laid while reduced AND with its
+/// declared claim structure changed -- refuses from every stream accessor, in
+/// its own words, until the next lay it can describe in declaration space
+/// (a treatment that eliminates nothing, for instance) republishes it. A
+/// program nothing has laid yet publishes nothing, and refuses the same way
+/// until a lay happens. The assembled dimension is computed from the program's
+/// counts and never refuses.
 ///
 /// CONCURRENCY. The contract's posture applies unchanged -- one operation at a
 /// time, structural mutation included -- and this view adds no thread safety of
 /// its own.
 class TranscribedAggregate final : public hven::solvers::ClaimStreamSource {
   public:
-    /// @brief Builds the view over a laid program.
-    /// @param host the program the transcription laid; must be non-null, already
-    ///        laid out, and not yet reduced by a fixed-variable treatment --
-    ///        a view is built from the transcription, which is where the
-    ///        declaration-space stream exists to be read.
-    /// @throws std::invalid_argument if @p host is null or if its treatment has
-    ///         eliminated variables. A layout that claims a coordinate this
-    ///         convention cannot state is refused by the first accessor
-    ///         instead -- see WHEN THE STREAM IS STATED above.
+    /// @brief Builds the view over a program.
+    /// @param host the program the transcription laid; must be non-null.
+    /// @throws std::invalid_argument if @p host is null.
     explicit TranscribedAggregate(std::shared_ptr<NonLinearProgram> host);
 
     /// @brief The program this view publishes.
@@ -120,17 +92,23 @@ class TranscribedAggregate final : public hven::solvers::ClaimStreamSource {
     ///        adopted.
     ///
     /// Adopting a count RE-LAYS the program, which resets the location table
-    /// every scatter addresses. A consumer bound to the program's KKT
-    /// destination is re-analysed against the new layout on its next solve.
+    /// every scatter addresses and republishes the claim stream. A consumer
+    /// bound to the program's KKT destination is re-analysed against the new
+    /// layout on its next solve.
     ///
     /// @param requested the partition count the caller wants.
     /// @return the adopted count.
     /// @throws std::invalid_argument if @p requested is below 1, or if the
     ///         program's fixed-variable treatment has eliminated variables --
-    ///         negotiating would re-lay the program into a shape this
-    ///         declaration-space view cannot state, so the refusal is raised
-    ///         before the host is touched. Negotiate partitions before
-    ///         configuring a fixed-variable treatment, or re-transcribe.
+    ///         re-laying a reduced program into a different claim structure
+    ///         would leave it with no declaration-space stream to publish, so
+    ///         the refusal is raised before the host is touched. Negotiate
+    ///         partitions before configuring a fixed-variable treatment, or
+    ///         switch to a treatment that eliminates nothing first. The
+    ///         forwarded re-lay may itself refuse: std::invalid_argument when
+    ///         the laid slots cannot be restated into the claim convention,
+    ///         std::logic_error when a piece's claim count is not additive in
+    ///         its Jacobian and Hessian flags.
     int negotiate_partition_count(int requested) override;
 
     /// @brief The program's evaluation thread budget.
@@ -151,9 +129,15 @@ class TranscribedAggregate final : public hven::solvers::ClaimStreamSource {
         return this->host_->model_structure_key();
     }
 
-    /// @brief The program's structure epoch, which is the one a re-lay moves.
+    /// @brief The program's structure epoch, which every re-lay moves.
     hven::solvers::StructureEpoch structure_epoch() const override {
         return this->host_->structure_epoch();
+    }
+
+    /// @brief The program's claim-stream epoch, which only a rebuild or a drop
+    ///        of the published stream moves.
+    hven::solvers::StructureEpoch claim_stream_epoch() const override {
+        return this->host_->claim_stream_epoch();
     }
 
     /// @brief The program's capabilities, unchanged: this view adds no
@@ -190,11 +174,21 @@ class TranscribedAggregate final : public hven::solvers::ClaimStreamSource {
     /// @brief Claim slot to row of the objective-gradient arena.
     Eigen::Ref<const Eigen::VectorXi> objective_gradient_claim_rows() const override;
 
-    /// @brief The partition each KKT claim slot belongs to, in claim order.
+    /// @brief Where each partition's run sits inside the Hessian claim block:
+    ///        entries [p] .. [p + 1], relative to the block's start, one more
+    ///        entry than there are partitions.
     ///
-    /// Not part of the claim-stream contract. Published because exclusivity is
-    /// a property of this map and a check needs to be able to read it.
-    Eigen::Ref<const Eigen::VectorXi> kkt_claim_partitions() const;
+    /// Not part of the claim-stream contract. Published because each domain's
+    /// run is partition-major, so this table is the whole per-slot partition
+    /// attribution in O(partitions) rather than O(slots), and a consumer that
+    /// walks partitions can read it.
+    Eigen::Ref<const Eigen::VectorXi> hessian_claim_partition_offsets() const;
+
+    /// @brief The same table for the equality Jacobian claim block.
+    Eigen::Ref<const Eigen::VectorXi> equality_jacobian_claim_partition_offsets() const;
+
+    /// @brief The same table for the inequality Jacobian claim block.
+    Eigen::Ref<const Eigen::VectorXi> inequality_jacobian_claim_partition_offsets() const;
 
   protected:
     /// @brief Refuses an assembly against a caller's own destination.
@@ -227,109 +221,7 @@ class TranscribedAggregate final : public hven::solvers::ClaimStreamSource {
                                              hven::solvers::CandidateFirstOrder out) override;
 
   private:
-    /// @brief The declared shape a published stream was read at.
-    ///
-    /// What tells a re-lay that changed the DECLARATION from one that only
-    /// changed the engine's own reduction. Compared only on the second kind, to
-    /// decide whether the stream on hand still describes the declaration.
-    struct DeclaredShape {
-        int primal_vars_ = 0;
-        int equality_rows_ = 0;
-        int inequality_rows_ = 0;
-        int partition_count_ = 0;
-        int internal_rows_ = 0;
-        int claim_slots_ = 0;
-
-        friend bool operator==(const DeclaredShape &, const DeclaredShape &) = default;
-    };
-
-    static DeclaredShape shape_of(const NonLinearProgram &host);
-
-    /// @brief The program's laid coordinates, copied out while they still name
-    ///        declared identities, and the dimensions the restatement needs.
-    ///
-    /// WHY THERE IS A COPY AT ALL. The published stream is a permutation of
-    /// these arrays, and it is built on FIRST ACCESS rather than at lay:
-    /// nothing on tycho's own solve path reads the stream -- the interior-point
-    /// engine evaluates through the program -- so in every workflow the library
-    /// runs today the restatement is a pass over the whole layout that nobody
-    /// looks at. Deferring it is only safe while the layout it would be built
-    /// from still exists, and a fixed-variable treatment that eliminates
-    /// variables re-lays the program in a narrower space in which the
-    /// declaration-space coordinates are simply gone. So they are taken here,
-    /// at the point the surface promises to have read them, and the
-    /// restatement waits for someone to ask.
-    ///
-    /// The four runs share one buffer, allocated without zero-filling and then
-    /// overwritten in full, so a snapshot is one allocation and four copies of
-    /// memory the layout has just written.
-    ///
-    /// DELETABLE. This exists only because the stream is restated into arrays
-    /// of this class's own. The path that lets a consumer read the program's
-    /// coordinates in place removes the reason for it, and with it this struct,
-    /// the two routines below that use it, and the freshness flag beside them.
-    struct LaidSnapshot {
-        std::unique_ptr<int[]> data_;
-        int slots_ = 0;
-        int gradient_slots_ = 0;
-        int primal_ = 0;
-        int slack_ = 0;
-        int equality_rows_ = 0;
-
-        const int *rows() const { return this->data_.get(); }
-        const int *cols() const { return this->data_.get() + this->slots_; }
-        const int *partitions() const { return this->data_.get() + 2 * this->slots_; }
-        const int *gradient_rows() const { return this->data_.get() + 3 * this->slots_; }
-    };
-
-    /// @brief Brings the published stream up to date with the program's layout.
-    ///
-    /// What every accessor calls, and the only thing they do besides returning
-    /// what it left: re-read the layout if the program was re-laid, then state
-    /// it as the claim stream if that has not been done yet.
-    void publish() const;
-
-    /// @brief Re-reads the program's layout if the epoch it was read at moved.
-    void refresh_if_relaid() const;
-
-    /// @brief Copies the program's laid coordinates out, without restating them.
-    ///
-    /// The one place the declared-space rule is enforced: every entry that
-    /// takes a layout comes through here, and a program whose treatment has
-    /// eliminated variables is refused rather than copied in its narrower
-    /// space. The refusals that are about the layout's own consistency are made
-    /// where the coordinates are read, in materialize_stream().
-    ///
-    /// @throws std::invalid_argument if the program has variables eliminated.
-    void snapshot_layout() const;
-
-    /// @brief States the snapshot as the published claim stream, once.
-    ///
-    /// Does nothing if the stream on hand was built from the snapshot on hand.
-    ///
-    /// @throws std::invalid_argument if the layout claims a slack row, if it
-    ///         claims a negative coordinate while reporting no elimination, if
-    ///         an objective-gradient slot names a row outside the declared
-    ///         variables, or if the three domain runs do not cover its claim
-    ///         slots.
-    void materialize_stream() const;
-
     std::shared_ptr<NonLinearProgram> host_;
-
-    mutable hven::solvers::StructureEpoch read_at_epoch_{};
-    mutable DeclaredShape read_at_shape_{};
-
-    mutable LaidSnapshot laid_;
-    mutable bool stream_current_ = false;
-
-    mutable Eigen::VectorXi claim_rows_;
-    mutable Eigen::VectorXi claim_cols_;
-    mutable Eigen::VectorXi claim_partitions_;
-    mutable Eigen::VectorXi objective_gradient_rows_;
-    mutable hven::solvers::ClaimBlock hessian_{};
-    mutable hven::solvers::ClaimBlock equality_jacobian_{};
-    mutable hven::solvers::ClaimBlock inequality_jacobian_{};
-    mutable int kkt_dimension_ = 0;
 };
 
 } // namespace tycho::solvers

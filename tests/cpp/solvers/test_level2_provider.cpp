@@ -165,93 +165,6 @@ ConstraintFunction l2_provider_row_piece(int applications, int row) {
     return ConstraintFunction(GenericFunction<-1, -1>(args.squared_norm() - 1.0), vindex, cindex);
 }
 
-/// A way to corrupt a laid program so its own arrays disagree with its own
-/// flags -- a claimed slack row, a negative coordinate where nothing is
-/// eliminated, or a gradient row outside the declared variables -- none of
-/// which a sound layout can produce, and none of which is reachable through
-/// any public entry of the transcription or the treatment. What every one of
-/// these tests uses is the same pattern the shared-row tests already use to
-/// exercise a program's internals directly: writing through the program's own
-/// (public) members after a legitimate lay, rather than through any API that
-/// would refuse the write. The corruptor returns the exact message the first
-/// accessor is expected to refuse with.
-struct L2ProviderLayoutViolation {
-    std::string name_;
-    std::function<std::string(NonLinearProgram &)> corrupt_;
-};
-
-std::vector<L2ProviderLayoutViolation> l2_provider_layout_violations() {
-    return {
-        {"a claimed slack row",
-         [](NonLinearProgram &host) {
-             // A row between the primal block and the equality block is a slack
-             // row; the assembled space the claim stream is stated in has no
-             // slack block, so no sound layout claims one.
-             host.kkt_coeff_rows_[0] = host.primal_vars_;
-             return "TranscribedAggregate: the layout claims KKT row " +
-                    std::to_string(host.primal_vars_) +
-                    ", which is a slack row; the claim stream is stated in a space with no "
-                    "slack block";
-         }},
-        {"a negative coordinate where nothing is eliminated",
-         [](NonLinearProgram &host) {
-             // A negative row is how a REDUCED layout records an eliminated
-             // coordinate. This layout reports no elimination at all, so one
-             // here is the layout and the reduction flag disagreeing.
-             const int col = host.kkt_coeff_cols_[0];
-             host.kkt_coeff_rows_[0] = -1;
-             return "TranscribedAggregate: claim slot 0 names coordinate (-1, " +
-                    std::to_string(col) +
-                    ") in a layout that reports no eliminated variables; a negative "
-                    "coordinate is how the layout records an elimination, and its domain "
-                    "cannot be told from the row band";
-         }},
-        {"a gradient row outside the declared variables",
-         [](NonLinearProgram &host) {
-             host.rhs_coeff_rows_[host.pgx_data_start_] = host.primal_vars_;
-             return "TranscribedAggregate: objective-gradient claim slot 0 names row " +
-                    std::to_string(host.primal_vars_) + ", outside the " +
-                    std::to_string(host.primal_vars_) + " declared variables";
-         }},
-    };
-}
-
-/// A transcribed, un-bound problem with one violation from the list above
-/// applied to it, and its expected first-access refusal.
-struct L2ProviderCorruptedFixture {
-    OptimizationProblem prob_;
-    std::string expected_message_;
-
-    explicit L2ProviderCorruptedFixture(const L2ProviderLayoutViolation &violation) {
-        l2_provider_build(prob_);
-        prob_.transcribe();
-        NonLinearProgram &host = *prob_.nlp_;
-        this->expected_message_ = violation.corrupt_(host);
-    }
-};
-
-/// Every accessor that publishes the claim stream, named for a failure
-/// message, and how to call it while discarding what it returns. This is the
-/// accessor set the claim-stream contract publishes -- every one of them
-/// funnels through the same publish() -> materialize_stream() path.
-std::vector<std::pair<std::string, std::function<void(TranscribedAggregate &)>>>
-l2_provider_stream_accessors() {
-    return {
-        {"kkt_dimension", [](TranscribedAggregate &p) { static_cast<void>(p.kkt_dimension()); }},
-        {"kkt_claim_rows", [](TranscribedAggregate &p) { static_cast<void>(p.kkt_claim_rows()); }},
-        {"kkt_claim_cols", [](TranscribedAggregate &p) { static_cast<void>(p.kkt_claim_cols()); }},
-        {"kkt_claim_partitions",
-         [](TranscribedAggregate &p) { static_cast<void>(p.kkt_claim_partitions()); }},
-        {"hessian_claims", [](TranscribedAggregate &p) { static_cast<void>(p.hessian_claims()); }},
-        {"equality_jacobian_claims",
-         [](TranscribedAggregate &p) { static_cast<void>(p.equality_jacobian_claims()); }},
-        {"inequality_jacobian_claims",
-         [](TranscribedAggregate &p) { static_cast<void>(p.inequality_jacobian_claims()); }},
-        {"objective_gradient_claim_rows",
-         [](TranscribedAggregate &p) { static_cast<void>(p.objective_gradient_claim_rows()); }},
-    };
-}
-
 constexpr int kL2ProviderRelayApplications = 600;
 
 /// A declaration wide enough to adopt more than one partition (the layout
@@ -411,51 +324,44 @@ TEST(Level2Provider, EveryClaimNamesACoordinateOfItsOwnDomain) {
     }
 }
 
-// Every claim slot belongs to exactly one partition, and the slots of one
-// partition are contiguous within each domain run: the stream is issued
-// serially, one partition at a time, in partition-index order.
-//
-// This is the disjointness that holds of a transcribed problem, and it is a
-// property of SLOTS. It is deliberately not stated of COORDINATES: several
-// pieces contributing to one matrix entry hold several slots naming it, which
-// is how overlapping pieces compose, and the layout marks the contested columns
-// so their writers serialize.
-TEST(Level2Provider, EachClaimSlotBelongsToExactlyOnePartitionInIndexOrder) {
+// Each domain's run is partition-major, and the program says where each
+// partition's run sits inside it as a table of offsets, num_partitions + 1
+// long. The table starts at zero, never decreases, and ends at the block's
+// own count; and on a layout wide enough to adopt several partitions more
+// than one of them is non-empty, so the ordering assertion is not vacuous.
+TEST(Level2Provider, EachDomainsPartitionOffsetsPartitionItsClaimBlock) {
     OptimizationProblem prob;
     l2_provider_build_wide(prob, 4);
     prob.transcribe();
     TranscribedAggregate &provider = *prob.provider_;
 
     const int adopted = provider.declaration().partition_count_;
-    // The pin is about MULTI-partition order, so the fixture has to reach more
-    // than one partition or the body below asserts nothing.
     ASSERT_GT(adopted, 1);
 
-    const Eigen::VectorXi partitions = provider.kkt_claim_partitions();
-    ASSERT_EQ(partitions.size(), provider.kkt_claim_rows().size());
-
-    const std::vector<hven::solvers::ClaimBlock> runs = {provider.hessian_claims(),
-                                                         provider.equality_jacobian_claims(),
-                                                         provider.inequality_jacobian_claims()};
-    std::set<int> occupied;
-    for (const auto &run : runs) {
-        int previous = -1;
-        for (int slot = run.start_; slot < run.start_ + run.count_; slot++) {
-            const int partition = partitions[slot];
-            EXPECT_GE(partition, 0);
-            EXPECT_LT(partition, adopted);
-            // Partition-INDEX order, asserted as such: the tag never decreases
-            // along a run, so 2, 0, 1 fails here rather than passing a
-            // never-revisited test.
-            EXPECT_GE(partition, previous);
-            previous = partition;
-            occupied.insert(partition);
+    const std::vector<std::pair<hven::solvers::ClaimBlock, Eigen::VectorXi>> domains = {
+        {provider.hessian_claims(), provider.hessian_claim_partition_offsets()},
+        {provider.equality_jacobian_claims(), provider.equality_jacobian_claim_partition_offsets()},
+        {provider.inequality_jacobian_claims(),
+         provider.inequality_jacobian_claim_partition_offsets()},
+    };
+    for (const auto &[block, offsets] : domains) {
+        ASSERT_EQ(offsets.size(), adopted + 1);
+        EXPECT_EQ(offsets[0], 0);
+        EXPECT_EQ(offsets[adopted], block.count_);
+        for (int p = 0; p < adopted; p++) {
+            EXPECT_LE(offsets[p], offsets[p + 1]);
         }
     }
 
-    // And the spread is real: an all-claims-in-one-partition layout would make
-    // the ordering assertion above vacuous even at an adopted count above one.
-    EXPECT_GT(occupied.size(), 1u);
+    // The spread is real on the domain the fixture spreads: the equality
+    // pieces are applied once per group, so their run occupies more than one
+    // partition. The other two domains live in group 0 and may sit in one.
+    const Eigen::VectorXi equality = provider.equality_jacobian_claim_partition_offsets();
+    int non_empty = 0;
+    for (int p = 0; p < adopted; p++) {
+        non_empty += int(equality[p + 1] > equality[p]);
+    }
+    EXPECT_GT(non_empty, 1);
 }
 
 // The whole point of the declaration being a value: two constructions of the
@@ -488,6 +394,42 @@ TEST(Level2Provider, TwoConstructionsOfOneProblemLayTheSameStream) {
     EXPECT_TRUE(a_grad == b_grad);
 }
 
+// The view publishes the program's storage, not a copy of it: every array
+// the contract returns is the program's own arena, at the same address, and
+// the domain blocks are the program's. What makes this a no-copy path.
+//
+// Address equality is asserted between the view and the program at the same
+// instant, within one claim-stream epoch. It witnesses that the view forwards;
+// it is not a claim that an address survives an epoch, which the contract
+// disclaims -- a rebuild may republish the same storage or different storage.
+TEST(Level2Provider, TheViewPublishesTheProgramsStorageNotACopy) {
+    OptimizationProblem prob;
+    l2_provider_build_wide(prob, 4);
+    prob.transcribe();
+    TranscribedAggregate &view = *prob.provider_;
+    const NonLinearProgram &host = *prob.nlp_;
+
+    const auto same_storage = [](Eigen::Ref<const Eigen::VectorXi> a,
+                                 Eigen::Ref<const Eigen::VectorXi> b) {
+        return a.size() == b.size() && a.data() == b.data();
+    };
+    EXPECT_TRUE(same_storage(view.kkt_claim_rows(), host.kkt_claim_rows()));
+    EXPECT_TRUE(same_storage(view.kkt_claim_cols(), host.kkt_claim_cols()));
+    EXPECT_TRUE(
+        same_storage(view.objective_gradient_claim_rows(), host.objective_gradient_claim_rows()));
+    EXPECT_TRUE(same_storage(view.hessian_claim_partition_offsets(),
+                             host.hessian_claim_partition_offsets()));
+    EXPECT_TRUE(same_storage(view.equality_jacobian_claim_partition_offsets(),
+                             host.equality_jacobian_claim_partition_offsets()));
+    EXPECT_TRUE(same_storage(view.inequality_jacobian_claim_partition_offsets(),
+                             host.inequality_jacobian_claim_partition_offsets()));
+    EXPECT_EQ(view.hessian_claims(), host.hessian_claims());
+    EXPECT_EQ(view.equality_jacobian_claims(), host.equality_jacobian_claims());
+    EXPECT_EQ(view.inequality_jacobian_claims(), host.inequality_jacobian_claims());
+    EXPECT_TRUE(view.claim_stream_epoch() == host.claim_stream_epoch());
+    EXPECT_EQ(view.kkt_dimension(), host.primal_vars_ + host.equal_cons_ + host.inequal_cons_);
+}
+
 // The objective-gradient arena's claims name declared variables, one slot per
 // row a piece will sum into.
 TEST(Level2Provider, TheObjectiveGradientClaimsNameDeclaredVariables) {
@@ -500,71 +442,6 @@ TEST(Level2Provider, TheObjectiveGradientClaimsNameDeclaredVariables) {
     for (int slot = 0; slot < rows.size(); slot++) {
         EXPECT_GE(rows[slot], -1);
         EXPECT_LT(rows[slot], primal);
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-// The claim stream is stated lazily, on first access.
-///////////////////////////////////////////////////////////////////////////////
-
-// Reading a layout's coordinates and stating them as the claim stream are two
-// separate steps: the first happens at construction, the second the first
-// time an accessor asks. A refusal about the LAYOUT'S OWN CONSISTENCY -- a
-// claimed slack row, a negative coordinate in a layout reporting no
-// elimination, a gradient row outside the declared variables -- belongs to the
-// second step, so it fires there and not at construction, even though the
-// corrupted data was already on hand when the object was built.
-TEST(Level2Provider, AnInternalConsistencyRefusalFiresOnFirstAccessNotAtConstruction) {
-    for (const auto &violation : l2_provider_layout_violations()) {
-        SCOPED_TRACE(violation.name_);
-        L2ProviderCorruptedFixture fixture(violation);
-
-        // Construction copies the corrupted layout out without restating it, so
-        // it succeeds -- this inconsistency is not one construction checks.
-        ASSERT_NO_THROW({
-            TranscribedAggregate probe(fixture.prob_.nlp_);
-            static_cast<void>(probe);
-        });
-
-        // The first accessor restates the copy, and that is where the refusal
-        // fires, in exactly the words materialize_stream throws it in.
-        TranscribedAggregate view(fixture.prob_.nlp_);
-        bool refused = false;
-        try {
-            view.kkt_claim_rows();
-        } catch (const std::invalid_argument &refusal) {
-            refused = true;
-            EXPECT_EQ(std::string(refusal.what()), fixture.expected_message_);
-        }
-        EXPECT_TRUE(refused);
-    }
-}
-
-// The refusal is the same no matter which accessor happens to trigger the
-// first access: kkt_dimension, both claim-coordinate accessors, the
-// partition map, all three domain-block accessors and the objective-gradient
-// accessor all funnel through the one publish() -> materialize_stream() path,
-// so an inconsistent layout is refused in the same words regardless of which
-// one a consumer calls first.
-TEST(Level2Provider, TheFirstAccessRefusalIsIdenticalFromEveryAccessor) {
-    const auto accessors = l2_provider_stream_accessors();
-    for (const auto &violation : l2_provider_layout_violations()) {
-        SCOPED_TRACE(violation.name_);
-        for (const auto &[accessor_name, call] : accessors) {
-            SCOPED_TRACE(accessor_name);
-
-            L2ProviderCorruptedFixture fixture(violation);
-            TranscribedAggregate view(fixture.prob_.nlp_);
-
-            bool refused = false;
-            try {
-                call(view);
-            } catch (const std::invalid_argument &refusal) {
-                refused = true;
-                EXPECT_EQ(std::string(refusal.what()), fixture.expected_message_);
-            }
-            EXPECT_TRUE(refused);
-        }
     }
 }
 
@@ -671,11 +548,14 @@ TEST(Level2Provider, AnEliminatingTreatmentDoesNotMoveTheClaimStream) {
     const auto equality_before = provider.equality_jacobian_claims();
     const auto inequality_before = provider.inequality_jacobian_claims();
     const auto epoch_before = provider.structure_epoch();
+    const auto claim_epoch_before = provider.claim_stream_epoch();
 
     ASSERT_TRUE(prob.nlp_->configure_variable_treatment(
         hven::solvers::FixedVariableTreatments::MakeParameter, 0.0));
     ASSERT_TRUE(prob.nlp_->is_reduced());
     EXPECT_FALSE(provider.structure_epoch() == epoch_before);
+    // The structures were re-laid; the published stream was not.
+    EXPECT_TRUE(provider.claim_stream_epoch() == claim_epoch_before);
 
     const Eigen::VectorXi rows_after = provider.kkt_claim_rows();
     const Eigen::VectorXi cols_after = provider.kkt_claim_cols();
@@ -819,49 +699,36 @@ TEST(Level2Provider, NegotiatingIsServedWhileNoConsumerIsBound) {
     EXPECT_GT(provider.kkt_claim_rows().size(), 0);
 }
 
-// The claim stream is stated on first access and, once stated, the snapshot it
-// was built from is released -- so a read that materializes it is followed by
-// nothing that could serve a second read from the same snapshot. Re-laying
-// afterward (on the branch that takes a fresh snapshot rather than keeping one,
-// i.e. a program with no variables eliminated) has to install that fresh
-// snapshot correctly behind the freed one, and a second read has to come from
-// it: the fresh layout, not stale data left over from the read the release
-// already discarded.
-TEST(Level2Provider, ARereadAfterARelayReflectsTheFreshLayoutNotAFreedSnapshot) {
+// Re-laying by a partition renegotiation moves the structure epoch and the
+// claim-stream epoch, and a read afterward comes from the fresh layout: the
+// same coordinates as a set (the declaration did not change), spread over
+// more than one partition now (the adopted count did).
+TEST(Level2Provider, ARereadAfterARelayReflectsTheFreshLayout) {
     auto host = l2_provider_relay_host(1);
     ASSERT_EQ(host->num_partitions_, 1);
 
     TranscribedAggregate provider(host);
     const auto epoch_before = provider.structure_epoch();
+    const auto claim_epoch_before = provider.claim_stream_epoch();
 
-    // First read: materializes the stream (and, since the buffer-release fix,
-    // frees the snapshot it was built from). At one adopted partition, every
-    // claim belongs to partition 0.
     const Eigen::VectorXi rows_before = provider.kkt_claim_rows();
     const Eigen::VectorXi cols_before = provider.kkt_claim_cols();
-    const Eigen::VectorXi partitions_before = provider.kkt_claim_partitions();
     ASSERT_GT(rows_before.size(), 0);
-    for (int slot = 0; slot < partitions_before.size(); slot++) {
-        EXPECT_EQ(partitions_before[slot], 0);
+    {
+        const Eigen::VectorXi offsets = provider.equality_jacobian_claim_partition_offsets();
+        ASSERT_EQ(offsets.size(), 2);
+        EXPECT_EQ(offsets[1], provider.equality_jacobian_claims().count_);
     }
 
-    // Re-lay, on the branch that takes a fresh snapshot: negotiating a
-    // partition count always re-lays the program, moving the structure epoch.
     const int adopted = provider.negotiate_partition_count(4);
     ASSERT_GT(adopted, 1);
     EXPECT_FALSE(provider.structure_epoch() == epoch_before);
+    EXPECT_FALSE(provider.claim_stream_epoch() == claim_epoch_before);
 
-    // Second read: has to come from the fresh snapshot the re-lay took, not
-    // from the buffer the first read already freed.
     const Eigen::VectorXi rows_after = provider.kkt_claim_rows();
     const Eigen::VectorXi cols_after = provider.kkt_claim_cols();
-    const Eigen::VectorXi partitions_after = provider.kkt_claim_partitions();
     ASSERT_EQ(rows_after.size(), rows_before.size());
-    ASSERT_EQ(partitions_after.size(), partitions_before.size());
 
-    // Same coordinates as a set -- the declaration did not change, only the
-    // adopted partition count did -- compared sorted, since the re-lay is free
-    // to reorder slots by the new partition assignment.
     std::vector<std::pair<int, int>> coords_before;
     std::vector<std::pair<int, int>> coords_after;
     coords_before.reserve(static_cast<std::size_t>(rows_before.size()));
@@ -874,153 +741,20 @@ TEST(Level2Provider, ARereadAfterARelayReflectsTheFreshLayoutNotAFreedSnapshot) 
     std::sort(coords_after.begin(), coords_after.end());
     EXPECT_EQ(coords_before, coords_after);
 
-    // And the fresh layout is genuinely spread across more than one partition,
-    // in partition-index order within each domain run -- which a stale read of
-    // the freed first buffer (all partition 0) could not have produced.
-    const std::vector<hven::solvers::ClaimBlock> runs = {provider.hessian_claims(),
-                                                         provider.equality_jacobian_claims(),
-                                                         provider.inequality_jacobian_claims()};
-    std::set<int> occupied;
-    for (const auto &run : runs) {
-        int previous = -1;
-        for (int slot = run.start_; slot < run.start_ + run.count_; slot++) {
-            const int partition = partitions_after[slot];
-            EXPECT_GE(partition, 0);
-            EXPECT_LT(partition, adopted);
-            EXPECT_GE(partition, previous);
-            previous = partition;
-            occupied.insert(partition);
-        }
+    const Eigen::VectorXi offsets = provider.equality_jacobian_claim_partition_offsets();
+    ASSERT_EQ(offsets.size(), adopted + 1);
+    int non_empty = 0;
+    for (int p = 0; p < adopted; p++) {
+        non_empty += int(offsets[p + 1] > offsets[p]);
     }
-    EXPECT_GT(occupied.size(), 1u);
+    EXPECT_GT(non_empty, 1);
 
-    // No coordinate is garbage left over from a freed buffer.
     const int dimension = provider.kkt_dimension();
     for (int slot = 0; slot < rows_after.size(); slot++) {
         EXPECT_GE(rows_after[slot], 0);
         EXPECT_LT(rows_after[slot], dimension);
         EXPECT_GE(cols_after[slot], 0);
         EXPECT_LT(cols_after[slot], dimension);
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-// The program's own published stream against the one this view restates.
-///////////////////////////////////////////////////////////////////////////////
-
-namespace {
-
-/// Expands a per-domain partition-offsets table into the per-slot partition
-/// tag of every slot in that domain's block, written into @p out at the
-/// block's own slot positions. The table is one entry longer than the
-/// adopted partition count @p adopted, and the block must lie inside the
-/// view's slot range.
-void l2_provider_expand_offsets(const hven::solvers::ClaimBlock &block,
-                                Eigen::Ref<const Eigen::VectorXi> offsets, Eigen::VectorXi &out,
-                                int adopted) {
-    ASSERT_EQ(offsets.size(), adopted + 1);
-    ASSERT_EQ(offsets[0], 0);
-    ASSERT_EQ(offsets[offsets.size() - 1], block.count_);
-    ASSERT_GE(block.start_, 0);
-    ASSERT_LE(block.start_ + block.count_, out.size());
-    for (int p = 0; p + 1 < offsets.size(); p++) {
-        ASSERT_LE(offsets[p], offsets[p + 1]);
-        for (int s = offsets[p]; s < offsets[p + 1]; s++) {
-            out[block.start_ + s] = p;
-        }
-    }
-}
-
-/// Asserts that everything the view publishes equals what the program
-/// publishes, slot for slot, and that the program's offsets tables say the
-/// same thing the view's per-slot partition map says.
-void l2_provider_expect_same_stream(TranscribedAggregate &view, const NonLinearProgram &host) {
-    const Eigen::VectorXi view_rows = view.kkt_claim_rows();
-    const Eigen::VectorXi view_cols = view.kkt_claim_cols();
-    const Eigen::VectorXi view_gradient = view.objective_gradient_claim_rows();
-    const Eigen::VectorXi view_partitions = view.kkt_claim_partitions();
-
-    const Eigen::VectorXi host_rows = host.kkt_claim_rows();
-    const Eigen::VectorXi host_cols = host.kkt_claim_cols();
-    const Eigen::VectorXi host_gradient = host.objective_gradient_claim_rows();
-
-    ASSERT_EQ(host_rows.size(), view_rows.size());
-    ASSERT_EQ(host_cols.size(), view_cols.size());
-    ASSERT_EQ(host_gradient.size(), view_gradient.size());
-    ASSERT_GT(view_rows.size(), 0);
-    EXPECT_TRUE(host_rows == view_rows);
-    EXPECT_TRUE(host_cols == view_cols);
-    EXPECT_TRUE(host_gradient == view_gradient);
-
-    ASSERT_EQ(host.hessian_claims(), view.hessian_claims());
-    ASSERT_EQ(host.equality_jacobian_claims(), view.equality_jacobian_claims());
-    ASSERT_EQ(host.inequality_jacobian_claims(), view.inequality_jacobian_claims());
-
-    const int adopted = view.declaration().partition_count_;
-    Eigen::VectorXi expanded = Eigen::VectorXi::Constant(view_partitions.size(), -1);
-    l2_provider_expand_offsets(host.hessian_claims(), host.hessian_claim_partition_offsets(),
-                               expanded, adopted);
-    l2_provider_expand_offsets(host.equality_jacobian_claims(),
-                               host.equality_jacobian_claim_partition_offsets(), expanded, adopted);
-    l2_provider_expand_offsets(host.inequality_jacobian_claims(),
-                               host.inequality_jacobian_claim_partition_offsets(), expanded,
-                               adopted);
-    EXPECT_TRUE(expanded == view_partitions);
-}
-
-} // namespace
-
-// The program now restates its laid slots into the claim convention at lay
-// time and publishes views of them. Before this view stops restating the
-// stream itself, the two statements are compared slot for slot on every shape
-// the suite lays: one partition, several partitions, a host with a variable
-// eliminated, a host with its bounds relaxed instead, and a host re-laid by a
-// partition renegotiation.
-TEST(Level2Provider, TheProgramPublishesTheStreamThisViewRestates) {
-    {
-        SCOPED_TRACE("one partition");
-        L2ProviderFixture fixture;
-        l2_provider_expect_same_stream(fixture.provider(), *fixture.prob_.nlp_);
-    }
-    {
-        SCOPED_TRACE("several partitions");
-        OptimizationProblem prob;
-        l2_provider_build_wide(prob, 4);
-        prob.transcribe();
-        ASSERT_GT(prob.provider_->declaration().partition_count_, 1);
-        l2_provider_expect_same_stream(*prob.provider_, *prob.nlp_);
-    }
-    {
-        SCOPED_TRACE("a variable eliminated");
-        OptimizationProblem prob;
-        l2_provider_build(prob);
-        prob.add_variable_bound(2, 1.25, 1.25);
-        prob.transcribe();
-        ASSERT_TRUE(prob.nlp_->configure_variable_treatment(
-            hven::solvers::FixedVariableTreatments::MakeParameter, 0.0));
-        ASSERT_TRUE(prob.nlp_->is_reduced());
-        l2_provider_expect_same_stream(*prob.provider_, *prob.nlp_);
-    }
-    {
-        SCOPED_TRACE("bounds relaxed");
-        OptimizationProblem prob;
-        l2_provider_build(prob);
-        prob.add_variable_bound(2, 1.25, 1.25);
-        prob.transcribe();
-        // The return value says whether the structures were rebuilt, which is
-        // not what this comparison is about; the shape guard below is.
-        static_cast<void>(prob.nlp_->configure_variable_treatment(
-            hven::solvers::FixedVariableTreatments::RelaxBounds, 1.0e-8));
-        ASSERT_FALSE(prob.nlp_->is_reduced());
-        l2_provider_expect_same_stream(*prob.provider_, *prob.nlp_);
-    }
-    {
-        SCOPED_TRACE("re-laid by a renegotiation");
-        auto host = l2_provider_relay_host(1);
-        TranscribedAggregate view(host);
-        l2_provider_expect_same_stream(view, *host);
-        ASSERT_GT(view.negotiate_partition_count(4), 1);
-        l2_provider_expect_same_stream(view, *host);
     }
 }
 
@@ -1154,54 +888,37 @@ TEST(Level2Provider, ASharedRowDeclarationLaysOnAHostThatCarriedAnInternalFixing
     EXPECT_EQ(host->declaration().equality_shared_row_overcount_, 2);
 }
 
-// The view reads a layout's coordinates and states them as DECLARED
-// identities, which it may do only while the two spaces are the same one. A
-// program whose treatment has already eliminated variables lays a narrower
-// space, so a view cannot be built over one: refused at construction, which is
-// the entry with no previously published stream to fall back on.
-//
-// Two shapes of the same case, because they fail differently without the
-// refusal. When the eliminated variable appears in a piece, its claims carry a
-// negative coordinate and the read trips the negative-coordinate refusal on the
-// way through -- so the refusal is only pinned by requiring it to be THIS one,
-// naming the elimination rather than a layout that reports none. When the
-// eliminated variable appears in no piece, nothing is negative and nothing is
-// out of band: the read runs to completion and publishes a stream whose columns
-// name the wrong declared variables, so there the refusal is pinned by there
-// being one at all.
-TEST(Level2Provider, AViewCannotBeBuiltOverAProgramWithVariablesEliminated) {
+// A treatment that eliminates variables re-lays the program in a narrower
+// space, and the program keeps the declaration-space stream it published
+// before. A view built afterward publishes that same stream: the one a view
+// built before the treatment reads, slot for slot.
+TEST(Level2Provider, AViewOverAReducedHostPublishesTheRetainedStream) {
     {
         OptimizationProblem prob;
         l2_provider_build(prob);
         // x2 is fixed, and it appears in the objective and the equality row.
         prob.add_variable_bound(2, 1.25, 1.25);
         prob.transcribe();
+        const Eigen::VectorXi rows_before = prob.provider_->kkt_claim_rows();
+        const Eigen::VectorXi gradient_before = prob.provider_->objective_gradient_claim_rows();
 
         ASSERT_TRUE(prob.nlp_->configure_variable_treatment(
             hven::solvers::FixedVariableTreatments::MakeParameter, 0.0));
         ASSERT_TRUE(prob.nlp_->is_reduced());
 
-        bool refused = false;
-        try {
-            TranscribedAggregate view(prob.nlp_);
-            (void)view;
-        } catch (const std::invalid_argument &refusal) {
-            refused = true;
-            EXPECT_NE(std::string(refusal.what()).find("has eliminated variables"),
-                      std::string::npos)
-                << "the refusal names something other than the elimination: " << refusal.what();
-        }
-        EXPECT_TRUE(refused);
-
-        // The view the transcription built is unaffected: it read its stream
-        // before the treatment ran, and keeps publishing it.
-        EXPECT_GT(prob.provider_->kkt_claim_rows().size(), 0);
+        TranscribedAggregate view(prob.nlp_);
+        const Eigen::VectorXi rows_after = view.kkt_claim_rows();
+        const Eigen::VectorXi gradient_after = view.objective_gradient_claim_rows();
+        ASSERT_EQ(rows_after.size(), rows_before.size());
+        EXPECT_TRUE(rows_after == rows_before);
+        ASSERT_EQ(gradient_after.size(), gradient_before.size());
+        EXPECT_TRUE(gradient_after == gradient_before);
+        EXPECT_EQ(view.hessian_claims(), prob.provider_->hessian_claims());
     }
 
     {
         // Four variables, of which the fixed one takes part in nothing, so its
-        // elimination leaves no negative coordinate anywhere in the layout --
-        // it only renumbers the variable declared after it.
+        // elimination only renumbers the variable declared after it.
         OptimizationProblem prob;
         prob.set_vars((Eigen::VectorXd(4) << 0.5, 1.5, 1.0, 2.0).finished());
         const Eigen::VectorXi used = (Eigen::VectorXi(3) << 0, 1, 3).finished();
@@ -1215,18 +932,99 @@ TEST(Level2Provider, AViewCannotBeBuiltOverAProgramWithVariablesEliminated) {
         }
         prob.add_variable_bound(2, 2.0, 2.0);
         prob.transcribe();
+        const Eigen::VectorXi cols_before = prob.provider_->kkt_claim_cols();
 
         ASSERT_TRUE(prob.nlp_->configure_variable_treatment(
             hven::solvers::FixedVariableTreatments::MakeParameter, 0.0));
         ASSERT_TRUE(prob.nlp_->is_reduced());
 
-        EXPECT_THROW(
-            {
-                TranscribedAggregate view(prob.nlp_);
-                (void)view;
-            },
-            std::invalid_argument);
+        TranscribedAggregate view(prob.nlp_);
+        const Eigen::VectorXi cols_after = view.kkt_claim_cols();
+        ASSERT_EQ(cols_after.size(), cols_before.size());
+        EXPECT_TRUE(cols_after == cols_before);
+        // Declaration space: variable 3 is still named as 3, not renumbered to 2.
+        EXPECT_TRUE((cols_after.array() == 3).any());
     }
+}
+
+// Re-laying a reduced host into a different declared claim structure leaves
+// the program with no declaration-space stream to publish, and it says so
+// from every stream accessor, in its own words. The claim-stream epoch moves
+// with the drop, so a consumer polling only the epoch learns that what it held
+// is gone. (The view's own negotiate_partition_count refuses before touching
+// such a host; this drives the program directly, which is the route that
+// drops the stream.) The fixture has to be wide enough to adopt more than one
+// partition: on the small fixture the adopted count stays 1, the claim
+// structure does not move, and the re-lay is elimination-only, which the
+// program retains rather than drops. The dimension accessor is not in the
+// list: it is computed from the program's own counts and never refuses.
+TEST(Level2Provider, AReducedAndRestructuredHostRefusesFromTheFirstAccessor) {
+    OptimizationProblem prob;
+    l2_provider_build_wide(prob, 1);
+    prob.add_variable_bound(2, 0.3, 0.3);
+    prob.transcribe();
+    TranscribedAggregate &provider = *prob.provider_;
+    ASSERT_GT(provider.kkt_claim_rows().size(), 0);
+
+    ASSERT_TRUE(prob.nlp_->configure_variable_treatment(
+        hven::solvers::FixedVariableTreatments::MakeParameter, 0.0));
+    ASSERT_TRUE(prob.nlp_->is_reduced());
+    const auto claim_epoch_before = provider.claim_stream_epoch();
+
+    ASSERT_GT(prob.nlp_->negotiate_partition_count(4), 1);
+    EXPECT_FALSE(provider.claim_stream_epoch() == claim_epoch_before);
+
+    const std::vector<std::pair<std::string, std::function<void()>>> accessors = {
+        {"kkt_claim_rows", [&] { static_cast<void>(provider.kkt_claim_rows()); }},
+        {"kkt_claim_cols", [&] { static_cast<void>(provider.kkt_claim_cols()); }},
+        {"objective_gradient_claim_rows",
+         [&] { static_cast<void>(provider.objective_gradient_claim_rows()); }},
+        {"hessian_claims", [&] { static_cast<void>(provider.hessian_claims()); }},
+        {"equality_jacobian_claims",
+         [&] { static_cast<void>(provider.equality_jacobian_claims()); }},
+        {"inequality_jacobian_claims",
+         [&] { static_cast<void>(provider.inequality_jacobian_claims()); }},
+        {"hessian_claim_partition_offsets",
+         [&] { static_cast<void>(provider.hessian_claim_partition_offsets()); }},
+        {"equality_jacobian_claim_partition_offsets",
+         [&] { static_cast<void>(provider.equality_jacobian_claim_partition_offsets()); }},
+        {"inequality_jacobian_claim_partition_offsets",
+         [&] { static_cast<void>(provider.inequality_jacobian_claim_partition_offsets()); }},
+    };
+    for (const auto &[name, call] : accessors) {
+        SCOPED_TRACE(name);
+        bool refused = false;
+        try {
+            call();
+        } catch (const std::invalid_argument &refusal) {
+            refused = true;
+            // The word the program uses for a DROP, as opposed to a lay whose
+            // restatement was refused outright; the same word the program's
+            // own suite pins.
+            EXPECT_NE(std::string(refusal.what()).find("eliminated"), std::string::npos)
+                << refusal.what();
+        }
+        EXPECT_TRUE(refused);
+    }
+    // The epoch read itself never refuses.
+    EXPECT_NO_THROW(static_cast<void>(provider.claim_stream_epoch()));
+}
+
+// A view may be built over a program nothing has laid yet; it publishes
+// nothing until a lay does, and its first stream accessor says so in the
+// program's words rather than handing out empty arrays.
+TEST(Level2Provider, AViewOverAnUnlaidProgramRefusesFromTheFirstAccessor) {
+    auto host = std::make_shared<NonLinearProgram>(1);
+    TranscribedAggregate view(host);
+    bool refused = false;
+    try {
+        static_cast<void>(view.kkt_claim_rows());
+    } catch (const std::invalid_argument &refusal) {
+        refused = true;
+        EXPECT_NE(std::string(refusal.what()).find("has not been laid"), std::string::npos)
+            << refusal.what();
+    }
+    EXPECT_TRUE(refused);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
