@@ -67,10 +67,15 @@ namespace tycho::solvers {
 /// its own words, until the next lay it can describe in declaration space
 /// (a treatment that eliminates nothing, for instance) republishes it. A
 /// program nothing has laid yet publishes nothing, and refuses the same way
-/// until a lay happens. A program whose lay was refused while restating its
-/// slots publishes nothing either, and refuses the same way until a lay
-/// succeeds. The assembled dimension is computed from the program's counts
-/// and never refuses.
+/// until a lay happens. A program whose FIRST lay was refused while restating
+/// its slots publishes nothing either, and refuses the same way until a lay
+/// succeeds; a later re-lay that is refused the same way leaves the earlier
+/// stream published under its unmoved epoch. The assembled dimension is
+/// computed from the program's counts and never refuses. It is read from the
+/// program's current declaration, so after a refused re-lay that changed the
+/// declared dimensions it describes the new declaration while the retained
+/// stream still describes the old one; the program reports that re-lay as not
+/// having happened, and the next step is a lay that succeeds.
 ///
 /// CONCURRENCY. The contract's posture applies unchanged -- one operation at a
 /// time, structural mutation included -- and this view adds no thread safety of
@@ -94,9 +99,10 @@ class TranscribedAggregate final : public hven::solvers::ClaimStreamSource {
     ///        adopted.
     ///
     /// Adopting a count RE-LAYS the program, which resets the location table
-    /// every scatter addresses and republishes the claim stream. A consumer
-    /// bound to the program's KKT destination is re-analysed against the new
-    /// layout on its next solve.
+    /// every scatter addresses; the claim stream is republished when the
+    /// adopted count changes the declared claim structure, and retained when
+    /// it does not. A consumer bound to the program's KKT destination is
+    /// re-analysed against the new layout on its next solve.
     ///
     /// @param requested the partition count the caller wants.
     /// @return the adopted count.
@@ -132,7 +138,7 @@ class TranscribedAggregate final : public hven::solvers::ClaimStreamSource {
         return this->host_->model_structure_key();
     }
 
-    /// @brief The program's structure epoch, which every re-lay moves.
+    /// @brief The program's structure epoch, which every re-lay that succeeds moves.
     hven::solvers::StructureEpoch structure_epoch() const override {
         return this->host_->structure_epoch();
     }
