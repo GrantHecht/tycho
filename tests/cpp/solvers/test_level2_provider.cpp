@@ -38,7 +38,6 @@
 #include <functional>
 #include <limits>
 #include <memory>
-#include <set>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -353,9 +352,12 @@ TEST(Level2Provider, EachDomainsPartitionOffsetsPartitionItsClaimBlock) {
         }
     }
 
-    // The spread is real on the domain the fixture spreads: the equality
-    // pieces are applied once per group, so their run occupies more than one
-    // partition. The other two domains live in group 0 and may sit in one.
+    // The spread is real on the domain the fixture spreads by construction:
+    // the equality pieces are applied once per group, so their run occupies
+    // more than one partition. The Hessian run spreads too (each equality
+    // piece claims Hessian slots), while the inequality lives in group 0 and
+    // may sit in one partition; asserting on the equality run keeps the check
+    // tied to the fixture's shape.
     const Eigen::VectorXi equality = provider.equality_jacobian_claim_partition_offsets();
     int non_empty = 0;
     for (int p = 0; p < adopted; p++) {
@@ -409,8 +411,8 @@ TEST(Level2Provider, TheViewPublishesTheProgramsStorageNotACopy) {
     TranscribedAggregate &view = *prob.provider_;
     const NonLinearProgram &host = *prob.nlp_;
 
-    const auto same_storage = [](Eigen::Ref<const Eigen::VectorXi> a,
-                                 Eigen::Ref<const Eigen::VectorXi> b) {
+    const auto same_storage = [](const Eigen::Ref<const Eigen::VectorXi> &a,
+                                 const Eigen::Ref<const Eigen::VectorXi> &b) {
         return a.size() == b.size() && a.data() == b.data();
     };
     EXPECT_TRUE(same_storage(view.kkt_claim_rows(), host.kkt_claim_rows()));
@@ -901,6 +903,7 @@ TEST(Level2Provider, AViewOverAReducedHostPublishesTheRetainedStream) {
         prob.transcribe();
         const Eigen::VectorXi rows_before = prob.provider_->kkt_claim_rows();
         const Eigen::VectorXi gradient_before = prob.provider_->objective_gradient_claim_rows();
+        const auto hessian_before = prob.provider_->hessian_claims();
 
         ASSERT_TRUE(prob.nlp_->configure_variable_treatment(
             hven::solvers::FixedVariableTreatments::MakeParameter, 0.0));
@@ -913,7 +916,7 @@ TEST(Level2Provider, AViewOverAReducedHostPublishesTheRetainedStream) {
         EXPECT_TRUE(rows_after == rows_before);
         ASSERT_EQ(gradient_after.size(), gradient_before.size());
         EXPECT_TRUE(gradient_after == gradient_before);
-        EXPECT_EQ(view.hessian_claims(), prob.provider_->hessian_claims());
+        EXPECT_EQ(view.hessian_claims(), hessian_before);
     }
 
     {
@@ -1006,8 +1009,9 @@ TEST(Level2Provider, AReducedAndRestructuredHostRefusesFromTheFirstAccessor) {
         }
         EXPECT_TRUE(refused);
     }
-    // The epoch read itself never refuses.
+    // The epoch read and the dimension never refuse.
     EXPECT_NO_THROW(static_cast<void>(provider.claim_stream_epoch()));
+    EXPECT_NO_THROW(static_cast<void>(provider.kkt_dimension()));
 }
 
 // A view may be built over a program nothing has laid yet; it publishes

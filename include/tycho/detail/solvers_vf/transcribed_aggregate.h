@@ -67,8 +67,10 @@ namespace tycho::solvers {
 /// its own words, until the next lay it can describe in declaration space
 /// (a treatment that eliminates nothing, for instance) republishes it. A
 /// program nothing has laid yet publishes nothing, and refuses the same way
-/// until a lay happens. The assembled dimension is computed from the program's
-/// counts and never refuses.
+/// until a lay happens. A program whose lay was refused while restating its
+/// slots publishes nothing either, and refuses the same way until a lay
+/// succeeds. The assembled dimension is computed from the program's counts
+/// and never refuses.
 ///
 /// CONCURRENCY. The contract's posture applies unchanged -- one operation at a
 /// time, structural mutation included -- and this view adds no thread safety of
@@ -106,9 +108,10 @@ class TranscribedAggregate final : public hven::solvers::ClaimStreamSource {
     ///         partitions before configuring a fixed-variable treatment, or
     ///         switch to a treatment that eliminates nothing first. The
     ///         forwarded re-lay may itself refuse: std::invalid_argument when
-    ///         the laid slots cannot be restated into the claim convention,
-    ///         std::logic_error when a piece's claim count is not additive in
-    ///         its Jacobian and Hessian flags.
+    ///         the laid slots cannot be restated into the claim convention, a
+    ///         piece's total claim count not being additive in its Jacobian
+    ///         and Hessian flags included; std::logic_error when a domain's
+    ///         laid claims overrun or fall short of its declared count.
     int negotiate_partition_count(int requested) override;
 
     /// @brief The program's evaluation thread budget.
