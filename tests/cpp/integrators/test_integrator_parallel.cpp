@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include <Eigen/Core>
+#include <atomic>
 #include <barrier>
 #include <chrono>
 #include <cstdio>
@@ -902,17 +903,34 @@ namespace {
         const auto expected = integ.integrate_stm_parallel(x0, kTf, kSegments);
 
         // No worker enters the call until all of them are occupied.
+        std::atomic<int> arrivals{0};
         std::barrier all_workers_busy(kWorkers);
         std::vector<Integrator<SHO>> worker_integs(kWorkers, integ);
         std::vector<std::future<Integrator<SHO>::STMRet>> results;
         for (int i = 0; i < kWorkers; i++) {
             results.push_back(tycho::utils::thread_pool().submit_task([&, i] {
+                ++arrivals;
                 all_workers_busy.arrive_and_wait();
                 return worker_integs[i].integrate_stm_parallel(x0, kTf, kSegments);
             }));
         }
 
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+
+        // A task can be queued behind a worker that is already waiting at the
+        // barrier while an idle worker sleeps on its own empty queue. Further
+        // submissions wake the idle worker, which then steals the task.
+        while (arrivals.load() < kWorkers) {
+            if (std::chrono::steady_clock::now() > deadline) {
+                std::fprintf(stderr, "only %d of %d pool workers took a task within 60 s\n",
+                             arrivals.load(), kWorkers);
+                std::fflush(stderr);
+                std::_Exit(1);
+            }
+            tycho::utils::thread_pool().submit_task([] {});
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+
         for (int i = 0; i < kWorkers; i++) {
             if (results[i].wait_until(deadline) != std::future_status::ready) {
                 std::fprintf(stderr, "integrate_stm_parallel on every pool worker did not "

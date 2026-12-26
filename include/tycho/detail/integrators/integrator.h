@@ -2223,9 +2223,11 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
     /// and accumulates the full segmented total into the members.
     ///
     /// Called from a pool worker (a Jet generator function, for example), the
-    /// segments also run in the non-threadpool fallback, on that worker: if
-    /// every worker queued segments and waited for them, none would be left to
-    /// run them. The returned state and STM are the same either way.
+    /// segments also run in the non-threadpool fallback, on that worker. A
+    /// worker that waits on queued work can block the only thread able to run
+    /// it, since an idle worker does not necessarily see work queued elsewhere,
+    /// so even a single such call could hang. The returned state and STM are
+    /// the same either way.
     STMRet integrate_stm_parallel(const ODEState<double> &x0, double tf, int n_parts) {
         if (n_parts < 1) {
             throw std::invalid_argument(
