@@ -30,8 +30,8 @@
 #include <functional>
 #include <gtest/gtest.h>
 #include <hven/detail/globalization/solver_context.h>
-#include <hven/detail/interior/jet.h>
 #include <memory>
+#include <tycho/detail/solvers/jet.h>
 #include <tycho/tycho.h>
 
 namespace TychoTest {

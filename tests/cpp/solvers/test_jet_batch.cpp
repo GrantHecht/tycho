@@ -10,7 +10,7 @@
 // missing call -- Jet::map's own plumbing (single problem list, single
 // generator, a pool-saturating job count, multiple generators dispatched by
 // index) still runs every job and correctly propagates the first job's
-// exception to the caller (hven::Jet::map's own future-draining behavior),
+// exception to the caller (Jet::map's own future-draining behavior),
 // rather than hanging or losing the failure, so the four
 // *RefusesWithNoJobStaged tests below exercise that plumbing without staging
 // a job. JetRunUsesAClonedEnginePerProblem below is the real-dispatch case:
