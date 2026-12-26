@@ -57,18 +57,18 @@
 #include <Eigen/Geometry>
 #include <Eigen/Sparse>
 
-#include <hven/detail/interior/typedefs/eigen_types.h>
-#include <hven/detail/interior/utils/flat_map.h>
-#include <hven/detail/interior/utils/function_return_type.h>
-#include <hven/detail/interior/utils/get_core_count.h>
-#include <hven/detail/interior/utils/math_functions.h>
-#include <hven/detail/interior/utils/sizing_helpers.h>
-#include <hven/detail/interior/utils/std_extensions.h>
-#include <hven/detail/interior/utils/thread_pool.h>
-#include <hven/detail/interior/utils/type_name.h>
-#include <hven/detail/interior/utils/type_storage.h>
+#include "tycho/detail/typedefs/eigen_types.h"
+#include "tycho/detail/utils/flat_map.h"
+#include "tycho/detail/utils/function_return_type.h"
+#include "tycho/detail/utils/get_core_count.h"
+#include "tycho/detail/utils/math_functions.h"
+#include "tycho/detail/utils/sizing_helpers.h"
+#include "tycho/detail/utils/std_extensions.h"
+#include "tycho/detail/utils/thread_pool.h"
+#include "tycho/detail/utils/type_name.h"
+#include "tycho/detail/utils/type_storage.h"
 
-#include <hven/detail/interior/utils/memory_management.h>
+#include "tycho/detail/utils/memory_management.h"
 
 namespace tycho::vf {
 
@@ -158,7 +158,7 @@ template <class Derived, int IR, int OR> struct ComputableBase : InputOutputSize
     const Derived &derived() const { return static_cast<const Derived &>(*this); }
     /// @brief Demangled type name of the derived function.
     /// @return Human-readable name of @p Derived.
-    std::string name() const { return type_name<Derived>(); }
+    std::string name() const { return utils::type_name<Derived>(); }
 
     ///////////////////////TypeDefs////////////////////////////////////////////
     /// @brief Output column-vector type of length @ref ORC.

@@ -1,9 +1,9 @@
-# The solver library owns the solver headers plus the Eigen typedefs and
-# utility headers they need, so its header root sits alongside include/ for
-# every target here. Its src/interior and src/interior/utils carry the two
-# private headers (fmtlib.h, color_text.h) that src/pch.h and
-# src/utils/tycho_utils.h still include unqualified -- the same arrangement
-# the in-tree solver project had, at its new paths.
+# The solver library owns the solver headers, the thread pool and TypeStorage,
+# so its header root sits alongside include/ for every target here. Its
+# src/interior and src/interior/utils carry the two private headers (fmtlib.h,
+# color_text.h) that src/pch.h and src/utils/tycho_utils.h still include
+# unqualified -- the same arrangement the in-tree solver project had, at its new
+# paths.
 set(_TYCHO_SRC_INCLUDES
   ${PROJECT_SOURCE_DIR}/include
   ${TYCHO_HVEN_DIR}/include
@@ -43,9 +43,21 @@ endif()
 ## Put all ".h"/".cpp" pairs here
 # Example: add_library(myODE STATIC odes/myode.h odes/myode.cpp)
 
+# The compiled half of tycho's utility headers: the per-thread arenas behind
+# BumpAllocator, and get_core_count(). Everything that evaluates a
+# VectorFunction needs the arenas, so each target below links this one.
+add_library(tycho_utils STATIC
+    utils/get_core_count.cpp
+    utils/memory_management.cpp
+)
+target_include_directories(tycho_utils PRIVATE ${_TYCHO_SRC_INCLUDES} ${INCLUDE_DIRS})
+target_link_libraries(tycho_utils PRIVATE $<BUILD_INTERFACE:hven::hven>)
+target_compile_options(tycho_utils PRIVATE ${COMPILE_FLAGS})
+
 # vectorfunctions is header-only (all VF code is template-based);
 # expose it as an INTERFACE library so dependents get the include path.
 add_library(vectorfunctions INTERFACE)
+target_link_libraries(vectorfunctions INTERFACE tycho_utils)
 target_include_directories(vectorfunctions INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/vf>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
@@ -56,6 +68,7 @@ target_include_directories(vectorfunctions INTERFACE
 add_library(vf_instantiations STATIC vf/extern_template_instantiations.cpp)
 target_include_directories(vf_instantiations PRIVATE ${_TYCHO_SRC_INCLUDES} ${INCLUDE_DIRS})
 target_link_libraries(vf_instantiations PRIVATE $<BUILD_INTERFACE:hven::hven>)
+target_link_libraries(vf_instantiations PUBLIC tycho_utils)
 target_compile_options(vf_instantiations PRIVATE ${COMPILE_FLAGS})
 target_precompile_headers(vf_instantiations REUSE_FROM pch)
 set_property(TARGET vf_instantiations PROPERTY JOB_POOL_COMPILE heavy_compile)
@@ -68,6 +81,7 @@ add_library(integrators_instantiations STATIC
 target_include_directories(integrators_instantiations PRIVATE
     ${_TYCHO_SRC_INCLUDES} ${INCLUDE_DIRS})
 target_link_libraries(integrators_instantiations PRIVATE $<BUILD_INTERFACE:hven::hven>)
+target_link_libraries(integrators_instantiations PUBLIC tycho_utils)
 target_compile_options(integrators_instantiations PRIVATE ${COMPILE_FLAGS})
 target_precompile_headers(integrators_instantiations REUSE_FROM pch)
 set_property(TARGET integrators_instantiations PROPERTY JOB_POOL_COMPILE heavy_compile)
@@ -119,6 +133,7 @@ target_compile_options(solvers_vf PRIVATE ${COMPILE_FLAGS})
 # re-attaches hven::hven on tycho::tycho for install-tree consumers via its
 # own find_dependency(hven) against hven's installed package config.
 target_link_libraries(solvers_vf PUBLIC $<BUILD_INTERFACE:hven::hven>)
+target_link_libraries(solvers_vf PUBLIC tycho_utils)
 target_precompile_headers(solvers_vf REUSE_FROM pch)
 set_property(TARGET solvers_vf PROPERTY JOB_POOL_COMPILE heavy_compile)
 
@@ -134,7 +149,7 @@ add_library(optimalcontrol STATIC
 
 target_include_directories(optimalcontrol PRIVATE ${_TYCHO_SRC_INCLUDES} ${INCLUDE_DIRS})
 target_precompile_headers(optimalcontrol REUSE_FROM pch)
-target_link_libraries(optimalcontrol PRIVATE solvers_vf)
+target_link_libraries(optimalcontrol PRIVATE solvers_vf tycho_utils)
 target_compile_options(optimalcontrol PRIVATE ${COMPILE_FLAGS})
 set_property(TARGET optimalcontrol PROPERTY JOB_POOL_COMPILE heavy_compile)
 
@@ -149,7 +164,7 @@ add_library(astro STATIC
 target_precompile_headers(astro REUSE_FROM pch)
 target_include_directories(astro PRIVATE ${_TYCHO_SRC_INCLUDES} ${INCLUDE_DIRS})
 target_link_libraries(astro PRIVATE $<BUILD_INTERFACE:hven::hven>)
-target_link_libraries(astro PRIVATE optimalcontrol)
+target_link_libraries(astro PRIVATE optimalcontrol tycho_utils)
 target_compile_options(astro PRIVATE ${COMPILE_FLAGS})
 
 
@@ -157,7 +172,8 @@ target_compile_options(astro PRIVATE ${COMPILE_FLAGS})
 # tycho: public INTERFACE target bundling all core static libs.
 # Used by Python bindings, C++ consumers (find_package/FetchContent), and future frontends.
 add_library(tycho INTERFACE)
-target_link_libraries(tycho INTERFACE solvers_vf optimalcontrol vectorfunctions vf_instantiations integrators_instantiations astro)
+target_link_libraries(tycho INTERFACE solvers_vf optimalcontrol vectorfunctions vf_instantiations integrators_instantiations astro
+    tycho_utils)
 # hven and the Eigen target it publishes are not part of tychoTargets (hven
 # has its own, separate export set: hvenTargets); the installed package
 # config re-establishes both -- Eigen3::Eigen via the bundled-headers block
@@ -249,7 +265,7 @@ target_compile_options(tycho INTERFACE
 # Install rules
 
 install(TARGETS tycho solvers_vf optimalcontrol astro vectorfunctions
-        vf_instantiations integrators_instantiations
+        vf_instantiations integrators_instantiations tycho_utils
     EXPORT tychoTargets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}

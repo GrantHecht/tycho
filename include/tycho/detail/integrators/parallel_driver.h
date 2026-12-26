@@ -11,7 +11,7 @@
 #include "tycho/detail/integrators/step_controller.h"
 #include "tycho/detail/integrators/stepper.h"
 #include "tycho/detail/hven_namespaces.h"
-#include <hven/detail/interior/typedefs/eigen_types.h>
+#include "tycho/detail/typedefs/eigen_types.h"
 
 #include <Eigen/Core>
 #include <algorithm>

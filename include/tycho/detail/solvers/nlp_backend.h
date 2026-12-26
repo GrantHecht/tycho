@@ -46,7 +46,7 @@
 #include <fmt/format.h>
 
 #include <hven/detail/drivers/interior_point_solver_fwd.h>
-#include <hven/detail/interior/utils/thread_pool.h>
+#include "tycho/detail/utils/thread_pool.h"
 #include <hven/drivers/interior_point_solver.h>
 #include <hven/model/non_linear_program.h>
 
@@ -515,7 +515,7 @@ struct BackendProblemBase {
     ///
     /// @return 1 on a single-thread budget, else 4x the thread count.
     static int default_num_partitions() {
-        int nt = hven::utils::get_num_threads();
+        int nt = tycho::utils::get_num_threads();
         if (nt <= 1)
             return 1;
         return nt * 4;

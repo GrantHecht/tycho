@@ -6,7 +6,7 @@
 ///////////////////////////////////////////////////////////////////////////////
 
 #include "tycho/detail/hven_namespaces.h"
-#include <hven/detail/interior/utils/thread_pool.h>
+#include "tycho/detail/utils/thread_pool.h"
 #include "test_utils.h"
 #include <atomic>
 #include <chrono>

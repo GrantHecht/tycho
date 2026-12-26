@@ -14,8 +14,8 @@
 
 #pragma once
 #include "tycho/detail/hven_namespaces.h"
-#include <hven/detail/interior/utils/flat_map.h>
-#include <hven/detail/interior/utils/sizing_helpers.h>
+#include "tycho/detail/utils/flat_map.h"
+#include "tycho/detail/utils/sizing_helpers.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -35,10 +35,10 @@
 
 #include <fmt/format.h>
 
-#include <hven/detail/interior/typedefs/eigen_types.h>
-#include <hven/detail/interior/utils/math_functions.h>
-#include <hven/detail/interior/utils/std_extensions.h>
-#include <hven/detail/interior/utils/type_name.h>
+#include "tycho/detail/typedefs/eigen_types.h"
+#include "tycho/detail/utils/math_functions.h"
+#include "tycho/detail/utils/std_extensions.h"
+#include "tycho/detail/utils/type_name.h"
 
 namespace tycho::oc {
 

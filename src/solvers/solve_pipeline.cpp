@@ -96,7 +96,7 @@
 
 #include <fmt/format.h>
 
-#include <hven/detail/interior/utils/timer.h>
+#include "tycho/detail/utils/timer.h"
 #include <hven/model/structure_identity.h>
 
 namespace tycho::solvers {

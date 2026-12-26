@@ -6,7 +6,7 @@
 ///////////////////////////////////////////////////////////////////////////////
 
 #include "tycho/detail/hven_namespaces.h"
-#include <hven/detail/interior/utils/sizing_helpers.h>
+#include "tycho/detail/utils/sizing_helpers.h"
 #include <gtest/gtest.h>
 
 using namespace tycho::utils;

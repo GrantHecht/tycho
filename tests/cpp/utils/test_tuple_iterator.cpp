@@ -6,7 +6,7 @@
 ///////////////////////////////////////////////////////////////////////////////
 
 #include "tycho/detail/hven_namespaces.h"
-#include <hven/detail/interior/utils/tuple_iterator.h>
+#include "tycho/detail/utils/tuple_iterator.h"
 #include <gtest/gtest.h>
 #include <string>
 #include <vector>
