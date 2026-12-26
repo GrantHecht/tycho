@@ -157,6 +157,15 @@ struct Jet {
     /// shared thread pool when enabled, sequentially otherwise -- collecting
     /// each job's ConvergenceFlags and printing progress when verbose.
     ///
+    /// A nested call, made from a pool worker (from a generator function, for
+    /// example), runs its jobs inline on that worker, in order: a worker that
+    /// waits on queued work can block the only thread able to run it. Such a
+    /// call prints no banner or progress whatever @p verbose says, since cursor
+    /// movement from several workers would corrupt the outer call's display.
+    /// Jobs run inline, here or because the pool is disabled, stop at the first
+    /// one that throws; on the pool every job runs and the first failure in job
+    /// order is rethrown.
+    ///
     /// Each job runs with its thread's BLAS pinned to single-threaded mode
     /// (scope-guarded under MKL; set-and-leak under Accelerate, which the
     /// solver heals by re-applying its threading at every solve entry -- see
@@ -175,6 +184,9 @@ struct Jet {
         int NumAcc = 0;
         int NumNoConv = 0;
         int NumDiv = 0;
+
+        const bool on_pool_worker = tycho::utils::is_pool_worker();
+        verbose = verbose && !on_pool_worker;
 
         std::vector<std::shared_ptr<T>> optprobs(NumJobs);
         tycho::utils::Timer t;
@@ -228,12 +240,20 @@ struct Jet {
             print_progress(i, tsec, NumJobs, NumConv, NumAcc, NumNoConv, NumDiv);
         };
 
-        if (tycho::utils::use_thread_pool()) {
+        if (tycho::utils::use_thread_pool() && !on_pool_worker) {
             std::vector<std::future<tycho::ConvergenceFlags>> results;
             results.reserve(NumJobs);
-            for (int i = 0; i < NumJobs; i++)
-                results.push_back(
-                    tycho::utils::thread_pool().submit_task([&Job, i] { return Job(i); }));
+            try {
+                for (int i = 0; i < NumJobs; i++)
+                    results.push_back(
+                        tycho::utils::thread_pool().submit_task([&Job, i] { return Job(i); }));
+            } catch (...) {
+                // The submitted jobs hold references to locals, so they must
+                // finish before those go out of scope.
+                for (auto &result : results)
+                    result.wait();
+                throw;
+            }
             // track() mutates local counters — must be called sequentially.
             // If .get() throws, drain remaining futures before rethrowing to
             // prevent use-after-free of stack-captured references (&Job, etc.).

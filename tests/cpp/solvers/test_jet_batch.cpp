@@ -16,13 +16,20 @@
 // a job. JetRunUsesAClonedEnginePerProblem below is the real-dispatch case:
 // a staged prototype never runs itself, only its settings are cloned into
 // each per-job engine, and the staged SolveOptions (not just the shared
-// engine's settings) reach each clone.
+// engine's settings) reach each clone. The JetNestedDeathTest cases cover a
+// generator that itself calls Jet::map.
 ///////////////////////////////////////////////////////////////////////////////
 
 #include "solver_test_utils.h"
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <future>
+#include <numeric>
 #include <stdexcept>
+#include <thread>
 
 using namespace tycho;
 using TychoTest::BrachODE;
@@ -140,4 +147,118 @@ TEST_F(SolverTest, JetRunUsesAClonedEnginePerProblem) {
     ASSERT_EQ(result2.stages_.size(), 2u);
     EXPECT_EQ(result2.stages_[0].role_, "presolve");
     EXPECT_EQ(result2.stages_[1].role_, "main");
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// Jet::map called from a generator that Jet::map is running
+///////////////////////////////////////////////////////////////////////////////
+
+namespace {
+
+struct JetNestSolve {
+    tycho::ConvergenceFlags flag;
+    int iterations;
+    std::vector<Eigen::VectorXd> traj;
+};
+
+std::shared_ptr<ODEPhase<BrachODE>> jet_nest_make_job(int n_segs, InteriorPointSolver &prototype) {
+    auto phase = make_brach_solver_phase(n_segs);
+    phase->set_jet_job(prototype, SolveOptions{});
+    return phase;
+}
+
+// Runs outer_jobs jobs whose generator solves one more job through a nested
+// Jet::map. Returns the nested solves, then the outer ones.
+std::vector<JetNestSolve> jet_nest_run(int outer_jobs, InteriorPointSolver &prototype,
+                                       bool nested_verbose) {
+    using Phase = std::shared_ptr<ODEPhase<BrachODE>>;
+    std::vector<Phase> nested(outer_jobs);
+    std::function<Phase(int)> gen = [&](int i) {
+        const std::vector<Phase> jobs = {jet_nest_make_job(16, prototype)};
+        nested[i] = Jet::map(jobs, nested_verbose).front();
+        return jet_nest_make_job(12, prototype);
+    };
+
+    std::vector<int> args(outer_jobs);
+    std::iota(args.begin(), args.end(), 0);
+    std::vector<Phase> all = Jet::map(gen, args, false);
+    all.insert(all.begin(), nested.begin(), nested.end());
+
+    std::vector<JetNestSolve> solves;
+    for (const auto &phase : all) {
+        const SolveResult &result = phase->last_result();
+        solves.push_back({result.flag_, result.stages_.back().iterations_, phase->return_traj()});
+    }
+    return solves;
+}
+
+// Body of a death-test child. It ends the process itself, so that a hang fails
+// the test instead of blocking the pool's join at exit. Exit status: 0 success,
+// 1 time-out, 2 wrong result, output or exception.
+[[noreturn]] void jet_nest_compare_then_exit(int threads, int outer_jobs) {
+    int status = 0;
+    try {
+        InteriorPointSolver prototype;
+        quiet_ipm(prototype);
+
+        // Reference: the same nested call at one thread, where no pool is used.
+        tycho::utils::set_num_threads(1);
+        const auto expected = jet_nest_run(outer_jobs, prototype, false);
+        tycho::utils::set_num_threads(threads);
+
+        // The nested call asks for its banner and progress, which a pool worker
+        // must not print.
+        ::testing::internal::CaptureStdout();
+        std::packaged_task<std::vector<JetNestSolve>()> task(
+            [&] { return jet_nest_run(outer_jobs, prototype, true); });
+        auto pooled = task.get_future();
+        std::thread runner(std::move(task));
+        if (pooled.wait_for(std::chrono::seconds(120)) != std::future_status::ready) {
+            std::fprintf(stderr, "nested Jet::map did not return within 120 s: deadlock\n");
+            std::fflush(stderr);
+            std::_Exit(1);
+        }
+        runner.join();
+        const auto solves = pooled.get();
+        std::fflush(stdout);
+        const std::string printed = ::testing::internal::GetCapturedStdout();
+        if (!printed.empty()) {
+            std::fprintf(stderr, "nested Jet::map printed: %s\n", printed.c_str());
+            status = 2;
+        }
+
+        for (std::size_t i = 0; i < expected.size(); ++i) {
+            bool same = expected[i].flag == tycho::ConvergenceFlags::CONVERGED &&
+                        solves[i].flag == expected[i].flag &&
+                        solves[i].iterations == expected[i].iterations &&
+                        solves[i].traj.size() == expected[i].traj.size();
+            for (std::size_t k = 0; same && k < expected[i].traj.size(); ++k) {
+                same = (solves[i].traj[k] - expected[i].traj[k]).cwiseAbs().maxCoeff() < 1e-9;
+            }
+            if (!same) {
+                std::fprintf(stderr, "solve %zu differs from the one-thread call or failed\n", i);
+                status = 2;
+            }
+        }
+    } catch (const std::exception &e) {
+        std::fprintf(stderr, "nested Jet::map threw: %s\n", e.what());
+        status = 2;
+    }
+    std::fflush(stderr);
+    std::_Exit(status);
+}
+
+} // namespace
+
+using JetNestedDeathTest = SolverTest;
+
+TEST_F(JetNestedDeathTest, OneOuterOneNestedJobCompletes) {
+    // Re-execute the binary for the child, so it starts with a fresh pool.
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(jet_nest_compare_then_exit(4, 1), ::testing::ExitedWithCode(0), "");
+}
+
+TEST_F(JetNestedDeathTest, NestedJobOnEveryPoolWorkerCompletes) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(jet_nest_compare_then_exit(4, 4), ::testing::ExitedWithCode(0), "");
 }
