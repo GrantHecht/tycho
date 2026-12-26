@@ -15,6 +15,11 @@
 #include <gtest/gtest.h>
 
 #include <Eigen/Core>
+#include <barrier>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <future>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -865,4 +870,78 @@ TEST_F(IntegratorTest, ParallelIntegrateDenseWithEvents_HeterogeneousNs_MatchesS
         const auto &s_evs = std::get<1>(serial[i]);
         ASSERT_EQ(p_evs.size(), s_evs.size()) << "trajectory " << i << " event-group count";
     }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// Single-trajectory integrate_stm_parallel() called from pool workers
+//
+// A caller that is itself a pool task (a Jet generator function, for example)
+// must not queue the segments and wait for them: when every worker does that at
+// once, no worker is left to run the queued segments.
+///////////////////////////////////////////////////////////////////////////////
+
+namespace {
+
+// Body of the death-test child. It ends the process itself, so that a hang
+// fails the test instead of blocking the pool's join at exit. Exit status:
+// 0 success, 1 time-out, 2 wrong result or exception.
+[[noreturn]] void stm_from_every_pool_worker_then_exit() {
+    constexpr int kWorkers = 3;
+    constexpr int kSegments = 4;
+    constexpr double kTf = 4.0;
+    int status = 0;
+    {
+        ScopedThreadCount threads(kWorkers);
+
+        SHO ode(0.0);
+        Integrator<SHO> integ(ode, IVPAlg::DOPRI54, 0.01);
+        tighten(integ);
+        const Eigen::Vector3d x0(1.0, 0.0, 0.0);
+
+        // Reference: the same call made off the pool.
+        const auto expected = integ.integrate_stm_parallel(x0, kTf, kSegments);
+
+        // No worker enters the call until all of them are occupied.
+        std::barrier all_workers_busy(kWorkers);
+        std::vector<Integrator<SHO>> worker_integs(kWorkers, integ);
+        std::vector<std::future<Integrator<SHO>::STMRet>> results;
+        for (int i = 0; i < kWorkers; i++) {
+            results.push_back(tycho::utils::thread_pool().submit_task([&, i] {
+                all_workers_busy.arrive_and_wait();
+                return worker_integs[i].integrate_stm_parallel(x0, kTf, kSegments);
+            }));
+        }
+
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        for (int i = 0; i < kWorkers; i++) {
+            if (results[i].wait_until(deadline) != std::future_status::ready) {
+                std::fprintf(stderr, "integrate_stm_parallel on every pool worker did not "
+                                     "return within 60 s: deadlock\n");
+                std::fflush(stderr);
+                std::_Exit(1);
+            }
+            try {
+                const auto [xf, jac] = results[i].get();
+                if (xf != std::get<0>(expected) || jac != std::get<1>(expected)) {
+                    std::fprintf(stderr, "worker %d: result differs from the off-pool call\n", i);
+                    status = 2;
+                }
+            } catch (const std::exception &e) {
+                std::fprintf(stderr, "worker %d threw: %s\n", i, e.what());
+                status = 2;
+            }
+        }
+    }
+    std::fflush(stderr);
+    std::_Exit(status);
+}
+
+} // namespace
+
+using IntegratorPoolWorkerDeathTest = IntegratorTest;
+
+TEST_F(IntegratorPoolWorkerDeathTest, ParallelSTMFromEveryPoolWorkerCompletes) {
+    // Re-execute the binary for the child, so it starts with a fresh pool.
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(stm_from_every_pool_worker_then_exit(), ::testing::ExitedWithCode(0), "");
 }

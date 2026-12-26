@@ -2221,6 +2221,11 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
     /// and exception unwind. For exact per-segment counts run sequentially
     /// via `integrate_stm`. Non-threadpool fallback runs single-threaded
     /// and accumulates the full segmented total into the members.
+    ///
+    /// Called from a pool worker (a Jet generator function, for example), the
+    /// segments also run in the non-threadpool fallback, on that worker: if
+    /// every worker queued segments and waited for them, none would be left to
+    /// run them. The returned state and STM are the same either way.
     STMRet integrate_stm_parallel(const ODEState<double> &x0, double tf, int n_parts) {
         if (n_parts < 1) {
             throw std::invalid_argument(
@@ -2247,7 +2252,7 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
             return this->integrate_stm_core(xi, tf1, ctrl, na, nr);
         };
 
-        if (n_parts > 1 && tycho::utils::use_thread_pool()) {
+        if (n_parts > 1 && tycho::utils::use_thread_pool() && !tycho::utils::is_pool_worker()) {
             // Main-thread propagation runs concurrently with workers; keep
             // per-segment state local (no member writes), then publish the
             // accumulated main-thread totals via RAII so unwind paths leave
