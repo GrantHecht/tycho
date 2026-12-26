@@ -632,7 +632,9 @@ a phase.
 
 `Jet.map` runs a batch of problems concurrently, either from a prepared list
 or from a factory callable plus an argument sequence; each problem runs
-whichever solve `set_jet_job` staged on it. Example (adapted from
+whichever solve `set_jet_job` staged on it. With more than one thread the factory
+runs on a pool worker, which limits the parallel work it can start itself (see
+{doc}`Parallelism and threading </how_to/threading_model>`). Example (adapted from
 `examples/python_examples/HangingChain.py`):
 
 ```python

@@ -210,6 +210,29 @@ phase.solve(ipm);
 The partition count is also available as the read-write attribute
 `phase.num_partitions`.
 
+## Parallel work inside a `Jet.map` generator
+
+With more than one thread, `Jet.map` runs its jobs, including each call to the
+generator, on pool workers. A worker cannot spread further work over the same
+pool, so work that the generator starts itself behaves differently there:
+
+- A single-trajectory `integrate_stm_parallel` runs its segments inline on the
+  worker, one after another. The result is unchanged.
+- A batch `integrate_parallel`, `integrate_dense_parallel`, or
+  `integrate_stm_parallel` that splits more than one trajectory into more than
+  one block raises `RuntimeError` ("nested dispatch from pool worker"). Pass
+  `threads=1` to run the batch inline.
+- A `solve()` on a problem that uses more than one partition raises the same
+  error. A problem asks for several partitions by default and keeps only as many
+  as its size supports (about 1000 Jacobian and Hessian entries each), so a
+  small problem solves while a larger one raises. Call `set_num_partitions(1)`
+  before solving inside a generator.
+- A nested `Jet.map` runs its jobs inline on the worker, in order, stopping at
+  the first one that fails, and prints no progress.
+
+The solve that `Jet.map` runs on the problem a generator returns is not affected:
+it always uses one partition.
+
 ## Coordinate thread budgets
 
 When combining batch integration with an optimizer solve in the same script, be

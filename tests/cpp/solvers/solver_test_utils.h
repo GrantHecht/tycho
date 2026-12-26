@@ -7,8 +7,8 @@
 //
 // This is the VF-heavy half of what used to be a single
 // tests/cpp/solvers/solver_test_utils.h. The other half -- InertSolverContext,
-// which needs only hven/detail/globalization/solver_context.h +
-// hven/detail/interior/jet.h and no VectorFunction dependency -- moved into
+// which needs only hven/detail/globalization/solver_context.h
+// and no VectorFunction dependency -- moved into
 // the hven project (hven/tests/interior/solver_test_utils.h) alongside the
 // solver-internal tests that use nothing else.
 //

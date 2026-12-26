@@ -1000,9 +1000,10 @@ ErrorNormType
         obj.def("get_naccept", &Integrator<DODE>::get_naccept,
                 R"doc(Return the number of accepted steps from the last integration call.
 
-For the single-trajectory :meth:`integrate_stm_parallel` with more than
-one thread, this reflects the main-thread segments only; per-worker
-counts are not aggregated.
+For the single-trajectory :meth:`integrate_stm_parallel` run on the thread
+pool, this reflects the main-thread segments only; per-worker counts are not
+aggregated.  When the call runs inline (one thread, one segment, or called
+from a pool worker) it reflects all segments.
 
 Returns
 -------
@@ -1012,9 +1013,10 @@ int
         obj.def("get_nreject", &Integrator<DODE>::get_nreject,
                 R"doc(Return the number of rejected steps from the last integration call.
 
-For the single-trajectory :meth:`integrate_stm_parallel` with more than
-one thread, this reflects the main-thread segments only; per-worker
-counts are not aggregated.
+For the single-trajectory :meth:`integrate_stm_parallel` run on the thread
+pool, this reflects the main-thread segments only; per-worker counts are not
+aggregated.  When the call runs inline (one thread, one segment, or called
+from a pool worker) it reflects all segments.
 
 Returns
 -------
