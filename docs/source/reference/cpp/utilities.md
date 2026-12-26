@@ -94,6 +94,6 @@ inside RK tableau and scaling computations.
 ## Type introspection
 
 ```{eval-rst}
-.. doxygenfunction:: type_name
+.. doxygenfunction:: tycho::utils::type_name
    :project: tycho
 ```

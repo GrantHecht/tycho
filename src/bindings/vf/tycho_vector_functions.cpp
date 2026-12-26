@@ -77,7 +77,9 @@ ValueError
 #include "tycho/detail/optimal_control/interp/interp_table_3d.h"
 #include "tycho/detail/optimal_control/interp/interp_table_4d.h"
 #include "tycho/detail/optimal_control/interp/cheb_table.h"
-#include "utils/fmtlib.h"
+#include <fmt/color.h>
+#include <fmt/core.h>
+#include <fmt/format.h>
 
 // Out-of-class definitions for InterpTable and ChebTable binding functions.
 // Included here after all headers so all types are complete.

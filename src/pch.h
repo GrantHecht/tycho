@@ -37,7 +37,11 @@
 
 // Real private headers (no detail/ counterpart)
 #include "utils/eigen_stl.h"
-#include "utils/fmtlib.h"
+
+// fmt
+#include <fmt/color.h>
+#include <fmt/core.h>
+#include <fmt/format.h>
 
 // Utils
 #include "tycho/detail/utils/get_core_count.h"

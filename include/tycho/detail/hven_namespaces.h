@@ -29,10 +29,6 @@
 
 #include "tycho/detail/typedefs/eigen_types.h"
 
-// Declared so the directive below stands on its own: a using-directive needs
-// its target namespace to exist, and the header above does not declare it.
-namespace hven::solvers {}
-
 namespace tycho::solvers {
 using namespace ::hven::solvers;
 

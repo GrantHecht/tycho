@@ -4,9 +4,11 @@
 
 // The Eigen trait specializations that let Eigen::Array<double, W, 1> serve as
 // a Matrix scalar. hven registers them for its own Eigen aliases, and hven's
-// headers reach the same translation units tycho's do. A specialization may be
-// defined only once in a program, so tycho uses hven's rather than repeating
-// them; this is the one tycho file that names hven's header.
+// headers reach the same translation units tycho's do, where a second
+// definition of a specialization is a redefinition error. So tycho uses hven's
+// rather than repeating them; this is the one tycho file that names hven's
+// header. Tycho code that uses Eigen::Array<double, W, 1> as a matrix scalar
+// must reach this header.
 
 #pragma once
 

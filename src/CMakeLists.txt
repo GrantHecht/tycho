@@ -1,9 +1,5 @@
 # The solver library owns the solver headers, the thread pool and TypeStorage,
-# so its header root sits alongside include/ for every target here. Its
-# src/interior and src/interior/utils carry the two private headers (fmtlib.h,
-# color_text.h) that src/pch.h and src/utils/tycho_utils.h still include
-# unqualified -- the same arrangement the in-tree solver project had, at its new
-# paths.
+# so its header root sits alongside include/ for every target here.
 set(_TYCHO_SRC_INCLUDES
   ${PROJECT_SOURCE_DIR}/include
   ${TYCHO_HVEN_DIR}/include
@@ -14,8 +10,6 @@ set(_TYCHO_SRC_INCLUDES
   ${CMAKE_CURRENT_SOURCE_DIR}/utils
   ${CMAKE_CURRENT_SOURCE_DIR}/vf
   ${CMAKE_CURRENT_SOURCE_DIR}/integrators
-  ${TYCHO_HVEN_DIR}/src/interior
-  ${TYCHO_HVEN_DIR}/src/interior/utils
 )
 set(TYCHO_INCLUDES ${_TYCHO_SRC_INCLUDES} PARENT_SCOPE)
 
@@ -44,9 +38,11 @@ endif()
 # Example: add_library(myODE STATIC odes/myode.h odes/myode.cpp)
 
 # The compiled half of tycho's utility headers: the per-thread arenas behind
-# BumpAllocator, and get_core_count(). Everything that evaluates a
-# VectorFunction needs the arenas, so each target below links this one.
+# BumpAllocator, get_core_count(), and the console colour helper. Everything
+# that evaluates a VectorFunction needs the arenas, so each target below links
+# this one.
 add_library(tycho_utils STATIC
+    utils/color_console.cpp
     utils/get_core_count.cpp
     utils/memory_management.cpp
 )
