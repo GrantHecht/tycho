@@ -1,0 +1,232 @@
+name: platform-build
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+  pull_request:
+    paths:
+      - '.github/workflows/platform-build.yml'
+
+concurrency:
+  group: platform-build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 350
+    env:
+      CC: /opt/homebrew/opt/llvm/bin/clang
+      CXX: /opt/homebrew/opt/llvm/bin/clang++
+      CMAKE_BUILD_PARALLEL_LEVEL: '3'
+      SKBUILD_CMAKE_DEFINE: 'TYCHO_HEAVY_COMPILE_JOBS=1;CMAKE_C_COMPILER=/opt/homebrew/opt/llvm/bin/clang;CMAKE_CXX_COMPILER=/opt/homebrew/opt/llvm/bin/clang++'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install LLVM, Ninja, and libomp
+        run: brew install llvm ninja libomp
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Build wheel
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/wheels"
+          python -m pip wheel . --no-deps -w "${RUNNER_TEMP}/wheels"
+
+      - name: Smoke-test wheel import
+        run: |
+          set -euo pipefail
+          wheel=$(ls "${RUNNER_TEMP}"/wheels/tychopy-*.whl | head -1)
+          python -m venv "${RUNNER_TEMP}/import-venv"
+          py="${RUNNER_TEMP}/import-venv/bin/python"
+          "${py}" -m pip install --upgrade pip
+          "${py}" -m pip install numpy
+          "${py}" -m pip install "$wheel"
+          "${py}" -c "import _tychopy; import tychopy; print(_tychopy.__file__)"
+
+      - name: Run pytest suite
+        env:
+          MPLBACKEND: Agg
+          # test_corpus_smoke.py reads tests/corpus and scripts from the checkout.
+          TYCHO_REPO_ROOT: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          wheel=$(ls "${RUNNER_TEMP}"/wheels/tychopy-*.whl | head -1)
+          python -m venv "${RUNNER_TEMP}/test-venv"
+          py="${RUNNER_TEMP}/test-venv/bin/python"
+          "${py}" -m pip install --upgrade pip
+          "${py}" -m pip install "${wheel}[test]"
+          rm -rf "${RUNNER_TEMP}/suite"
+          cp -r tychopy/test "${RUNNER_TEMP}/suite"
+          cd "${RUNNER_TEMP}"
+          "${py}" -m pytest --import-mode=importlib "${RUNNER_TEMP}/suite" --durations=10
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 350
+    env:
+      # The wheel build would pick the Visual Studio generator, which ignores CC and CXX.
+      CMAKE_GENERATOR: Ninja
+      CC: clang-cl
+      CXX: clang-cl
+      CMAKE_BUILD_PARALLEL_LEVEL: '3'
+      SKBUILD_CMAKE_DEFINE: 'TYCHO_HEAVY_COMPILE_JOBS=2;CMAKE_C_COMPILER=C:/Program Files/LLVM/bin/clang-cl.exe;CMAKE_CXX_COMPILER=C:/Program Files/LLVM/bin/clang-cl.exe;CMAKE_C_COMPILER_AR=C:/Program Files/LLVM/bin/llvm-ar.exe;CMAKE_C_COMPILER_RANLIB=C:/Program Files/LLVM/bin/llvm-ranlib.exe;CMAKE_CXX_COMPILER_AR=C:/Program Files/LLVM/bin/llvm-ar.exe;CMAKE_CXX_COMPILER_RANLIB=C:/Program Files/LLVM/bin/llvm-ranlib.exe;CMAKE_LINKER=C:/Program Files/LLVM/bin/lld-link.exe'
+      HVEN_ONEAPI_CACHE_KEY: windows-oneapi-2026.1.0.191-mkl.devel-openmp-v1
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Ninja
+        run: choco install ninja --no-progress -y
+
+      # Pin clang-cl to an exact LLVM release matching the runner image's STL.
+      - name: Install LLVM (pinned clang-cl)
+        shell: pwsh
+        run: |
+          choco upgrade llvm --version=22.1.7 --allow-downgrade --no-progress -y
+          & 'C:\Program Files\LLVM\bin\clang-cl.exe' --version
+          if (-not ((& 'C:\Program Files\LLVM\bin\clang-cl.exe' --version | Out-String) -match 'version 22\.1\.7')) { throw 'clang-cl 22.1.7 not installed' }
+
+      - name: Set up MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86_64
+
+      - name: Restore Intel oneAPI MKL and OpenMP
+        id: cache-oneapi-mkl
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            C:\Program Files (x86)\Intel\oneAPI\mkl
+            C:\Program Files (x86)\Intel\oneAPI\compiler
+          key: ${{ runner.os }}-${{ env.HVEN_ONEAPI_CACHE_KEY }}
+
+      - name: Install Intel MKL (cached)
+        id: install-mkl-1
+        if: steps.cache-oneapi-mkl.outputs.cache-hit != 'true'
+        timeout-minutes: 50
+        continue-on-error: true
+        shell: cmd
+        run: dep\hven\scripts\install_windows_mkl.bat
+
+      - name: Install Intel MKL (retry after a failed or timed-out first attempt)
+        if: steps.cache-oneapi-mkl.outputs.cache-hit != 'true' && steps.install-mkl-1.outcome != 'success'
+        timeout-minutes: 50
+        shell: cmd
+        run: dep\hven\scripts\install_windows_mkl.bat
+
+      # Saved here and not at the end of the job, so that a failed build keeps it.
+      - name: Save Intel oneAPI MKL and OpenMP
+        if: steps.cache-oneapi-mkl.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            C:\Program Files (x86)\Intel\oneAPI\mkl
+            C:\Program Files (x86)\Intel\oneAPI\compiler
+          key: ${{ runner.os }}-${{ env.HVEN_ONEAPI_CACHE_KEY }}
+
+      - name: Point FindMKL.cmake at the install
+        shell: bash
+        run: |
+          echo 'ONEAPI_ROOT=C:\Program Files (x86)\Intel\oneAPI' >> "$GITHUB_ENV"
+          echo 'MKLROOT=C:\Program Files (x86)\Intel\oneAPI\mkl\latest' >> "$GITHUB_ENV"
+
+      - name: Put MKL and OpenMP DLL folders on PATH
+        shell: bash
+        run: |
+          echo 'C:\Program Files (x86)\Intel\oneAPI\mkl\latest\bin' >> "$GITHUB_PATH"
+          echo 'C:\Program Files (x86)\Intel\oneAPI\compiler\latest\bin' >> "$GITHUB_PATH"
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Build wheel
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(cygpath -u "${RUNNER_TEMP}")"
+          mkdir -p "${work}/wheels"
+          python -m pip wheel . --no-deps -w "$(cygpath -m "${work}/wheels")"
+
+      - name: Smoke-test wheel import
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(cygpath -u "${RUNNER_TEMP}")"
+          wheel=$(ls "${work}"/wheels/tychopy-*.whl | head -1)
+          wheel_win="$(cygpath -m "$wheel")"
+          python -m venv "$(cygpath -m "${work}/import-venv")"
+          py="${work}/import-venv/Scripts/python.exe"
+          "${py}" -m pip install --upgrade pip
+          "${py}" -m pip install numpy
+          "${py}" -m pip install "$wheel_win"
+          "${py}" - <<'PY'
+          import pathlib
+          import sysconfig
+
+          site_packages = pathlib.Path(sysconfig.get_path("purelib"))
+          site_packages.joinpath("sitecustomize.py").write_text(
+              "import os\n"
+              "for _dll_dir in (\n"
+              "    r'C:\\Program Files (x86)\\Intel\\oneAPI\\mkl\\latest\\bin',\n"
+              "    r'C:\\Program Files (x86)\\Intel\\oneAPI\\compiler\\latest\\bin',\n"
+              "):\n"
+              "    if os.path.isdir(_dll_dir):\n"
+              "        os.add_dll_directory(_dll_dir)\n",
+              encoding="utf-8",
+          )
+          PY
+          "${py}" -c "import _tychopy; import tychopy; print(_tychopy.__file__)"
+
+      - name: Run pytest suite
+        shell: bash
+        env:
+          MPLBACKEND: Agg
+          # test_corpus_smoke.py reads tests/corpus and scripts from the checkout.
+          TYCHO_REPO_ROOT: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          work="$(cygpath -u "${RUNNER_TEMP}")"
+          wheel=$(ls "${work}"/wheels/tychopy-*.whl | head -1)
+          wheel_win="$(cygpath -m "$wheel")"
+          python -m venv "$(cygpath -m "${work}/test-venv")"
+          py="${work}/test-venv/Scripts/python.exe"
+          "${py}" -m pip install --upgrade pip
+          "${py}" -m pip install "${wheel_win}[test]"
+          "${py}" - <<'PY'
+          import pathlib
+          import sysconfig
+
+          site_packages = pathlib.Path(sysconfig.get_path("purelib"))
+          site_packages.joinpath("sitecustomize.py").write_text(
+              "import os\n"
+              "for _dll_dir in (\n"
+              "    r'C:\\Program Files (x86)\\Intel\\oneAPI\\mkl\\latest\\bin',\n"
+              "    r'C:\\Program Files (x86)\\Intel\\oneAPI\\compiler\\latest\\bin',\n"
+              "):\n"
+              "    if os.path.isdir(_dll_dir):\n"
+              "        os.add_dll_directory(_dll_dir)\n",
+              encoding="utf-8",
+          )
+          PY
+          rm -rf "${work}/suite"
+          cp -r tychopy/test "${work}/suite"
+          suite_win="$(cygpath -m "${work}/suite")"
+          cd "${work}"
+          "${py}" -m pytest --import-mode=importlib "$suite_win" --durations=10
