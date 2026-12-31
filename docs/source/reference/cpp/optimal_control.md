@@ -218,7 +218,8 @@ resolve by qualified name; their definitions live in
 
    .. cpp:enumerator:: PathToPath
 
-      Path nodes of one phase to path nodes of another.
+      Path nodes of one phase to path nodes of another. Used inside the library
+      only; no public method creates such a link.
 
    .. cpp:enumerator:: ReadRegions
 

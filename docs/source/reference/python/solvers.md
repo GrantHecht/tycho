@@ -390,7 +390,8 @@ problem is; the warm payload is copied into the problem's own storage.
 factory callable plus an argument sequence, with an optional verbose flag.
 Each problem runs whichever solve `set_jet_job` staged on it, on a fresh clone
 of each named engine: interior-point and SQP clones run with one thread and
-silently, while an Ipopt clone copies its option map. Example (adapted from
+silently, while an Ipopt clone copies its option map. A generator that returns
+no problem raises `ValueError`, naming the job number counted from 0. Example (adapted from
 `examples/python_examples/HangingChain.py`):
 
 ```python

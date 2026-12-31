@@ -1662,8 +1662,9 @@ struct OptimalControlProblemBase : BackendProblemBase {
                             if (func.link_flag_ != LinkFlags::PathToPath) {
                                 throw std::invalid_argument(fmt::format(
                                     "Transcription Error!!!\n"
-                                    "Region 'Path' is not supported in a ReadRegions link ({}); "
-                                    "use a PathToPath link for path-to-path coupling.\n",
+                                    "A link along the paths of two phases is not supported "
+                                    "({}). A link can join the front, the back, or the "
+                                    "parameters of two phases.\n",
                                     ftype));
                             }
                             xmult = 1;
@@ -1677,8 +1678,8 @@ struct OptimalControlProblemBase : BackendProblemBase {
                                 "Transcription Error!!!\n"
                                 "Invalid Phase Region requested in link function\n"
                                 "Only the following regions are supported\n"
-                                "    Front, Back, Path, ODEParams, StaticParams, Params, "
-                                "FrontandBack, BackAndFront\n");
+                                "    Front, Back, ODEParams, StaticParams, Params, "
+                                "FrontandBack, BackandFront\n");
                         }
                         }
                         isize += func.xtu_vars_[j].size() * xmult + func.op_vars_[j].size() +

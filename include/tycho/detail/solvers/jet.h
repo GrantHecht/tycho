@@ -18,6 +18,7 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -168,6 +169,11 @@ struct Jet {
     /// one that throws; on the pool every job runs and the first failure in job
     /// order is rethrown.
     ///
+    /// @throws std::invalid_argument if @p genfidxes does not have one entry
+    /// per job, if a generator function is null, or if it returns a null
+    /// problem (including a null entry in a problem list); the message names
+    /// the job index.
+    ///
     /// Each job runs with its thread's BLAS pinned to single-threaded mode
     /// (scope-guarded under MKL; set-and-leak under Accelerate, which the
     /// solver heals by re-applying its threading at every solve entry -- see
@@ -176,6 +182,12 @@ struct Jet {
     static std::vector<std::shared_ptr<T>>
     map(const std::vector<std::function<std::shared_ptr<T>(Args1)>> &genfuncs,
         const std::vector<Args2> &args, const Eigen::VectorXi &genfidxes, bool verbose) {
+
+        if (genfidxes.size() != static_cast<Eigen::Index>(args.size())) {
+            throw std::invalid_argument(
+                fmt::format("Jet.map: genfidxes has {} entries but there are {} jobs",
+                            genfidxes.size(), args.size()));
+        }
 
 #ifdef USE_ACCELERATE_SPARSE
         jet_detail::pin_accelerate_single_threaded();
@@ -207,9 +219,19 @@ struct Jet {
 #endif
 
             int gfidx = genfidxes[i];
+            if (gfidx < 0 || gfidx >= static_cast<int>(genfuncs.size()) || !genfuncs[gfidx]) {
+                throw std::invalid_argument(fmt::format(
+                    "Jet.map: the generator function for job {} is missing or null", i));
+            }
             optprobs[i] =
                 jet_detail::JetInvoker<T, std::decay_t<decltype(genfuncs[gfidx])>, Args2>::invoke(
                     genfuncs[gfidx], args[i]);
+            if (!optprobs[i]) {
+                throw std::invalid_argument(fmt::format(
+                    "Jet.map: the generator returned no problem for job {} (did the function "
+                    "forget to return it?), or the problem list contains an empty entry",
+                    i));
+            }
 
             return optprobs[i]->jet_run();
         };
@@ -315,6 +337,8 @@ struct Jet {
 
     /// @brief Single-generator overload: applies @p genfunc to every element
     /// of @p args.
+    /// @throws std::invalid_argument if @p genfunc is null or returns a null
+    /// problem; the message names the job index.
     template <class T, class Args1, class Args2>
     static std::vector<std::shared_ptr<T>> map(std::function<std::shared_ptr<T>(Args1)> genfunc,
                                                const std::vector<Args2> &args, bool verbose) {
@@ -330,6 +354,8 @@ struct Jet {
 
     /// @brief Identity-generator overload: runs the already-constructed
     /// problems' jet_run() in parallel.
+    /// @throws std::invalid_argument if @p optprobs contains a null entry;
+    /// the message names the job index.
     template <class T>
     static std::vector<std::shared_ptr<T>> map(const std::vector<std::shared_ptr<T>> &optprobs,
                                                bool verbose) {

@@ -9,6 +9,7 @@
 #include <tycho/detail/optimal_control/builder/phase_wrapper.h>
 #include <tycho/tycho.h>
 
+#include <string>
 #include <vector>
 
 using namespace tycho;
@@ -666,7 +667,7 @@ TEST_F(OcpDirectLinkTest, AddLinkObjectivePartialMutationOnFuncSizeMismatch) {
 // add_link_equal_con overloads -- falls through to that function's generic
 // `default` case, which treats Path as a single-node region and silently
 // mis-sizes it. check_function_size now rejects Path up-front for any
-// non-PathToPath link, pointing the caller at PathToPath instead.
+// non-PathToPath link, explaining what a link can join instead.
 //
 // §1.10b (bug): the PathToPath branch itself dropped any appended link-param
 // rows when assembling v_index_ from link_param_locs_, unlike the `default`
@@ -690,10 +691,17 @@ TEST_F(OcpDirectLinkTest, PathRegionInReadRegionsLinkRejected) {
 
     // Region Path on the second phase with the default (ReadRegions) link
     // flag must be rejected before any mutation.
-    EXPECT_THROW(ocp.base().add_direct_link_equal_con(0, PhaseRegionFlags::Back, vars, 1,
-                                                      PhaseRegionFlags::Path, vars,
-                                                      ScaleModes::AUTO),
-                 std::invalid_argument);
+    try {
+        ocp.base().add_direct_link_equal_con(0, PhaseRegionFlags::Back, vars, 1,
+                                             PhaseRegionFlags::Path, vars, ScaleModes::AUTO);
+        FAIL() << "expected std::invalid_argument for a Path region in a ReadRegions link";
+    } catch (const std::invalid_argument &e) {
+        const std::string msg = e.what();
+        EXPECT_NE(msg.find("Transcription Error!!!"), std::string::npos) << msg;
+        EXPECT_NE(msg.find("Link Equality Constraint"), std::string::npos) << msg;
+        EXPECT_EQ(msg.find("PathToPath"), std::string::npos) << msg;
+        EXPECT_NE(msg.find("along the paths of two phases"), std::string::npos) << msg;
+    }
     EXPECT_EQ(ocp.base().link_equalities_.size(), before)
         << "Rejected Path-region link must leave the constraint map untouched";
 }
