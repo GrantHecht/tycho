@@ -4,10 +4,13 @@
 // Round-trip checks for classic, modified (MEE), and Cartesian element sets.
 ///////////////////////////////////////////////////////////////////////////////
 
-#include <tycho/tycho.h>
 #include "astro_test_utils.h"
 #include <cmath>
 #include <gtest/gtest.h>
+#include <limits>
+#include <numbers>
+#include <random>
+#include <tycho/tycho.h>
 
 using namespace tycho;
 using namespace TychoTest;
@@ -97,5 +100,63 @@ TEST(KeplerConversions, HyperbolicClassicToCartesian) {
     for (int i = 0; i < 6; ++i) {
         EXPECT_NEAR(rv[i], rv2[i], 1e-8)
             << "Component " << i << " mismatch in hyperbolic cart round trip";
+    }
+}
+
+TEST(KeplerConversions, ApsidesFiniteAndAnomalyAccurate) {
+    const double pi = std::numbers::pi;
+    std::mt19937_64 rng(0x5eed1234ULL);
+    std::uniform_real_distribution<double> dist(0.0, 1.0);
+
+    auto wrap_diff = [pi](double a, double b) {
+        double d = std::fmod(a - b, 2.0 * pi);
+        if (d > pi)
+            d -= 2.0 * pi;
+        if (d < -pi)
+            d += 2.0 * pi;
+        return std::abs(d);
+    };
+
+    for (int k = 0; k < 2000; ++k) {
+        Vector6<double> oe;
+        oe[0] = 7000.0 + 33000.0 * dist(rng);
+        oe[1] = 0.01 + 0.89 * dist(rng);
+        oe[2] = pi * dist(rng);
+        oe[3] = 2.0 * pi * dist(rng);
+        oe[4] = 2.0 * pi * dist(rng);
+        oe[5] = 0.0;
+
+        for (int apsis = 0; apsis < 2; ++apsis) {
+            const double expected_anomaly = (apsis == 0) ? 0.0 : pi;
+            oe[5] = expected_anomaly;
+            const auto rv = classic_to_cartesian(oe, MU_EARTH);
+            const auto mean_elems = cartesian_to_classic(rv, MU_EARTH);
+            const auto true_elems = cartesian_to_classic_true(rv, MU_EARTH);
+
+            for (int i = 0; i < 6; ++i) {
+                EXPECT_TRUE(std::isfinite(mean_elems[i]))
+                    << "mean anomaly conversion element " << i << " not finite (orbit " << k
+                    << ", apsis " << apsis << ")";
+                EXPECT_TRUE(std::isfinite(true_elems[i]))
+                    << "true anomaly conversion element " << i << " not finite (orbit " << k
+                    << ", apsis " << apsis << ")";
+            }
+            EXPECT_LT(wrap_diff(mean_elems[5], expected_anomaly), 1e-6)
+                << "mean anomaly wrong (orbit " << k << ", apsis " << apsis << ")";
+            EXPECT_LT(wrap_diff(true_elems[5], expected_anomaly), 1e-6)
+                << "true anomaly wrong (orbit " << k << ", apsis " << apsis << ")";
+        }
+    }
+}
+
+TEST(KeplerConversions, NaNInputGivesNaNOutput) {
+    const Vector6<double> nan_state =
+        Vector6<double>::Constant(std::numeric_limits<double>::quiet_NaN());
+
+    const auto mean_elems = cartesian_to_classic(nan_state, MU_EARTH);
+    const auto true_elems = cartesian_to_classic_true(nan_state, MU_EARTH);
+    for (int i = 0; i < 6; ++i) {
+        EXPECT_TRUE(std::isnan(mean_elems[i])) << "mean element " << i << " is not NaN";
+        EXPECT_TRUE(std::isnan(true_elems[i])) << "true element " << i << " is not NaN";
     }
 }

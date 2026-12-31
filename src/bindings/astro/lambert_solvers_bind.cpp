@@ -32,14 +32,19 @@ void lambert_solvers_build(FunctionRegistry &reg, nb::module_ &m);
 void tycho::lambert_solvers_build(FunctionRegistry &reg, nb::module_ &m) {
 
     // The scalar lambert_izzo overloads NaN-poison V1/V2 when the underlying
-    // iteration fails to converge within maxiters=20.  Translate at the
-    // binding boundary to RuntimeError, mirroring the propagate_cartesian
-    // pattern in kepler_utils.cpp.  (The vectorized overload below returns
-    // exitcodes per call, so it does not need translation.)
+    // iteration fails to converge within maxiters=20 or R1 and R2 lie on one
+    // line (transfer angle 0 or 180 degrees), which leaves the transfer plane
+    // undefined.  Translate at the binding boundary to RuntimeError, mirroring
+    // the propagate_cartesian pattern in kepler_utils.cpp.  (The vectorized
+    // overload below returns exitcodes per call, so it does not need
+    // translation.)
     auto check_finite_pair = [](const std::array<Vector3<double>, 2> &result, const char *name) {
         if (!result[0].allFinite() || !result[1].allFinite())
-            throw std::runtime_error(std::string(name) +
-                                     ": iteration did not converge within 20 iterations");
+            throw std::runtime_error(
+                std::string(name) +
+                ": no solution; either the iteration did not converge within 20 iterations or "
+                "R1 and R2 lie on one line (transfer angle 0 or 180 degrees), which leaves the "
+                "transfer plane undefined");
         return nb::make_tuple(result[0], result[1]);
     };
 
@@ -75,7 +80,9 @@ tuple[ndarray shape (3,), ndarray shape (3,)]
 Raises
 ------
 RuntimeError
-    If the iteration fails to converge within 20 iterations.
+    If the iteration fails to converge within 20 iterations, or if R1 and R2
+    lie on one line (transfer angle 0 or 180 degrees), which leaves the
+    transfer plane undefined.
 
 See Also
 --------
@@ -122,7 +129,9 @@ tuple[ndarray shape (3,), ndarray shape (3,)]
 Raises
 ------
 RuntimeError
-    If the iteration fails to converge within 20 iterations.
+    If the iteration fails to converge within 20 iterations, or if R1 and R2
+    lie on one line (transfer angle 0 or 180 degrees), which leaves the
+    transfer plane undefined.
 )doc");
 
     m.def("lambert_izzo_multirev",
@@ -163,7 +172,9 @@ tuple[ndarray shape (3,), ndarray shape (3,)]
 Raises
 ------
 RuntimeError
-    If the iteration fails to converge within 20 iterations.
+    If the iteration fails to converge within 20 iterations, or if R1 and R2
+    lie on one line (transfer angle 0 or 180 degrees), which leaves the
+    transfer plane undefined.
 )doc");
 
     using NumpyMat = Eigen::Matrix<double, -1, -1, Eigen::RowMajor>;

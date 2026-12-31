@@ -408,16 +408,18 @@ For numeric-array input use the ``(array, mu)`` overload.
     // diagnostic surface and is intentionally deferred to a follow-up; the
     // enriched messages below list the typical causes so users can debug
     // without it.
-    m.def("propagate_cartesian", [](const Vector6<double> &RV, double dt, double mu) {
-        const auto rv = propagate_cartesian(RV, dt, mu);
-        if (!rv.allFinite())
-            throw std::runtime_error(
-                "propagate_cartesian: LCD iteration did not converge "
-                "(check dt magnitude, hyperbolic asymptote at sqrt(-alpha)*X = 30, "
-                "or non-finite inputs)");
-        return rv;
-    },
-          R"doc(Propagate a Cartesian state forward under two-body gravity.
+    m.def(
+        "propagate_cartesian",
+        [](const Vector6<double> &RV, double dt, double mu) {
+            const auto rv = propagate_cartesian(RV, dt, mu);
+            if (!rv.allFinite())
+                throw std::runtime_error(
+                    "propagate_cartesian: LCD iteration did not converge "
+                    "(check dt magnitude, hyperbolic asymptote at sqrt(-alpha)*X = 30, "
+                    "or non-finite inputs)");
+            return rv;
+        },
+        R"doc(Propagate a Cartesian state forward under two-body gravity.
 
 Uses the universal-variable LCD (Stumpff-function) iteration followed by
 the Goodyear f-g map.  Supports elliptic and hyperbolic trajectories.
@@ -439,12 +441,13 @@ ndarray, shape (6,)
 Raises
 ------
 ValueError
-    If ``mu <= 0``, ``dt`` is non-finite, ``RV`` contains non-finite
-    entries, or ``|R0| == 0``.
+    If ``mu <= 0``, ``dt`` is non-finite, a velocity entry is non-finite,
+    or the position norm is not positive (zero or NaN position).
 RuntimeError
     If the LCD iteration fails to converge (near-parabolic orbits, very
-    large time steps) or the hyperbolic-asymptote guard fires
-    (``sqrt(-alpha)*X ≈ 30``).
+    large time steps), the hyperbolic-asymptote guard fires
+    (``sqrt(-alpha)*X ≈ 30``), or the input position is infinite (the
+    resulting non-finite output is reported as a runtime error).
 )doc");
     // propagate_classic / propagate_modified do not run an LCD iteration —
     // input validation in the C++ overloads (see kepler_propagation.h) raises

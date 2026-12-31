@@ -1,4 +1,5 @@
 #pragma once
+#include "tycho/detail/astro/conversions/kepler_utils.h"
 #include "tycho/vector_functions.h"
 
 #include <limits>
@@ -98,12 +99,12 @@ void lambert_izzo_impl(const Vector3<Scalar> &R1dim, const Vector3<Scalar> &R2di
 
     Scalar r2 = norm(R2);
     Scalar logdt = log(dt);
-    // NOTE (OC §3.9): R1_hat . R2_hat lies in [-1, 1] mathematically, but for
-    // near-collinear R1/R2 (0 deg or 180 deg transfer) round-off can push the
-    // acos() argument marginally outside that range, returning NaN here.
-    // Even when theta itself is finite, exactly-collinear R1/R2 make nhat
-    // (below) the zero vector — see the NaN-with-success warning there.
-    Scalar theta = acos(Scalar(R1.dot(R2)) / r2);
+    // R1_hat . R2_hat lies in [-1, 1] mathematically, but for near-collinear
+    // R1/R2 (0 deg or 180 deg transfer) round-off can push the acos() argument
+    // marginally outside that range; limit it to [-1, 1] (NaN stays NaN).
+    // Even when theta itself is finite, collinear R1/R2 leave nhat (below)
+    // undefined — see the warning at the nhat computation.
+    Scalar theta = acos(detail::clamp_acos_arg(Scalar(Scalar(R1.dot(R2)) / r2)));
 
     /////////////////////////////////////////////////////////////////////////////////////////
 
@@ -356,19 +357,40 @@ void lambert_izzo_impl(const Vector3<Scalar> &R1dim, const Vector3<Scalar> &R2di
     Vector3<Scalar> that1;
     Vector3<Scalar> that2;
 
-    // WARNING (OC §3.9): "NaN-with-success" — when R1 and R2 are (numerically)
-    // collinear (0 deg or 180 deg transfer), cross(R1, R2) is the zero vector,
-    // so `nhat / norm(nhat)` is 0/0 and NaN-poisons nhat (and therefore
-    // V1/V2 below) via that1/that2. This collinearity check happens after
-    // the Newton convergence loop above, whose `exint` exit code reflects
-    // only |x1 - xn| < tol — it is entirely independent of this geometric
+    // "NaN-with-success": when R1 and R2 are collinear (0 deg or 180 deg
+    // transfer), cross(R1, R2) is at best rounding noise off the coordinate
+    // axes, so its direction is meaningless. Treat a cross-product norm below
+    // 1e-12 as collinear and set nhat to NaN, which NaN-poisons nhat (and
+    // therefore V1/V2 below) via that1/that2. This check happens after the
+    // Newton convergence loop above, whose `exint` exit code reflects only
+    // |x1 - xn| < tol — it is entirely independent of this geometric
     // degeneracy. A collinear-geometry call can therefore report exint = 0
     // (converged) while V1/V2 are NaN; callers must check V1.allFinite() /
     // V2.allFinite() directly and not rely on exint alone (both public
     // lambert_izzo() overloads below already NaN-poison on exint != 0 for
     // Scalar=double, but do not separately guard this collinear case).
     cross(R1, R2, nhat);
-    nhat = (nhat / norm(nhat)) * lwsign;
+    Scalar nhat_norm = norm(nhat);
+    if constexpr (RisScalar) {
+        if (nhat_norm < Scalar(1.0e-12)) {
+            nhat.setConstant(std::numeric_limits<Scalar>::quiet_NaN());
+        } else {
+            nhat = (nhat / nhat_norm) * lwsign;
+        }
+    } else {
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        for (int i = 0; i < Scalar::SizeAtCompileTime; i++) {
+            if (nhat_norm[i] < 1.0e-12) {
+                nhat[0][i] = nan;
+                nhat[1][i] = nan;
+                nhat[2][i] = nan;
+            } else {
+                nhat[0][i] = (nhat[0][i] / nhat_norm[i]) * lwsign[i];
+                nhat[1][i] = (nhat[1][i] / nhat_norm[i]) * lwsign[i];
+                nhat[2][i] = (nhat[2][i] / nhat_norm[i]) * lwsign[i];
+            }
+        }
+    }
 
     cross(nhat, R1, that1);
     cross(nhat, R2, that2);
@@ -404,13 +426,14 @@ void lambert_izzo_impl(const Vector3<Scalar> &R1dim, const Vector3<Scalar> &R2di
 /// @param[in] longway True to use the long-way (> π) transfer arc; false for short-way.
 /// @return `std::array<Vector3<Scalar>, 2>` = `{V1, V2}`, the departure and arrival
 ///         velocity vectors. For Scalar=double, NaN-poisoned on non-convergence.
-/// @warning "NaN-with-success" (OC §3.9): a 0° or 180° transfer (R1, R2
-///          numerically collinear) leaves the transfer-plane normal
-///          undefined, and V1/V2 come back NaN even though the Newton solve
-///          itself converges — the NaN-poison-on-`exint!=0` guard here does
-///          NOT catch this case. Check `V1.allFinite()`/`V2.allFinite()` for
-///          collinear-geometry inputs rather than relying on convergence
-///          alone; see the in-body warning at the `nhat` computation.
+/// @warning "NaN-with-success": a 0° or 180° transfer (R1, R2 collinear,
+///          i.e. a cross-product norm below 1e-12 after normalization) has an
+///          undefined transfer-plane normal and comes back NaN even though
+///          the Newton solve itself converges — the NaN-poison-on-`exint!=0`
+///          guard here does NOT catch this case (exint stays 0). Check
+///          `V1.allFinite()`/`V2.allFinite()` for collinear-geometry inputs
+///          rather than relying on convergence alone; see the in-body warning
+///          at the `nhat` computation.
 template <class Scalar>
 std::array<Vector3<Scalar>, 2> lambert_izzo(const Vector3<Scalar> &R1, const Vector3<Scalar> &R2,
                                             Scalar dt, double mu, bool longway) {
@@ -448,9 +471,10 @@ std::array<Vector3<Scalar>, 2> lambert_izzo(const Vector3<Scalar> &R1, const Vec
 ///                        (only meaningful when Nrevs > 0).
 /// @return `std::array<Vector3<Scalar>, 2>` = `{V1, V2}`, the departure and arrival
 ///         velocity vectors. For Scalar=double, NaN-poisoned on non-convergence.
-/// @warning "NaN-with-success" (OC §3.9): see the identical warning on the
+/// @warning "NaN-with-success": see the identical warning on the
 ///          zero-revolution lambert_izzo() overload above — collinear R1/R2
-///          NaN-poisons V1/V2 independently of the Newton solve's exint.
+///          set the normal to NaN and poison V1/V2 independently of the
+///          Newton solve's exint.
 /// @warning The theoretical maximum feasible revolution count for a given
 ///          transfer geometry/time-of-flight is never validated against the
 ///          caller-supplied `Nrevs`. Requesting more revolutions than the

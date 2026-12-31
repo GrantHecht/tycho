@@ -67,6 +67,16 @@ class TestLambertScalar(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             typy.astro.lambert_izzo(R1, R2, 1.0, self.MU, True)
 
+    def test_exact_antipodal_raises_runtime_error(self):
+        # Exactly 180 degrees off the coordinate axes: cross(R1, R2) is
+        # rounding noise, not zero, so an unclamped normal would give finite
+        # wrong velocities. The solver sets the normal to NaN and the scalar
+        # binding's allFinite() guard raises RuntimeError.
+        R1 = np.array([0.4, 0.5, 0.7681145747868608])
+        R2 = -1.7 * R1
+        with self.assertRaises(RuntimeError):
+            typy.astro.lambert_izzo(R1, R2, 3.0, self.MU, False)
+
 
 class TestLambertBatchValidation(unittest.TestCase):
     MU = 1.0

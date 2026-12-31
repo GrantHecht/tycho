@@ -1271,12 +1271,13 @@ def propagate_cartesian(arg0: Annotated[NDArray[numpy.float64], dict(shape=(6), 
     Raises
     ------
     ValueError
-        If ``mu <= 0``, ``dt`` is non-finite, ``RV`` contains non-finite
-        entries, or ``|R0| == 0``.
+        If ``mu <= 0``, ``dt`` is non-finite, a velocity entry is non-finite,
+        or the position norm is not positive (zero or NaN position).
     RuntimeError
         If the LCD iteration fails to converge (near-parabolic orbits, very
-        large time steps) or the hyperbolic-asymptote guard fires
-        (``sqrt(-alpha)*X ≈ 30``).
+        large time steps), the hyperbolic-asymptote guard fires
+        (``sqrt(-alpha)*X ≈ 30``), or the input position is infinite (the
+        resulting non-finite output is reported as a runtime error).
     """
 
 def propagate_classic(arg0: Annotated[NDArray[numpy.float64], dict(shape=(6), order='C')], arg1: float, arg2: float, /) -> Annotated[NDArray[numpy.float64], dict(shape=(6), order='C')]:
@@ -1371,7 +1372,9 @@ def lambert_izzo(R1: Annotated[NDArray[numpy.float64], dict(shape=(3), order='C'
     Raises
     ------
     RuntimeError
-        If the iteration fails to converge within 20 iterations.
+        If the iteration fails to converge within 20 iterations, or if R1 and R2
+        lie on one line (transfer angle 0 or 180 degrees), which leaves the
+        transfer plane undefined.
 
     See Also
     --------
@@ -1413,7 +1416,9 @@ def lambert_izzo(R1: Annotated[NDArray[numpy.float64], dict(shape=(3), order='C'
     Raises
     ------
     RuntimeError
-        If the iteration fails to converge within 20 iterations.
+        If the iteration fails to converge within 20 iterations, or if R1 and R2
+        lie on one line (transfer angle 0 or 180 degrees), which leaves the
+        transfer plane undefined.
     """
 
 @overload
@@ -1505,15 +1510,19 @@ def lambert_izzo_multirev(R1: Annotated[NDArray[numpy.float64], dict(shape=(3), 
     Raises
     ------
     RuntimeError
-        If the iteration fails to converge within 20 iterations.
+        If the iteration fails to converge within 20 iterations, or if R1 and R2
+        lie on one line (transfer angle 0 or 180 degrees), which leaves the
+        transfer plane undefined.
     """
 
 def modified_dynamics(arg: float, /) -> _tychopy.vector_functions.VectorFunction:
     """
     Build the MEE two-body dynamics VectorFunction with an RSW-frame non-two-body acceleration (IR=9, OR=6).
 
-    Returns a VectorFunction suitable for use as the ODE of an optimal-control
-    :class:`~tychopy.optimal_control.PhaseInterface`.
+    Returns a VectorFunction for the MEE dynamics. To use it as the ODE of an
+    optimal-control :class:`~tychopy.optimal_control.PhaseInterface`, wrap it in an
+    :class:`~tychopy.optimal_control.ODEBase` subclass that supplies the time slot
+    and composes the state and acceleration inputs.
 
     Input layout ``[state(6), a(3)]``:
 
@@ -1545,8 +1554,10 @@ def cartesian_dynamics(arg: float, /) -> _tychopy.vector_functions.VectorFunctio
     """
     Build the Cartesian two-body dynamics VectorFunction with a non-two-body acceleration (IR=9, OR=6).
 
-    Returns a VectorFunction suitable for use as the ODE of an optimal-control
-    :class:`~tychopy.optimal_control.PhaseInterface`.
+    Returns a VectorFunction for the Cartesian dynamics. To use it as the ODE of an
+    optimal-control :class:`~tychopy.optimal_control.PhaseInterface`, wrap it in an
+    :class:`~tychopy.optimal_control.ODEBase` subclass that supplies the time slot
+    and composes the state and acceleration inputs.
 
     Input layout ``[state(6), a(3)]``:
 
@@ -1578,8 +1589,10 @@ def crtbp_dynamics(arg: float, /) -> _tychopy.vector_functions.VectorFunction:
     """
     Build the CR3BP dynamics VectorFunction in the synodic frame (IR=9, OR=6).
 
-    Returns a VectorFunction suitable for use as the ODE of an optimal-control
-    :class:`~tychopy.optimal_control.PhaseInterface`.
+    Returns a VectorFunction for the CR3BP dynamics. To use it as the ODE of an
+    optimal-control :class:`~tychopy.optimal_control.PhaseInterface`, wrap it in an
+    :class:`~tychopy.optimal_control.ODEBase` subclass that supplies the time slot
+    and composes the state and acceleration inputs.
 
     Input layout ``[state(6), a(3)]``:
 

@@ -15,6 +15,7 @@
 #pragma once
 #include "tycho/detail/astro/kepler/kepler_lcd_iterate.h"
 #include "tycho/vector_functions.h"
+#include <type_traits>
 
 namespace tycho::astro {
 
@@ -114,6 +115,34 @@ template <class Scalar> inline Scalar elliptic_kepler_seed(Scalar e, Scalar M) {
     Scalar w = pow(abs(r) + sqrt(disc), 2.0 / 3.0);
     Scalar E1 = (2.0 * r * w / (w * w + w * q + q * q) + Ma) / d;
     return s * E1 + 2.0 * PI * n;
+}
+
+/// @internal
+/// @brief Limit an acos() argument to [-1, 1] while preserving NaN.
+///
+/// Supports floating-point scalars and fixed-size Eigen lane arrays. Values
+/// outside [-1, 1] are clipped per lane; NaN lanes remain NaN.
+/// @endinternal
+template <class Scalar> inline Scalar clamp_acos_arg(Scalar x) {
+    if constexpr (std::is_floating_point_v<Scalar>) {
+        if (x > Scalar(1)) {
+            return Scalar(1);
+        }
+        if (x < Scalar(-1)) {
+            return Scalar(-1);
+        }
+        return x;
+    } else {
+        Scalar y = x;
+        for (int i = 0; i < Scalar::SizeAtCompileTime; ++i) {
+            if (x[i] > 1.0) {
+                y[i] = 1.0;
+            } else if (x[i] < -1.0) {
+                y[i] = -1.0;
+            }
+        }
+        return y;
+    }
 }
 
 } // namespace detail
@@ -318,12 +347,14 @@ Vector6<Scalar> classic_to_cartesian(const Vector6<Scalar> &oelems, Scalar mu) {
 /// @return Six classical elements [a, e, i, Omega, omega, M], where M is the
 ///         elliptic mean anomaly (M = E − e·sin(E)) for e < 1 and the hyperbolic
 ///         mean anomaly (M = e·sinh(H) − H) for e > 1.
-/// @warning `v`, `Omega`, `w`, and `i` are each computed via `acos()` of a
-///          normalized-vector dot product. Mathematically these arguments lie
-///          in [-1, 1], but floating-point round-off (e.g. near-collinear
-///          `evec`/`R`, near-zero eccentricity, or near-zero/near-180°
-///          inclination) can push an argument marginally outside [-1, 1],
-///          making `acos()` return NaN with no clamp/guard.
+/// @warning `v`, `Omega`, `w`, and `i` are each computed via `acos()`, with the
+///          argument limited to [-1, 1] so round-off from normalized-vector
+///          dot products cannot push it outside that range; NaN stays NaN.
+///          For an equatorial orbit (inclination 0 or 180 degrees) the node
+///          vector vanishes, so `Omega` is NaN (0/0) and `w` is finite but has
+///          no meaning. For a circular orbit the eccentricity vector vanishes
+///          and stays zero when normalized, so `w` and the anomaly (`M`) are
+///          finite but have no meaning. NaN inputs propagate to NaN outputs.
 /// @warning `M` is derived from `v` via `atan(tan(v/2)/sqrt((1+e)/(1-e)))`
 ///          (elliptic) or `atanh(tan(v/2)/sqrt((1+e)/(e-1)))` (hyperbolic).
 ///          `atanh`'s argument must lie strictly in (-1, 1); near-parabolic
@@ -346,7 +377,7 @@ template <class Scalar> Vector6<Scalar> cartesian_to_classic(const Vector6<Scala
     Scalar e = evec.norm();
 
     Scalar drv = R.dot(V);
-    Scalar v = acos(evec.normalized().dot(R.normalized()));
+    Scalar v = acos(detail::clamp_acos_arg(Scalar(evec.normalized().dot(R.normalized()))));
     if (drv < 0)
         v = 2.0 * PI - v;
 
@@ -360,15 +391,15 @@ template <class Scalar> Vector6<Scalar> cartesian_to_classic(const Vector6<Scala
         M = e * sinh(H) - H;
     }
 
-    Scalar Omega = acos(nvec[0] / nvec.norm());
+    Scalar Omega = acos(detail::clamp_acos_arg(Scalar(nvec[0] / nvec.norm())));
     if (nvec[1] < 0)
         Omega = 2.0 * PI - Omega;
 
-    Scalar w = acos(evec.normalized().dot(nvec.normalized()));
+    Scalar w = acos(detail::clamp_acos_arg(Scalar(evec.normalized().dot(nvec.normalized()))));
     if (evec[2] < 0)
         w = 2.0 * PI - w;
 
-    Scalar i = acos(hvec[2] / hvec.norm());
+    Scalar i = acos(detail::clamp_acos_arg(Scalar(hvec[2] / hvec.norm())));
 
     Scalar a = 1.0 / (2.0 / R.norm() - V.squaredNorm() / mu);
 
@@ -674,11 +705,14 @@ Vector6<Scalar> cartesian_to_modified(const Vector6<Scalar> &XV, Scalar mu) {
 /// @param XV Six Cartesian state [rx, ry, rz, vx, vy, vz].
 /// @param mu Gravitational parameter (km³/s² or consistent units).
 /// @return Six classical elements [a, e, i, Omega, omega, nu] (nu = true anomaly).
-/// @warning `nu` (v), `Omega`, `w`, and `i` are each computed via `acos()` of a
-///          normalized-vector dot product — see the identical warning on
-///          cartesian_to_classic(). Round-off can push an argument marginally
-///          outside [-1, 1] (near-collinear vectors, near-zero eccentricity or
-///          inclination), making `acos()` return NaN with no clamp/guard.
+/// @warning `nu` (v), `Omega`, `w`, and `i` are each computed via `acos()`, with
+///          the argument limited to [-1, 1] so round-off from normalized-vector
+///          dot products cannot push it outside that range; NaN stays NaN.
+///          For an equatorial orbit (inclination 0 or 180 degrees) the node
+///          vector vanishes, so `Omega` is NaN (0/0) and `w` is finite but has
+///          no meaning. For a circular orbit the eccentricity vector vanishes
+///          and stays zero when normalized, so `w` and the anomaly (`nu`) are
+///          finite but have no meaning. NaN inputs propagate to NaN outputs.
 template <class Scalar>
 Vector6<Scalar> cartesian_to_classic_true(const Vector6<Scalar> &XV, Scalar mu) {
 
@@ -697,19 +731,19 @@ Vector6<Scalar> cartesian_to_classic_true(const Vector6<Scalar> &XV, Scalar mu) 
     Scalar e = evec.norm();
 
     Scalar drv = R.dot(V);
-    Scalar v = acos(evec.normalized().dot(R.normalized()));
+    Scalar v = acos(detail::clamp_acos_arg(Scalar(evec.normalized().dot(R.normalized()))));
     if (drv < 0)
         v = 2.0 * PI - v;
 
-    Scalar Omega = acos(nvec[0] / nvec.norm());
+    Scalar Omega = acos(detail::clamp_acos_arg(Scalar(nvec[0] / nvec.norm())));
     if (nvec[1] < 0)
         Omega = 2.0 * PI - Omega;
 
-    Scalar w = acos(evec.normalized().dot(nvec.normalized()));
+    Scalar w = acos(detail::clamp_acos_arg(Scalar(evec.normalized().dot(nvec.normalized()))));
     if (evec[2] < 0)
         w = 2.0 * PI - w;
 
-    Scalar i = acos(hvec[2] / hvec.norm());
+    Scalar i = acos(detail::clamp_acos_arg(Scalar(hvec[2] / hvec.norm())));
 
     Scalar a = 1.0 / (2.0 / R.norm() - V.squaredNorm() / mu);
 
