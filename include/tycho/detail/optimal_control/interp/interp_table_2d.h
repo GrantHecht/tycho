@@ -13,6 +13,7 @@
 // =============================================================================
 
 #pragma once
+#include <limits>
 #include <vector>
 
 #include <hven/core/errors.h>

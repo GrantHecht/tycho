@@ -20,6 +20,8 @@
 #include "utils/tycho_utils.h"
 #include "vf/tycho_vector_functions.h"
 
+#include <string>
+
 namespace tycho {
 void vector_functions_build(FunctionRegistry &reg, nb::module_ &m);
 void solvers_build(FunctionRegistry &reg, nb::module_ &m);

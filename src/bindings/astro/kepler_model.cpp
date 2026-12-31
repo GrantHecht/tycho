@@ -16,6 +16,8 @@
 #include "astro/tycho_astro.h"
 #include "optimal_control/tycho_optimal_control.h"
 
+#include <string>
+
 // TychoBind<KeplerPropagator> — defined here since KeplerPropagator.h's inline Build was removed.
 namespace tycho {
 using namespace tycho::vf;

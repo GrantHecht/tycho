@@ -18,6 +18,9 @@
 
 #include "tycho/detail/vf/scaling/auto_scaling_utils.h"
 
+#include <array>
+#include <string>
+
 using tycho::solvers::ConstraintFunction;
 using tycho::solvers::ObjectiveFunction;
 using tycho::vf::IOScaled;

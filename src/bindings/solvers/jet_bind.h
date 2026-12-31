@@ -20,6 +20,8 @@
 #include "tycho/detail/hven_namespaces.h"
 #include "tycho/detail/solvers/jet.h"
 
+#include <functional>
+
 // Partial specialisation: when Arg = nb::args, dereference via args_proxy so
 // the genfunc receives nb::detail::args_proxy (the unpacked argument sequence).
 namespace tycho::solvers::jet_detail {

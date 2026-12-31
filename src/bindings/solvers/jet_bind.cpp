@@ -19,6 +19,8 @@
 #include "tycho/detail/solvers/jet.h"
 #include "tycho/detail/solvers/nlp_backend.h"
 
+#include <functional>
+
 using namespace tycho;
 using namespace tycho::vf;
 using namespace tycho::oc;

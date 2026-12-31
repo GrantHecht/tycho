@@ -13,6 +13,8 @@
 // =============================================================================
 
 #pragma once
+#include <limits>
+
 #include <hven/core/errors.h>
 
 #include "tycho/detail/optimal_control/interp/interp_type.h"

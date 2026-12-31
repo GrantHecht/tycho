@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <iostream>
+#include <limits>
 
 #include "tycho/detail/solvers_vf/transcribed_problem.h"
 

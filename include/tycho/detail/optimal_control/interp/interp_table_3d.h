@@ -13,6 +13,7 @@
 // =============================================================================
 
 #pragma once
+#include <limits>
 #include <unsupported/Eigen/CXX11/Tensor>
 
 #include <hven/core/errors.h>

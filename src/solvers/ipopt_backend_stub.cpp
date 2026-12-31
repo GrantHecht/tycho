@@ -9,6 +9,7 @@
 #include "tycho/detail/solvers/nlp_backend.h"
 
 #include <stdexcept>
+#include <string>
 
 namespace tycho::solvers::ipopt_backend {
 

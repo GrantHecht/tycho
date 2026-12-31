@@ -2,6 +2,7 @@
 #include "tycho/detail/astro/conversions/kepler_utils.h"
 #include "tycho/vector_functions.h"
 
+#include <array>
 #include <limits>
 #include <type_traits>
 

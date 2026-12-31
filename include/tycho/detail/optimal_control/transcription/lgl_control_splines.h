@@ -17,6 +17,7 @@
 #include "tycho/detail/optimal_control/transcription/lgl_coeffs.h"
 #include "tycho/detail/vf/core/vector_function.h"
 #include "tycho/detail/vf/type_erasure/gf_type_erasure.h"
+#include <array>
 #include <hven/model/solver_interface_adapter.h>
 
 namespace tycho::oc {

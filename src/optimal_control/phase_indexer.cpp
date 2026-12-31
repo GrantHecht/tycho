@@ -14,6 +14,8 @@
 
 #include "tycho/detail/optimal_control/phase/phase_indexer.h"
 
+#include <array>
+
 using tycho::solvers::ConstraintFunction;
 using tycho::solvers::ObjectiveFunction;
 

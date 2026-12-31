@@ -16,6 +16,8 @@
 #pragma once
 #ifdef TYCHO_PYTHON_BINDINGS
 
+#include <string>
+
 // Free-function binding helper for ODESize member definitions.
 // Used by ODEBind.h and any other code that needs to expose ODE size members.
 

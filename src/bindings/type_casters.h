@@ -12,6 +12,8 @@
 #include <nanobind/stl/vector.h>
 
 #include <limits>
+#include <string>
+#include <variant>
 
 // ============================================================================
 // nanobind type casters for Tycho interface types.

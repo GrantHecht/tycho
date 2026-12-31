@@ -15,6 +15,8 @@
 #include "tycho/detail/optimal_control/core/optimal_control_flags.h"
 #include "tycho/detail/optimal_control/phase/optimal_control_problem.h"
 
+#include <string>
+
 namespace tycho {
 
 using oc::OptimalControlProblemBase;

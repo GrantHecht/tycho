@@ -13,6 +13,7 @@
 
 #pragma once
 
+#include <array>
 #include <functional> // std::invoke
 #include <tuple>      // std::tuple
 #include <type_traits>

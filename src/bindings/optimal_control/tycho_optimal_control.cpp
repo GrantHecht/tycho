@@ -16,6 +16,8 @@
 
 #include "tycho/detail/integrators/integrator.h"
 
+#include <string>
+
 namespace tycho {
 
 // Forward declarations for builders defined in separate .cpp files.

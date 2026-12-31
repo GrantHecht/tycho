@@ -18,6 +18,8 @@
 
 #include "dense_function_base_bind.h"
 
+#include <string>
+
 namespace tycho {
 
 using namespace tycho::vf;

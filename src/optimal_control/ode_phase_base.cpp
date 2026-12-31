@@ -26,6 +26,8 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <string>
+#include <variant>
 
 using tycho::vf::Arguments;
 using tycho::vf::IOScaled;

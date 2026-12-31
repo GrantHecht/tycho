@@ -18,6 +18,8 @@
 #include "pch.h"
 #include "tycho/detail/vf/type_erasure/generic_function.h"
 
+#include <string>
+
 // Forward-declare sub-namespaces so that the using-directives below compile
 // even before the module aggregate headers are included (e.g. in the bindings PCH).
 namespace tycho::vf {}

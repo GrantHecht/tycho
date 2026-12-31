@@ -15,6 +15,8 @@
 
 #include "ode_phase_bind.h"
 
+#include <string>
+
 using namespace tycho;
 using namespace tycho::vf;
 using namespace tycho::oc;

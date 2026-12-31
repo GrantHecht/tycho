@@ -21,6 +21,8 @@
 #include "dense_function_base_bind.h"
 #include "ode_sizes_bind.h"
 
+#include <string>
+
 namespace tycho::bind {
 
 using namespace tycho::vf;

@@ -26,6 +26,8 @@
 #include "tycho/detail/optimal_control/transcription/lgl_interp_functions.h"
 #include "tycho/detail/vf/derivatives/fd_deriv_arbitrary.h"
 
+#include <string>
+
 namespace tycho {
 
 using namespace tycho::vf;

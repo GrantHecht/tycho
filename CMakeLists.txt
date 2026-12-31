@@ -306,6 +306,10 @@ add_definitions(-DFMT_USE_LOCALE=0)
 if(WIN32)
 ## See : https://developercommunity.visualstudio.com/t/Access-violation-in-_Thrd_yield-after-up/10664660#T-N10669129-N10678728
 add_definitions(-D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
+# windows.h defines min()/max() macros that break std::min/std::max; the RPC
+# headers define small/hyper, which the Kepler code uses as names;
+# _USE_MATH_DEFINES makes M_PI visible in <cmath>.
+add_definitions(-DNOMINMAX -DWIN32_LEAN_AND_MEAN -D_USE_MATH_DEFINES)
 endif()
 
 

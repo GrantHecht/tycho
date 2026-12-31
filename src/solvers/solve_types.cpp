@@ -6,6 +6,7 @@
 
 #include <cctype>
 #include <stdexcept>
+#include <string>
 
 #include <fmt/format.h>
 
