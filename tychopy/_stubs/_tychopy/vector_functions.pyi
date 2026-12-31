@@ -11299,7 +11299,7 @@ class NumbaVectorFunction:
         Relative forward finite-difference step for Jacobian approximation (default 1e-6).
         The effective step for input ``i`` is ``jstepsize * max(1, |x_i|)``.
     hstepsize : float, optional
-        Relative forward finite-difference step for Hessian approximation (default 1e-6).
+        Relative forward finite-difference step for Hessian approximation (default 5e-6).
         The effective step for input ``i`` is ``hstepsize * max(1, |x_i|)``.
     """
 
@@ -11679,7 +11679,7 @@ class NumbaScalarFunction:
         Relative forward finite-difference step for Jacobian approximation (default 1e-6).
         The effective step for input ``i`` is ``jstepsize * max(1, |x_i|)``.
     hstepsize : float, optional
-        Relative forward finite-difference step for Hessian approximation (default 1e-6).
+        Relative forward finite-difference step for Hessian approximation (default 5e-6).
         The effective step for input ``i`` is ``hstepsize * max(1, |x_i|)``.
     """
 

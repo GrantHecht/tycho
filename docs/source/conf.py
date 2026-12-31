@@ -98,7 +98,9 @@ intersphinx_mapping = {
 # doi.org (cited in index.md's ASSET paper reference) 403s automated linkcheck
 # bots while resolving fine for a real browser — a known publisher-DOI-host
 # false positive, not a broken link. Ignored rather than chased.
-linkcheck_ignore = [r"^https://doi\.org/"]
+# www.intel.com (cited in building.md's oneAPI MKL install link) refuses
+# automated linkcheck bots with a 403 while resolving fine for a real browser.
+linkcheck_ignore = [r"^https://doi\.org/", r"^https://www\.intel\.com/"]
 
 # Strict mode (enabled in CI; relaxed locally if desired)
 nitpicky = True

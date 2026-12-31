@@ -1881,7 +1881,6 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     /// Declared bounds are in physical units. When auto-scaling is enabled the NLP
     /// decision variable is the physical value divided by that variable's scaling
     /// unit, so each bound is divided by the same unit before being staged.
-    /// @param np    The shared NLP to stage the bounds into.
     /// @param declaration The declaration the bound records are added to.
     /// @param pnum  The phase index, for diagnostics.
     /// @throws std::invalid_argument if a recorded index is out of range for its
@@ -2059,7 +2058,7 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     }
 
     /// @brief solve() hook: a single Phase IS the whole declared problem, so
-    ///        this appends exactly one @ref PhaseResult (index 0), spanning
+    ///        this appends exactly one @c PhaseResult (index 0), spanning
     ///        the full declared space. Ranges come from this phase's own
     ///        `indexer_` (the declared-space counts `transcribe_phase` hands
     ///        to `declaration.lay()`), never from the deciding stage's

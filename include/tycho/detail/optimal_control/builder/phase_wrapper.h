@@ -1226,8 +1226,8 @@ class Phase {
 
     /// @brief Run the engine-driven staged solve on the wrapped phase.
     /// @param engine The main-stage engine (IpmSolver, SqpSolver, or IpoptSolver).
-    /// @param opts   Mode/presolve/polish/warm options; see @ref
-    ///               tycho::solvers::BackendProblemBase::solve.
+    /// @param opts   Mode/presolve/polish/warm options; see
+    ///               @c tycho::solvers::BackendProblemBase::solve.
     /// @return The staged solve's result.
     tycho::solvers::SolveResult solve(tycho::solvers::EngineRef engine,
                                       const tycho::solvers::SolveOptions &opts = {}) {
@@ -1240,17 +1240,25 @@ class Phase {
     tycho::solvers::SolveResult solve(IpmSolver &e, const tycho::solvers::SolveOptions &opts = {}) {
         return phase_->solve(e, opts);
     }
+    /// @brief Run the staged solve with an SQP engine.
+    /// @param e     SQP engine to run.
+    /// @param opts  Mode/presolve/polish/warm options.
+    /// @return The staged solve's result.
     tycho::solvers::SolveResult solve(tycho::solvers::SqpSolver &e,
                                       const tycho::solvers::SolveOptions &opts = {}) {
         return phase_->solve(e, opts);
     }
+    /// @brief Run the staged solve with an Ipopt engine.
+    /// @param e     Ipopt engine to run.
+    /// @param opts  Mode/presolve/polish/warm options.
+    /// @return The staged solve's result.
     tycho::solvers::SolveResult solve(tycho::solvers::IpoptSolver &e,
                                       const tycho::solvers::SolveOptions &opts = {}) {
         return phase_->solve(e, opts);
     }
 
-    /// @brief Stage a batched (Jet) solve on the wrapped phase; see @ref
-    ///        tycho::solvers::BackendProblemBase::set_jet_job.
+    /// @brief Stage a batched (Jet) solve on the wrapped phase; see
+    ///        @c tycho::solvers::BackendProblemBase::set_jet_job.
     /// @param prototype Non-owning; the caller keeps it alive for the
     ///        duration of any Jet::map call this phase participates in.
     /// @param opts      Copied by value; passed to the per-jet-call clone's
@@ -1265,9 +1273,15 @@ class Phase {
     void set_jet_job(IpmSolver &e, tycho::solvers::SolveOptions opts) {
         phase_->set_jet_job(e, std::move(opts));
     }
+    /// @brief Stage a batched (Jet) solve on the wrapped phase with an SQP engine.
+    /// @param e     SQP engine to run.
+    /// @param opts  Copied by value; passed to the per-jet-call clone's solve().
     void set_jet_job(tycho::solvers::SqpSolver &e, tycho::solvers::SolveOptions opts) {
         phase_->set_jet_job(e, std::move(opts));
     }
+    /// @brief Stage a batched (Jet) solve on the wrapped phase with an Ipopt engine.
+    /// @param e     Ipopt engine to run.
+    /// @param opts  Copied by value; passed to the per-jet-call clone's solve().
     void set_jet_job(tycho::solvers::IpoptSolver &e, tycho::solvers::SolveOptions opts) {
         phase_->set_jet_job(e, std::move(opts));
     }

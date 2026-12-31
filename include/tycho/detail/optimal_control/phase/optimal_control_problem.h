@@ -1831,7 +1831,7 @@ struct OptimalControlProblemBase : BackendProblemBase {
         }
     }
 
-    /// @brief solve() hook: one @ref PhaseResult per phase, index-keyed the
+    /// @brief solve() hook: one @c PhaseResult per phase, index-keyed the
     ///        same way `this->phases` is, reusing the SAME per-phase offset
     ///        bookkeeping (`num_phase_vars_`/`num_phase_eq_cons_`/
     ///        `num_phase_iq_cons_`) that `collect_solver_output`/

@@ -725,6 +725,8 @@ namespace hven {
 /// @tparam OR  Output-row count.
 /// @endinternal
 template <int IR, int OR> struct SolverInterfaceAdapter<tycho::vf::GenericFunction<IR, OR>> {
+    /// @internal @brief Whether this adapter is registered with the solver interfaces.
+    /// @endinternal
     static constexpr bool registered = true;
     /// @internal @brief The registered handle type. @endinternal
     using GF = tycho::vf::GenericFunction<IR, OR>;

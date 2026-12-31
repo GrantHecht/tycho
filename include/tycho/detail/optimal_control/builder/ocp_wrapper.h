@@ -223,8 +223,8 @@ class OptimalControlProblem {
 
     /// @brief Run the engine-driven staged solve on the wrapped problem.
     /// @param engine The main-stage engine (IpmSolver, SqpSolver, or IpoptSolver).
-    /// @param opts   Mode/presolve/polish/warm options; see @ref
-    ///               tycho::solvers::BackendProblemBase::solve.
+    /// @param opts   Mode/presolve/polish/warm options; see
+    ///               @c tycho::solvers::BackendProblemBase::solve.
     /// @return The staged solve's result.
     /// @throws std::invalid_argument if no phases have been added.
     tycho::solvers::SolveResult solve(tycho::solvers::EngineRef engine,
@@ -240,19 +240,27 @@ class OptimalControlProblem {
         check_has_phases("solve");
         return ocp_.solve(e, opts);
     }
+    /// @brief Run the staged solve with an SQP engine.
+    /// @param e     SQP engine to run.
+    /// @param opts  Mode/presolve/polish/warm options.
+    /// @return The staged solve's result.
     tycho::solvers::SolveResult solve(tycho::solvers::SqpSolver &e,
                                       const tycho::solvers::SolveOptions &opts = {}) {
         check_has_phases("solve");
         return ocp_.solve(e, opts);
     }
+    /// @brief Run the staged solve with an Ipopt engine.
+    /// @param e     Ipopt engine to run.
+    /// @param opts  Mode/presolve/polish/warm options.
+    /// @return The staged solve's result.
     tycho::solvers::SolveResult solve(tycho::solvers::IpoptSolver &e,
                                       const tycho::solvers::SolveOptions &opts = {}) {
         check_has_phases("solve");
         return ocp_.solve(e, opts);
     }
 
-    /// @brief Stage a batched (Jet) solve on the wrapped problem; see @ref
-    ///        tycho::solvers::BackendProblemBase::set_jet_job.
+    /// @brief Stage a batched (Jet) solve on the wrapped problem; see
+    ///        @c tycho::solvers::BackendProblemBase::set_jet_job.
     /// @param prototype Non-owning; the caller keeps it alive for the
     ///        duration of any Jet::map call this problem participates in.
     /// @param opts      Copied by value; passed to the per-jet-call clone's
@@ -270,10 +278,16 @@ class OptimalControlProblem {
         check_has_phases("set_jet_job");
         ocp_.set_jet_job(e, std::move(opts));
     }
+    /// @brief Stage a batched (Jet) solve on the wrapped problem with an SQP engine.
+    /// @param e     SQP engine to run.
+    /// @param opts  Copied by value; passed to the per-jet-call clone's solve().
     void set_jet_job(tycho::solvers::SqpSolver &e, tycho::solvers::SolveOptions opts) {
         check_has_phases("set_jet_job");
         ocp_.set_jet_job(e, std::move(opts));
     }
+    /// @brief Stage a batched (Jet) solve on the wrapped problem with an Ipopt engine.
+    /// @param e     Ipopt engine to run.
+    /// @param opts  Copied by value; passed to the per-jet-call clone's solve().
     void set_jet_job(tycho::solvers::IpoptSolver &e, tycho::solvers::SolveOptions opts) {
         check_has_phases("set_jet_job");
         ocp_.set_jet_job(e, std::move(opts));

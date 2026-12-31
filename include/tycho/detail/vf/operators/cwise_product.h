@@ -101,13 +101,13 @@ struct CwiseFunctionProduct_Impl : VectorFunction<Derived, SZ_MAX<Func1::IRC, Fu
             throw std::invalid_argument(fmt::format(
                 "User Input Error in CwiseFunctionProduct: {}\n\tOutput Size of Func1 ( {} ) "
                 "does not match Output Size of Func2 ( {} )",
-                this->name(), this->func1.name(), this->func2.name()));
+                this->name(), this->func1.output_rows(), this->func2.output_rows()));
         }
         if (this->func1.input_rows() != this->func2.input_rows()) {
             throw std::invalid_argument(fmt::format(
                 "User Input Error in CwiseFunctionProduct: {}\n\tInput Size of Func1 ( {} ) "
-                "does not match Output Size of Func2 ( {} )",
-                this->name(), this->func1.name(), this->func2.name()));
+                "does not match Input Size of Func2 ( {} )",
+                this->name(), this->func1.input_rows(), this->func2.input_rows()));
         }
 
         this->set_io_rows(irtemp, this->func1.output_rows());

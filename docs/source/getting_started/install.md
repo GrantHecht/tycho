@@ -4,7 +4,8 @@
 Tycho is currently distributed as source and builds into a
 [conda](https://docs.conda.io/) environment — there is no PyPI package yet, so
 "installing" means building the `_tychopy` extension into your environment. The
-build is driven by CMake + Ninja and takes a few minutes the first time.
+build is driven by CMake + Ninja; the first build takes between half an hour and
+two hours, depending on the machine.
 
 This page is the quick path to a working `import tychopy`. For wheels, the
 documentation build, and the full list of CMake options, see
@@ -23,8 +24,9 @@ pip install numpy scipy matplotlib spiceypy
 
 ## 2. Get the source
 
-Tycho vendors three submodules (`dep/eigen`, `dep/fmt`, `dep/nanobind`), so clone
-recursively:
+Tycho vendors five submodules (`dep/eigen`, `dep/fmt`, `dep/nanobind`,
+`dep/pocketfft`, `dep/hven`). `dep/hven` — the NLP solver library tycho builds
+on — carries nested submodules of its own, so clone recursively:
 
 ```bash
 git clone --recurse-submodules https://github.com/GrantHecht/tycho.git
@@ -32,8 +34,8 @@ cd tycho
 ```
 
 (If you already cloned without `--recurse-submodules`, run
-`git submodule update --init --recursive`. The CMake helpers also initialize them
-on the first configure.)
+`git submodule update --init --recursive`. Configuring stops with an error when
+the submodules are missing.)
 
 ## 3. Build for your platform
 
