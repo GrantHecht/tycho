@@ -17,9 +17,9 @@ Tycho is a modular, extensible library for trajectory design and optimal control
 It uses a custom implementation of vector math formalisms to enable rapid 
 implementation of dynamical systems and automatic differentiation. The phase object 
 is the core of the optimal control functionality, and by linking multiple phases 
-together, the user can construct scenarios of arbitrary complexity. A high performance 
-interior-point optimizer (from the hven solver library) is included with the library, which enables quick 
-turnaround from concept to solution.
+together, the user can construct scenarios of arbitrary complexity. Tycho is built on 
+[hven](https://github.com/GrantHecht/hven), which provides its sparse, high-performance 
+interior-point and sequential quadratic programming (SQP) solvers.
 
 ## Origin
 
