@@ -79,6 +79,7 @@ defect implementation from the ASSET codebase. Defaults to ``False``
 
 Computes representative input magnitudes over the chosen phase region
 and variable indices, used internally to set automatic output scales.
+Returns ones when the phase's ``auto_scaling`` is off, otherwise the units.
 
 Parameters
 ----------

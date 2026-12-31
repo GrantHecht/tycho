@@ -435,3 +435,63 @@ TEST(LGLTableRobustness, LoadersShortRowNamesRowAndLengths) {
     expect_short_deriv([&] { tab.load_even_data2(good_nodes, derivatives); });
     expect_short_deriv([&] { tab.load_exact_data(good_nodes, derivatives); });
 }
+
+TEST(LGLTableRobustness, FailedDerivativeLoadLeavesFreshTableEmpty) {
+    LGLInterpTable tab(/*xv=*/1, /*uv=*/0, TranscriptionModes::LGL3);
+    std::vector<Eigen::VectorXd> xtudat;
+    for (int i = 0; i < 2; ++i) {
+        Eigen::VectorXd node(2);
+        node << double(i), double(i);
+        xtudat.push_back(node);
+    }
+    EXPECT_THROW(tab.load_even_data(xtudat), std::invalid_argument);
+    EXPECT_EQ(tab.num_states_, 0);
+    EXPECT_EQ(tab.num_blocks_, 0);
+    EXPECT_THROW((void)tab.interpolate(0.5), std::invalid_argument);
+}
+
+TEST(LGLTableRobustness, FailedDerivativeLoadInvalidatesOldData) {
+    LGLInterpTable tab(/*xv=*/1, /*uv=*/0, TranscriptionModes::LGL3);
+    std::vector<Eigen::VectorXd> good;
+    for (int i = 0; i < 5; ++i) {
+        double t = double(i) / 4.0;
+        Eigen::VectorXd node(2);
+        node << std::sin(t), t;
+        good.push_back(node);
+    }
+    ASSERT_NO_THROW(tab.load_even_data(good));
+
+    std::vector<Eigen::VectorXd> too_few;
+    for (int i = 0; i < 2; ++i) {
+        Eigen::VectorXd node(2);
+        node << double(i), double(i);
+        too_few.push_back(node);
+    }
+    EXPECT_THROW(tab.load_even_data(too_few), std::invalid_argument);
+    EXPECT_EQ(tab.num_states_, 0);
+    EXPECT_EQ(tab.num_blocks_, 0);
+    EXPECT_THROW((void)tab.interpolate(0.5), std::invalid_argument);
+}
+
+TEST(LGLTableRobustness, RefusedLoadPreservesOldData) {
+    LGLInterpTable tab(/*xv=*/1, /*uv=*/0, TranscriptionModes::LGL3);
+    std::vector<Eigen::VectorXd> good;
+    for (int i = 0; i < 5; ++i) {
+        double t = double(i) / 4.0;
+        Eigen::VectorXd node(2);
+        node << std::sin(t), t;
+        good.push_back(node);
+    }
+    ASSERT_NO_THROW(tab.load_even_data(good));
+    const Eigen::VectorXd before = tab.interpolate(0.5);
+
+    Eigen::VectorXd n0(2), n1(1), n2(2);
+    n0 << 0.0, 0.0;
+    n1 << 0.5;
+    n2 << 1.0, 1.0;
+    std::vector<Eigen::VectorXd> short_row{n0, n1, n2};
+    EXPECT_THROW(tab.load_even_data(short_row), std::invalid_argument);
+    const Eigen::VectorXd after = tab.interpolate(0.5);
+    EXPECT_NEAR((after - before).norm(), 0.0, 1e-12);
+    EXPECT_EQ(tab.num_states_, 5);
+}

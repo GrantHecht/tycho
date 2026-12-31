@@ -192,7 +192,10 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     ///////////////////////
   public:
     bool auto_scaling_ = false;         ///< Whether automatic variable/equation scaling is enabled.
-    bool sync_objective_scales_ = true; ///< Whether objective scales track the auto-scaling.
+    /// @brief Whether objective scales track the auto-scaling.
+    /// A phase's own sync_objective_scales has no effect while the phase is solved as part
+    /// of an optimal control problem, where the problem's flag decides.
+    bool sync_objective_scales_ = true;
 
     bool adaptive_mesh_ = false;  ///< Whether adaptive mesh refinement is enabled.
     bool print_mesh_info_ = true; ///< Whether to print mesh-refinement diagnostics.
@@ -238,6 +241,8 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     }
 
     /// @brief Enable or disable objective-scale synchronization and reset transcription.
+    /// A phase's own sync_objective_scales has no effect while the phase is solved as part
+    /// of an optimal control problem, where the problem's flag decides.
     /// @param sync  Whether objective scales track the auto-scaling.
     void set_sync_objective_scales(bool sync) {
         this->sync_objective_scales_ = sync;
@@ -1796,6 +1801,7 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
   public:
     /// @internal
     /// @brief Compute the input scaling vector for a function over a region.
+    /// Returns ones when the phase's auto_scaling is off, otherwise the units.
     /// @param flag  The phase region.
     /// @param XtUV  State/time/control variable indices.
     /// @param OPV   ODE-parameter variable indices.

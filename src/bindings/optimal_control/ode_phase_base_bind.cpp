@@ -1769,7 +1769,9 @@ the cached transcription and discards stored constraint values and multipliers.
 When ``True`` and :attr:`auto_scaling` is enabled, objective scale factors are
 updated together with the variable/constraint scales. Setting this attribute
 resets the cached transcription and discards stored constraint values and
-multipliers.
+multipliers. A phase's own ``sync_objective_scales`` has no effect while the
+phase is solved as part of an optimal control problem, where the problem's flag
+decides.
 )doc");
 
     obj.def("set_auto_scaling", &ODEPhaseBase::set_auto_scaling, nb::arg("auto_scaling") = true,

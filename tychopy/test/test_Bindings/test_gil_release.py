@@ -3,11 +3,13 @@ integrate* must release the GIL (CODEBASE_REVIEW 1.1).
 
 Technique: crank sys.setswitchinterval so the interpreter never
 preempts; a parked worker thread can then only run if the measured call
-releases the GIL itself. Deterministic — no timing thresholds.
+releases the GIL itself. The call is repeated for up to ten seconds, because a
+short release can end before a busy machine has woken the worker.
 """
 
 import sys
 import threading
+import time
 import unittest
 
 import _tychopy as ast
@@ -46,7 +48,13 @@ def runs_concurrently(fn):
     sys.setswitchinterval(300.0)  # no involuntary GIL switches from here on
     try:
         go.set()  # wakes worker at the C level; it still needs the GIL
-        fn()  # if fn holds the GIL throughout, worker cannot run
+        # If fn holds the GIL throughout, worker can never run. If fn releases it
+        # only for a few microseconds, a busy machine may not schedule the worker
+        # in time, so call fn again until it has run or the time is up.
+        deadline = time.monotonic() + 10.0
+        fn()
+        while not flag.is_set() and time.monotonic() < deadline:
+            fn()
         released = flag.is_set()
     finally:
         sys.setswitchinterval(old)

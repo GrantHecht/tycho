@@ -128,6 +128,28 @@ struct LGLInterpTable {
     Eigen::MatrixXd dx_weights_; ///< Polynomial weights for the state-derivative interpolant.
     Eigen::MatrixXd u_weights_;  ///< Polynomial weights for the control interpolant.
     VectorFunctionalX ode_;      ///< The ODE used to compute node derivatives.
+
+  private:
+    /// @internal
+    /// @brief Marks a table empty unless the loading function reaches its end.
+    /// @endinternal
+    struct LoadGuard {
+        LGLInterpTable *table_;
+        bool committed_ = false;
+
+        explicit LoadGuard(LGLInterpTable &table) : table_(&table) {}
+        ~LoadGuard() {
+            if (!this->committed_) {
+                this->table_->num_states_ = 0;
+                this->table_->num_blocks_ = 0;
+            }
+        }
+        LoadGuard(const LoadGuard &) = delete;
+        LoadGuard &operator=(const LoadGuard &) = delete;
+        void commit() { this->committed_ = true; }
+    };
+
+  public:
     /// @internal
     /// @brief Throw unless trajectory data has been loaded.
     /// @throws std::invalid_argument if the table holds no nodes.
@@ -473,6 +495,7 @@ struct LGLInterpTable {
         check_node_lengths(xtudat, this->xtu_vars_);
         check_input(xtudat);
         this->check_num_states(xtudat.size());
+        LoadGuard guard(*this);
         this->xtu_data_.resize(this->xtu_vars_, xtudat.size());
         this->xdot_data_.resize(this->x_vars_, xtudat.size());
         this->t0_ = xtudat[0][axis_];
@@ -509,6 +532,7 @@ struct LGLInterpTable {
                 this->xdot_data_.col(i) = datatmp[i].head(this->x_vars_);
             }
         }
+        guard.commit();
     }
 
     /// @internal
@@ -536,6 +560,7 @@ struct LGLInterpTable {
 
         check_input(xtudat);
         this->check_num_states(xtudat.size());
+        LoadGuard guard(*this);
 
         this->xtu_data_.resize(this->xtu_vars_, xtudat.size());
         this->xdot_data_.resize(this->x_vars_, xtudat.size());
@@ -554,6 +579,7 @@ struct LGLInterpTable {
             this->xtu_data_.col(i) = xtudat[i];
             this->xdot_data_.col(i) = xdotdat[i];
         }
+        guard.commit();
     }
 
     /// @internal
@@ -570,6 +596,7 @@ struct LGLInterpTable {
         }
         check_node_lengths(xtudat, this->xtu_vars_);
         check_input(xtudat);
+        LoadGuard guard(*this);
 
         Eigen::VectorXd myspace = this->t_spacing_;
         TranscriptionModes mymeth = this->method_;
@@ -622,6 +649,7 @@ struct LGLInterpTable {
 
         this->set_method(mymeth);
         this->load_even_data(nxs);
+        guard.commit();
     }
 
     /// @internal
@@ -636,6 +664,7 @@ struct LGLInterpTable {
         check_node_lengths(xtudat, this->xtu_vars_);
         check_input(xtudat);
         this->check_num_states(xtudat.size());
+        LoadGuard guard(*this);
 
         this->xtu_data_.resize(this->xtu_vars_, xtudat.size());
         this->xtu_data_.setZero();
@@ -658,6 +687,7 @@ struct LGLInterpTable {
         }
         std::vector<Eigen::VectorXd> nxs = this->nd_equidist(dnum, 0.0, 1.0);
         this->load_even_data(nxs);
+        guard.commit();
     }
     /// @internal
     /// @brief Load node data exactly (no resampling), computing derivatives from the ODE.
@@ -670,6 +700,7 @@ struct LGLInterpTable {
         check_node_lengths(xtudat, this->xtu_vars_);
         check_input(xtudat);
         this->check_num_states(xtudat.size());
+        LoadGuard guard(*this);
 
         this->xtu_data_.resize(this->xtu_vars_, xtudat.size());
         this->xtu_data_.setZero();
@@ -690,6 +721,7 @@ struct LGLInterpTable {
             this->xtu_data_.col(i) = xtudat[i];
             this->xdot_data_.col(i) = temp;
         }
+        guard.commit();
     }
     /// @internal
     /// @brief Load node data and explicit derivatives exactly (no resampling).
@@ -712,6 +744,7 @@ struct LGLInterpTable {
         check_node_lengths(xdotdat, this->x_vars_);
         check_input(xtudat);
         this->check_num_states(xtudat.size());
+        LoadGuard guard(*this);
         this->xtu_data_.resize(this->xtu_vars_, xtudat.size());
         this->xtu_data_.setZero();
         this->xdot_data_.resize(this->x_vars_, xtudat.size());
@@ -728,6 +761,7 @@ struct LGLInterpTable {
             this->xtu_data_.col(i) = xtudat[i];
             this->xdot_data_.col(i) = xdotdat[i];
         }
+        guard.commit();
     }
 
     /// @brief Resample the trajectory onto a custom within-block spacing over a sub-range.

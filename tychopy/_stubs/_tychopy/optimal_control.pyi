@@ -992,8 +992,9 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
             One error vector per interior collocation point (``num_card_states - 1``
             per defect interval, so the count is the number of trajectory nodes minus
             one). Each vector has length ``x_vars + 1`` -- the ``x_vars`` per-state
-            error components plus a time entry. Only available after a successful
-            :meth:`solve` (raises ``RuntimeError`` otherwise).
+            error components plus a time entry. Available after any solve whose engine
+            measured constraint values, including an infeasible one (raises
+            ``RuntimeError`` otherwise).
         """
 
     def return_u_spline_con_lmults(self) -> list[numpy.ndarray]:
@@ -1017,8 +1018,9 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
         -------
         list of numpy.ndarray
             Per-node residual vectors for the control-spline continuity constraint,
-            or an empty list if no control-spline constraint is active. Only meaningful
-            after a successful :meth:`solve`.
+            or an empty list if no control-spline constraint is active. Available
+            after any solve whose engine measured constraint values, including an
+            infeasible one.
         """
 
     def return_equal_con_lmults(self, arg: int, /) -> list[numpy.ndarray]:
@@ -1051,8 +1053,8 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
         Returns
         -------
         list of numpy.ndarray
-            Per-application residual vectors. Only meaningful after a successful
-            :meth:`solve`.
+            Per-application residual vectors. Available after any solve whose engine
+            measured constraint values, including an infeasible one.
         """
 
     def return_equal_con_scales(self, arg: int, /) -> numpy.ndarray:
@@ -1102,8 +1104,8 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
         Returns
         -------
         list of numpy.ndarray
-            Per-application residual vectors. Only meaningful after a successful
-            :meth:`solve`.
+            Per-application residual vectors. Available after any solve whose engine
+            measured constraint values, including an infeasible one.
         """
 
     def return_inequal_con_scales(self, arg: int, /) -> numpy.ndarray:
@@ -2243,7 +2245,9 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
         When ``True`` and :attr:`auto_scaling` is enabled, objective scale factors are
         updated together with the variable/constraint scales. Setting this attribute
         resets the cached transcription and discards stored constraint values and
-        multipliers.
+        multipliers. A phase's own ``sync_objective_scales`` has no effect while the
+        phase is solved as part of an optimal control problem, where the problem's flag
+        decides.
         """
 
     @sync_objective_scales.setter
@@ -3083,8 +3087,10 @@ class OptimalControlProblem(_tychopy.solvers.OptimizationProblemBase):
 
         Returns
         -------
-        list of numpy.ndarray
+            list of numpy.ndarray
             Per-application residual vectors (one entry per application of the constraint).
+            Available after any solve whose engine measured constraint values, including
+            an infeasible one.
         """
 
     def return_link_equal_con_lmults(self, arg: int, /) -> list[numpy.ndarray]:
@@ -3115,7 +3121,8 @@ class OptimalControlProblem(_tychopy.solvers.OptimizationProblemBase):
         Returns
         -------
         list of numpy.ndarray
-            Per-application residual vectors.
+            Per-application residual vectors. Available after any solve whose engine
+            measured constraint values, including an infeasible one.
         """
 
     def return_link_inequal_con_lmults(self, arg: int, /) -> list[numpy.ndarray]:
