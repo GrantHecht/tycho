@@ -8,6 +8,127 @@
 using namespace tycho;
 using namespace TychoTest;
 
+namespace {
+
+std::vector<double> phase_construction_equal_boundaries(int num_blocks) {
+    std::vector<double> boundaries(num_blocks + 1);
+    for (int k = 0; k <= num_blocks; k++) {
+        boundaries[k] = double(k) / double(num_blocks);
+    }
+    return boundaries;
+}
+
+std::vector<double> phase_construction_unequal_boundaries(int num_blocks) {
+    const double n = double(num_blocks);
+    const double slope = 0.5 / n;
+    std::vector<double> widths(num_blocks);
+    for (int k = 0; k < num_blocks; k++) {
+        widths[k] = (1.0 / n) * (1.0 + slope * (double(k) - 0.5 * (n - 1.0)));
+    }
+    std::vector<double> boundaries(num_blocks + 1, 0.0);
+    for (int k = 0; k < num_blocks; k++) {
+        boundaries[k + 1] = boundaries[k] + widths[k];
+    }
+    const double total = boundaries.back();
+    for (double &b : boundaries) {
+        b /= total;
+    }
+    return boundaries;
+}
+
+std::vector<Eigen::VectorXd>
+phase_construction_block_control_nodes(TranscriptionModes mode,
+                                       const std::vector<double> &boundaries) {
+    LGLInterpTable shape(/*xv=*/3, /*uv=*/1, mode);
+    const int stride = shape.block_size_ - 1;
+    const int num_blocks = static_cast<int>(boundaries.size()) - 1;
+    const int num_nodes = num_blocks * stride + 1;
+    std::vector<Eigen::VectorXd> nodes(num_nodes);
+    for (int id = 0; id < num_nodes; id++) {
+        int block = num_blocks - 1;
+        int local = stride;
+        if (id < num_nodes - 1) {
+            block = id / stride;
+            local = id % stride;
+        }
+        const double left = boundaries[block];
+        const double width = boundaries[block + 1] - left;
+        const double t = left + shape.t_spacing_[local] * width;
+        nodes[id] = Eigen::VectorXd::Zero(5);
+        nodes[id][3] = t;
+        nodes[id][4] = double(block);
+    }
+    return nodes;
+}
+
+void phase_construction_expect_block_controls(const ODEPhase<BrachODE> &phase,
+                                              TranscriptionModes mode, int num_blocks,
+                                              int divisor) {
+    const auto traj = phase.return_traj();
+    LGLInterpTable shape(/*xv=*/3, /*uv=*/1, mode);
+    const int stride = shape.block_size_ - 1;
+    ASSERT_EQ(static_cast<int>(traj.size()), num_blocks * stride + 1);
+    for (int j = 0; j < static_cast<int>(traj.size()); j++) {
+        const int block = std::min(j / stride, num_blocks - 1);
+        EXPECT_NEAR(traj[j][4], double(block / divisor), 1e-12)
+            << "node " << j << " block " << block;
+    }
+}
+
+void phase_construction_expect_same_nodes(const ODEPhase<BrachODE> &phase,
+                                          const std::vector<Eigen::VectorXd> &expected) {
+    const auto actual = phase.return_traj();
+    ASSERT_EQ(actual.size(), expected.size());
+    for (int j = 0; j < static_cast<int>(actual.size()); j++) {
+        ASSERT_EQ(actual[j].size(), expected[j].size());
+        for (int k = 0; k < 4; k++) {
+            EXPECT_NEAR(actual[j][k], expected[j][k], 1e-12) << "node " << j << " var " << k;
+        }
+        EXPECT_NEAR(actual[j][4], expected[j][4], 1e-12) << "node " << j;
+    }
+}
+
+void phase_construction_expect_nodes_near(const ODEPhase<BrachODE> &phase,
+                                          const std::vector<Eigen::VectorXd> &expected) {
+    const auto actual = phase.return_traj();
+    ASSERT_EQ(actual.size(), expected.size());
+    for (int j = 0; j < static_cast<int>(actual.size()); j++) {
+        ASSERT_EQ(actual[j].size(), expected[j].size());
+        for (int k = 0; k < 5; k++) {
+            EXPECT_NEAR(actual[j][k], expected[j][k], 1e-12) << "node " << j << " var " << k;
+        }
+    }
+}
+
+std::vector<Eigen::VectorXd>
+phase_construction_smooth_nodes(TranscriptionModes mode, const std::vector<double> &boundaries) {
+    LGLInterpTable shape(/*xv=*/3, /*uv=*/1, mode);
+    const int stride = shape.block_size_ - 1;
+    const int num_blocks = static_cast<int>(boundaries.size()) - 1;
+    const int num_nodes = num_blocks * stride + 1;
+    std::vector<Eigen::VectorXd> nodes(num_nodes);
+    for (int id = 0; id < num_nodes; id++) {
+        int block = num_blocks - 1;
+        int local = stride;
+        if (id < num_nodes - 1) {
+            block = id / stride;
+            local = id % stride;
+        }
+        const double left = boundaries[block];
+        const double width = boundaries[block + 1] - left;
+        const double t = left + shape.t_spacing_[local] * width;
+        nodes[id] = Eigen::VectorXd::Zero(5);
+        nodes[id][0] = std::sin(3.0 * t);
+        nodes[id][1] = std::cos(2.0 * t);
+        nodes[id][2] = t * t;
+        nodes[id][3] = t;
+        nodes[id][4] = std::sin(5.0 * t);
+    }
+    return nodes;
+}
+
+} // namespace
+
 TEST_F(OptimalControlTest, BrachPhaseConstruct) {
     auto phase = make_brach_phase();
     // Phase should be constructable without error
@@ -164,6 +285,122 @@ TEST_F(OptimalControlTest, RefusedModeSwitchLeavesPhaseUsable) {
             auto status = phase->solve(&ipm, {.mode = tycho::solvers::Mode::Feasible}).status_;
             EXPECT_TRUE(tycho::solvers::stage_succeeded(status));
             EXPECT_EQ(phase->return_traj().size(), 5u);
+        }
+    }
+}
+
+TEST_F(OptimalControlTest, UnequalMeshResamplingKeepsSmoothNodes) {
+    for (auto mode : {TranscriptionModes::LGL3, TranscriptionModes::LGL5, TranscriptionModes::LGL7,
+                      TranscriptionModes::Trapezoidal}) {
+        SCOPED_TRACE(fmt::format("mode {}", static_cast<int>(mode)));
+        const int num_blocks = 5;
+        const auto boundaries = phase_construction_unequal_boundaries(num_blocks);
+        const auto mesh = phase_construction_smooth_nodes(mode, boundaries);
+        Eigen::VectorXd dbs(boundaries.size());
+        for (int i = 0; i < static_cast<int>(boundaries.size()); i++) {
+            dbs[i] = boundaries[i];
+        }
+        Eigen::VectorXi dpb = Eigen::VectorXi::Ones(num_blocks);
+        BrachODE ode(9.81);
+        auto phase = std::make_shared<ODEPhase<BrachODE>>(ode, mode);
+        phase->set_control_mode(ControlModes::NoSpline);
+        phase->set_traj(mesh, dbs, dpb, true);
+        const auto before = phase->return_traj();
+        phase->set_traj(before);
+        phase_construction_expect_nodes_near(*phase, before);
+    }
+}
+
+TEST_F(OptimalControlTest, ReturnTrajRangeUnequalMeshReturnsNodeValues) {
+    const std::vector<double> boundaries = {0.0, 0.5, 0.75, 1.0};
+    const int num_blocks = 3;
+    BrachODE ode(9.81);
+    auto phase = std::make_shared<ODEPhase<BrachODE>>(ode, TranscriptionModes::LGL3);
+    phase->set_control_mode(ControlModes::BlockConstant);
+    auto mesh = phase_construction_block_control_nodes(TranscriptionModes::LGL3, boundaries);
+    for (auto &node : mesh) {
+        const double t = node[3];
+        node[0] = std::sin(3.0 * t);
+        node[1] = std::cos(2.0 * t);
+        node[2] = t * t;
+    }
+    Eigen::VectorXd dbs(boundaries.size());
+    for (int i = 0; i < static_cast<int>(boundaries.size()); i++) {
+        dbs[i] = boundaries[i];
+    }
+    Eigen::VectorXi dpb = Eigen::VectorXi::Ones(num_blocks);
+    phase->set_traj(mesh, dbs, dpb, true);
+    const auto before = phase->return_traj();
+    const auto range = phase->return_traj_range(4, 0.0, 1.0);
+    ASSERT_EQ(range.size(), 5u);
+    const int out_index[4] = {0, 2, 3, 4};
+    for (int j = 0; j < 4; j++) {
+        const auto &actual = range[out_index[j]];
+        const auto &expected = before[j];
+        ASSERT_EQ(actual.size(), expected.size());
+        for (int k = 0; k < 5; k++) {
+            EXPECT_NEAR(actual[k], expected[k], 1e-12) << "node " << j << " var " << k;
+        }
+    }
+}
+
+TEST_F(OptimalControlTest, BlockConstantResamplingKeepsBlockControls) {
+    for (auto mode : {TranscriptionModes::LGL3, TranscriptionModes::LGL5, TranscriptionModes::LGL7,
+                      TranscriptionModes::Trapezoidal}) {
+        for (int num_blocks : {4, 5, 10, 12}) {
+            for (bool unequal : {false, true}) {
+                SCOPED_TRACE(fmt::format("mode {}, blocks {}, unequal {}", static_cast<int>(mode),
+                                         num_blocks, unequal));
+                BrachODE ode(9.81);
+                auto phase = std::make_shared<ODEPhase<BrachODE>>(ode, mode);
+                phase->set_control_mode(ControlModes::BlockConstant);
+                const auto boundaries = unequal ? phase_construction_unequal_boundaries(num_blocks)
+                                                : phase_construction_equal_boundaries(num_blocks);
+                const auto mesh = phase_construction_block_control_nodes(mode, boundaries);
+
+                Eigen::VectorXd dbs(boundaries.size());
+                for (int i = 0; i < static_cast<int>(boundaries.size()); i++) {
+                    dbs[i] = boundaries[i];
+                }
+                Eigen::VectorXi dpb = Eigen::VectorXi::Ones(num_blocks);
+                auto set_traj = [&]() {
+                    const auto traj = phase->return_traj();
+                    if (unequal) {
+                        phase->set_traj(traj, dbs, dpb, true);
+                    } else {
+                        phase->set_traj(traj, num_blocks);
+                    }
+                };
+
+                if (unequal) {
+                    phase->set_traj(mesh, dbs, dpb, true);
+                } else {
+                    phase->set_traj(mesh, num_blocks);
+                }
+                phase_construction_expect_block_controls(*phase, mode, num_blocks, 1);
+
+                if (unequal) {
+                    const auto before = phase->return_traj();
+                    phase->set_traj(before);
+                    phase_construction_expect_same_nodes(*phase, before);
+                    phase->switch_transcription_mode(mode);
+                    phase_construction_expect_same_nodes(*phase, before);
+                }
+
+                for (int i = 0; i < 3; i++) {
+                    set_traj();
+                    phase_construction_expect_block_controls(*phase, mode, num_blocks, 1);
+                }
+
+                phase->refine_traj_manual(num_blocks);
+                phase_construction_expect_block_controls(*phase, mode, num_blocks, 1);
+
+                phase->switch_transcription_mode(mode);
+                phase_construction_expect_block_controls(*phase, mode, num_blocks, 1);
+
+                phase->refine_traj_manual(2 * num_blocks);
+                phase_construction_expect_block_controls(*phase, mode, 2 * num_blocks, 2);
+            }
         }
     }
 }

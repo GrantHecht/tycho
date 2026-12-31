@@ -391,11 +391,7 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
         this->reset_transcription();
         this->invalidate_post_opt_info();
         this->control_mode_ = m;
-        if (this->control_mode_ == ControlModes::BlockConstant) {
-            this->table_.blocked_controls_ = true;
-        } else {
-            this->table_.blocked_controls_ = false;
-        }
+        this->table_.set_blocked_controls(this->control_mode_ == ControlModes::BlockConstant);
     }
 
     /// @brief Set the control representation mode by name.
@@ -1563,24 +1559,27 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     /// @return One packed state vector per node.
     std::vector<Eigen::VectorXd> return_traj() const { return this->active_traj_; }
 
-    /// @brief Return the trajectory resampled to @p num points over a time range.
-    /// @param num  Number of output samples.
+    /// @brief Return the trajectory resampled into @p num equally-spaced segments over a time
+    ///        range.
+    /// @param num  Number of equally-spaced segments to divide the range into.
     /// @param tl   Lower time bound.
     /// @param th   Upper time bound.
-    /// @return Interpolated trajectory samples.
+    /// @return Resampled node vectors spanning the range; nodes within each segment follow the
+    ///         transcription's LGL node spacing, so there are more than @p num of them.
     std::vector<Eigen::VectorXd> return_traj_range(int num, double tl, double th) {
         this->check_trajectory();
-        this->table_.load_regular_data(this->defs_per_bin_.sum(), this->active_traj_);
+        this->table_.load_exact_data(this->active_traj_);
         return this->table_.interp_range(num, tl, th);
     }
     /// @brief Return the trajectory non-dimensionally equidistributed over a time range.
-    /// @param num  Number of output samples.
+    /// @param num  Number of equally-spaced segments to divide the range into.
     /// @param tl   Lower time bound.
     /// @param th   Upper time bound.
-    /// @return Equidistributed trajectory samples.
+    /// @return Resampled node vectors spanning the range; nodes within each segment follow the
+    ///         transcription's LGL node spacing, so there are more than @p num of them.
     std::vector<Eigen::VectorXd> return_traj_range_nd(int num, double tl, double th) {
         this->check_trajectory();
-        this->table_.load_regular_data(this->defs_per_bin_.sum(), this->active_traj_);
+        this->table_.load_exact_data(this->active_traj_);
         return this->table_.nd_equidist(num, tl, th);
     }
     /// @brief Return an interpolation table built from the current trajectory.
@@ -2064,8 +2063,8 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     }
 
     /// @brief solve() hook: the packed decision-variable vector
-    ///        (make_solver_input(), same input interior_point_call_impl seeds
-    ///        the engine with).
+    ///        (make_solver_input(), the starting point solve() hands to each
+    ///        stage).
     Eigen::VectorXd initial_primal() const override { return this->make_solver_input(); }
 
     /// @brief solve() hook: write a stage's output back -- constraint values
@@ -2130,11 +2129,10 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
         r.phases_.push_back(std::move(pr));
     }
 
-    /// @brief solve() hook: mirrors the old adaptive_mesh_ gate.
+    /// @brief solve() hook: whether adaptive mesh refinement is enabled.
     bool adaptive_mesh_enabled() const override { return this->adaptive_mesh_; }
 
-    /// @brief solve() hook: the adaptive-mesh loop, reshaped from
-    ///        phase_call_impl/interior_point_call_impl onto run_engine_stage.
+    /// @brief solve() hook: the adaptive-mesh loop over run_engine_stage.
     ///        Defined in ode_phase_base.cpp.
     AmrLoopOutcome run_adaptive_mesh(EngineRef engine, Mode mode, SolveResult &r) override;
 

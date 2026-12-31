@@ -557,8 +557,11 @@ void tycho::oc::ODEPhaseBase::set_traj(const std::vector<Eigen::VectorXd> &mesh,
             throw std::invalid_argument("NaN detected in State Vector in ODEPhaseBase::set_traj");
         }
     }
-
-    this->table_.load_uneven_data(DPB.sum(), mesh);
+    this->table_.check_input(mesh);
+    if (mesh.size() < 2) {
+        throw std::invalid_argument(
+            fmt::format("Input trajectory must have at least 2 nodes, got {}.", mesh.size()));
+    }
 
     if (LerpTraj) {
 
@@ -600,7 +603,10 @@ void tycho::oc::ODEPhaseBase::set_traj(const std::vector<Eigen::VectorXd> &mesh,
         }
 
     } else {
-        this->active_traj_ = this->table_.nd_distribute(DBS, DPB);
+        LGLInterpTable raw(this->table_);
+        raw.set_method(TranscriptionModes::LGL3);
+        raw.load_exact_data(mesh);
+        this->active_traj_ = raw.nd_distribute(this->table_.t_spacing_, DBS, DPB);
     }
 
     this->def_bin_spacing_ = DBS;

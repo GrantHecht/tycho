@@ -380,12 +380,16 @@ Solve the phase and read back the optimized trajectory::
     traj = phase.return_traj()
 )doc");
     obj.def("return_traj_range", &ODEPhaseBase::return_traj_range,
-            R"doc(Return the trajectory resampled to ``num`` points over a time range.
+            R"doc(Resample the trajectory over a time range.
+
+Resamples the trajectory into ``num`` equally-spaced segments spanning the
+time range ``[tl, th]``. Nodes within each segment follow the
+transcription's LGL node spacing, so the returned list is longer than ``num``.
 
 Parameters
 ----------
 num : int
-    Number of output samples.
+    Number of equally-spaced segments to divide the range into.
 tl : float
     Lower time bound.
 th : float
@@ -394,7 +398,7 @@ th : float
 Returns
 -------
 list of numpy.ndarray
-    ``num`` interpolated node vectors spanning ``[tl, th]``.
+    The resampled node vectors spanning ``[tl, th]``.
 )doc");
     obj.def("return_traj_range_nd", &ODEPhaseBase::return_traj_range_nd,
             R"doc(Resample the trajectory over a non-dimensional (fractional) time range.

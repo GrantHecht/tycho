@@ -325,7 +325,7 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
         }
 
         // The new table starts with interpolated controls.
-        this->table_.blocked_controls_ = this->control_mode_ == ControlModes::BlockConstant;
+        this->table_.set_blocked_controls(this->control_mode_ == ControlModes::BlockConstant);
     }
 
     /// @internal

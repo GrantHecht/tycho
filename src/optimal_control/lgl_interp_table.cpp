@@ -145,8 +145,13 @@ std::vector<Eigen::VectorXd> tycho::oc::LGLInterpTable::new_error_integral() {
 
         for (int j = 0; j < this->block_size_; j++) {
             yvec += this->xtu_data_.col(start + j).head(this->x_vars_) * XerrWeights[j] / powh;
-            yvec += this->xdot_data_.col(start + j).head(this->x_vars_) * DXerrWeights[j] * hs[i] /
-                    powh;
+            if (this->has_xdot_end_data() && j == this->block_size_ - 1) {
+                yvec += this->xdot_end_data_.col(i).head(this->x_vars_) * DXerrWeights[j] * hs[i] /
+                        powh;
+            } else {
+                yvec += this->xdot_data_.col(start + j).head(this->x_vars_) * DXerrWeights[j] *
+                        hs[i] / powh;
+            }
         }
 
         yvecs.col(i) = yvec;
@@ -220,8 +225,13 @@ void tycho::oc::LGLInterpTable::deboor_mesh_error(Eigen::VectorXd &tsnd,
 
         for (int j = 0; j < this->block_size_; j++) {
             yvec += this->xtu_data_.col(start + j).head(this->x_vars_) * XerrWeights[j] / powh;
-            yvec += this->xdot_data_.col(start + j).head(this->x_vars_) * DXerrWeights[j] * hs[i] /
-                    powh;
+            if (this->has_xdot_end_data() && j == this->block_size_ - 1) {
+                yvec += this->xdot_end_data_.col(i).head(this->x_vars_) * DXerrWeights[j] * hs[i] /
+                        powh;
+            } else {
+                yvec += this->xdot_data_.col(start + j).head(this->x_vars_) * DXerrWeights[j] *
+                        hs[i] / powh;
+            }
         }
 
         yvecs.col(i) = yvec;

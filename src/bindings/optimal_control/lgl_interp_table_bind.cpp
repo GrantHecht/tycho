@@ -212,14 +212,17 @@ tuple of numpy.ndarray
 Loading new data into the table clears the mark.
 )doc");
 
-    obj.def("interp_range", &LGLInterpTable::interp_range,
-            nb::call_guard<nb::gil_scoped_release>(),
-            R"doc(Interpolate the trajectory at evenly-spaced samples over a time range.
+    obj.def("interp_range", &LGLInterpTable::interp_range, nb::call_guard<nb::gil_scoped_release>(),
+            R"doc(Resample the trajectory over a time range.
+
+Resamples the trajectory into ``num`` equally-spaced segments spanning the
+time range ``[tl, th]``. Nodes within each segment follow the table's LGL
+node spacing, so the returned list is longer than ``num``.
 
 Parameters
 ----------
 num : int
-    Number of output samples.
+    Number of equally-spaced segments to divide the range into.
 tl : float
     Lower time bound.
 th : float
@@ -228,21 +231,25 @@ th : float
 Returns
 -------
 list of numpy.ndarray
-    ``num`` interpolated node vectors spanning ``[tl, th]``.
+    The resampled node vectors spanning ``[tl, th]``.
 )doc");
     obj.def("interp_whole_range", &LGLInterpTable::interp_whole_range,
             nb::call_guard<nb::gil_scoped_release>(),
-            R"doc(Interpolate the trajectory at evenly-spaced samples over ``[t0, tf]``.
+            R"doc(Resample the trajectory over ``[t0, tf]``.
+
+Resamples the trajectory into ``num`` equally-spaced segments spanning the
+full table range ``[t0, tf]``. Nodes within each segment follow the table's
+LGL node spacing, so the returned list is longer than ``num``.
 
 Parameters
 ----------
 num : int
-    Number of output samples.
+    Number of equally-spaced segments to divide the range into.
 
 Returns
 -------
 list of numpy.ndarray
-    ``num`` interpolated node vectors spanning the full table range.
+    The resampled node vectors spanning the full table range.
 )doc");
     obj.def("error_integral", &LGLInterpTable::error_integral,
             nb::call_guard<nb::gil_scoped_release>(),

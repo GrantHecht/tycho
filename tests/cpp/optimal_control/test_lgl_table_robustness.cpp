@@ -535,6 +535,25 @@ struct TimeLimitedTableOde
     }
 };
 
+/// dx/dt = u with input [x, t, u]; throws when x > 1 and u > 0.5.
+struct StateLimitedTableOde : tycho::vf::VectorFunction<StateLimitedTableOde, 3, 1,
+                                                        tycho::vf::DenseDerivativeMode::FDiffFwd,
+                                                        tycho::vf::DenseDerivativeMode::FDiffFwd> {
+    using Base = tycho::vf::VectorFunction<StateLimitedTableOde, 3, 1,
+                                           tycho::vf::DenseDerivativeMode::FDiffFwd,
+                                           tycho::vf::DenseDerivativeMode::FDiffFwd>;
+    VF_TYPE_ALIASES(Base)
+
+    template <class InType, class OutType>
+    inline void compute_impl(CVecRef<InType> x, CVecRef<OutType> fx_) const {
+        VecRef<OutType> fx = fx_.const_cast_derived();
+        if (x[0] > 1.0 && x[2] > 0.5) {
+            throw std::runtime_error("state outside the range of the ODE");
+        }
+        fx[0] = x[2];
+    }
+};
+
 /// Nodes [sin(t), t] at evenly spaced times.
 std::vector<Eigen::VectorXd> table_load_sine_nodes(int num_nodes, double t0, double tf) {
     std::vector<Eigen::VectorXd> nodes;
@@ -631,6 +650,34 @@ TEST(LGLTableRobustness, ThrowingOdeEmptiesTableAndKeepsMethod) {
     }
 }
 
+TEST(LGLTableRobustness, ThrowingOdeLeavesTableUnchangedOnMakePeriodic) {
+    LGLInterpTable tab(GenericFunction<-1, -1>(StateLimitedTableOde()), /*xv=*/1, /*uv=*/1,
+                       TranscriptionModes::LGL3);
+    const int stride = tab.block_size_ - 1;
+    const int num_blocks = 4;
+    const int num_nodes = num_blocks * stride + 1;
+    std::vector<Eigen::VectorXd> nodes(num_nodes);
+    for (int i = 0; i < num_nodes; ++i) {
+        nodes[i] = Eigen::VectorXd(3);
+        nodes[i] << (i == 0 ? 1.0 + 1.0e-9 : 1.0 - 1.0e-9), double(i) / double(num_nodes - 1),
+            (i == 0 ? 0.0 : 1.0);
+    }
+    tab.set_blocked_controls(true);
+    tab.load_even_data(nodes);
+    const Eigen::MatrixXd xtu_before = tab.xtu_data_;
+    const Eigen::MatrixXd xdot_before = tab.xdot_data_;
+    const Eigen::MatrixXd xdot_end_before = tab.xdot_end_data_;
+    const double t0_before = tab.t0_;
+    const double tf_before = tab.tf_;
+    EXPECT_THROW(tab.make_periodic(), std::runtime_error);
+    EXPECT_FALSE(tab.periodic_);
+    EXPECT_EQ(tab.xtu_data_, xtu_before);
+    EXPECT_EQ(tab.xdot_data_, xdot_before);
+    EXPECT_EQ(tab.xdot_end_data_, xdot_end_before);
+    EXPECT_EQ(tab.t0_, t0_before);
+    EXPECT_EQ(tab.tf_, tf_before);
+}
+
 TEST(LGLTableRobustness, FailedUnevenLoadWithoutOdeKeepsMethod) {
     LGLInterpTable tab(/*xv=*/1, /*uv=*/0, TranscriptionModes::LGL5);
     // Two nodes are too few for the finite-difference derivatives.
@@ -712,4 +759,278 @@ TEST(LGLTableRobustness, ExactLoadClearsBlockWidth) {
     ASSERT_GT(tab.delta_t_, 0.0);
     tab.load_exact_data(nodes, table_load_sine_derivs(nodes));
     EXPECT_EQ(tab.delta_t_, 0.0);
+}
+
+namespace {
+
+struct LglTableBlockedData {
+    std::vector<Eigen::VectorXd> nodes;
+    std::vector<Eigen::VectorXd> derivs;
+    std::vector<double> boundaries;
+    std::vector<double> controls;
+};
+
+LglTableBlockedData lgl_table_blocked_data(TranscriptionModes mode,
+                                           const std::vector<double> &widths) {
+    LGLInterpTable shape(/*xv=*/1, /*uv=*/1, mode);
+    const int block_size = shape.block_size_;
+    const int num_blocks = static_cast<int>(widths.size());
+    LglTableBlockedData data;
+    data.boundaries.resize(num_blocks + 1, 0.0);
+    for (int i = 0; i < num_blocks; i++) {
+        data.boundaries[i + 1] = data.boundaries[i] + widths[i];
+    }
+    for (double &b : data.boundaries) {
+        b /= data.boundaries.back();
+    }
+    data.controls.resize(num_blocks);
+    for (int i = 0; i < num_blocks; i++) {
+        data.controls[i] = double(i + 1);
+    }
+    const int num_nodes = num_blocks * (block_size - 1) + 1;
+    for (int id = 0; id < num_nodes; id++) {
+        int block = num_blocks - 1;
+        int local = block_size - 1;
+        if (id < num_nodes - 1) {
+            block = id / (block_size - 1);
+            local = id % (block_size - 1);
+        }
+        const double left = data.boundaries[block];
+        const double width = data.boundaries[block + 1] - left;
+        const double t = left + shape.t_spacing_[local] * width;
+        Eigen::VectorXd node(3);
+        node << t, t, data.controls[block];
+        data.nodes.push_back(node);
+        data.derivs.push_back(Eigen::VectorXd::Constant(1, 1.0));
+    }
+    return data;
+}
+
+double lgl_table_lagrange(const std::vector<double> &nodes, const std::vector<double> &values,
+                          double s) {
+    double result = 0.0;
+    for (int i = 0; i < static_cast<int>(nodes.size()); i++) {
+        double basis = 1.0;
+        for (int j = 0; j < static_cast<int>(nodes.size()); j++) {
+            if (j != i) {
+                basis *= (s - nodes[j]) / (nodes[i] - nodes[j]);
+            }
+        }
+        result += values[i] * basis;
+    }
+    return result;
+}
+
+std::vector<double> lgl_table_block_control_values(const LglTableBlockedData &data, int block) {
+    const int num_blocks = static_cast<int>(data.controls.size());
+    const int block_size = static_cast<int>((data.nodes.size() - 1) / num_blocks) + 1;
+    const int stride = block_size - 1;
+    std::vector<double> values(block_size);
+    for (int j = 0; j < block_size; j++) {
+        const int node_block = block + (j == stride ? 1 : 0);
+        values[j] = data.controls[std::min(node_block, num_blocks - 1)];
+    }
+    return values;
+}
+
+void lgl_table_check_blocked_controls(const LglTableBlockedData &data, TranscriptionModes mode,
+                                      bool even) {
+    LGLInterpTable tab(/*xv=*/1, /*uv=*/1, mode);
+    tab.set_blocked_controls(true);
+    if (even) {
+        tab.load_even_data2(data.nodes, data.derivs);
+    } else {
+        tab.load_exact_data(data.nodes, data.derivs);
+    }
+    const int num_blocks = static_cast<int>(data.controls.size());
+    const int block_size = tab.block_size_;
+    const std::vector<double> &b = data.boundaries;
+    const std::vector<double> &u = data.controls;
+
+    auto check_blocked = [&](double t, double expected) {
+        SCOPED_TRACE(fmt::format("blocked t={} expected={}", t, expected));
+        EXPECT_NEAR(tab.interpolate(t)[2], expected, 1e-12);
+        const auto deriv = tab.interpolate_deriv(t);
+        EXPECT_NEAR(deriv(2, 0), expected, 1e-12);
+        EXPECT_DOUBLE_EQ(deriv(2, 1), 0.0);
+    };
+
+    for (int k = 1; k < num_blocks; k++) {
+        check_blocked(b[k], u[k]);
+        const double t_before = b[k] - 1e-3 * (b[k] - b[k - 1]);
+        check_blocked(t_before, u[k - 1]);
+    }
+    for (int k = 0; k < num_blocks; k++) {
+        const double width = b[k + 1] - b[k];
+        for (double s : {0.25, 0.75}) {
+            check_blocked(b[k] + s * width, u[k]);
+        }
+    }
+    check_blocked(b[num_blocks], u[num_blocks - 1]);
+
+    tab.set_blocked_controls(false);
+    auto check_interpolated = [&](double t, int block, double s) {
+        const auto values = lgl_table_block_control_values(data, block);
+        const std::vector<double> spacing(tab.t_spacing_.data(),
+                                          tab.t_spacing_.data() + block_size);
+        const double expected = lgl_table_lagrange(spacing, values, s);
+        SCOPED_TRACE(fmt::format("unblocked t={} block={} s={}", t, block, s));
+        EXPECT_NEAR(tab.interpolate(t)[2], expected, 1e-12);
+    };
+
+    for (int k = 1; k < num_blocks; k++) {
+        check_interpolated(b[k], k, 0.0);
+        const double t_before = b[k] - 1e-3 * (b[k] - b[k - 1]);
+        const double s_before = (t_before - b[k - 1]) / (b[k] - b[k - 1]);
+        check_interpolated(t_before, k - 1, s_before);
+    }
+    for (int k = 0; k < num_blocks; k++) {
+        const double width = b[k + 1] - b[k];
+        for (double s : {0.25, 0.75}) {
+            check_interpolated(b[k] + s * width, k, s);
+        }
+    }
+    check_interpolated(b[num_blocks], num_blocks - 1, 1.0);
+}
+
+} // namespace
+
+TEST(LGLTableRobustness, BlockConstantControlsResampleAtBlockBoundaries) {
+    const std::vector<double> equal_widths = {1.0, 1.0, 1.0, 1.0};
+    const std::vector<double> unequal_widths = {0.1, 0.2, 0.3, 0.4};
+    for (auto mode : {TranscriptionModes::LGL3, TranscriptionModes::LGL5, TranscriptionModes::LGL7,
+                      TranscriptionModes::Trapezoidal}) {
+        for (bool even : {true, false}) {
+            SCOPED_TRACE(fmt::format("mode {} even {}", static_cast<int>(mode), even));
+            const auto data = lgl_table_blocked_data(mode, even ? equal_widths : unequal_widths);
+            lgl_table_check_blocked_controls(data, mode, even);
+        }
+    }
+}
+
+namespace {
+
+struct BlockedControlTableOde
+    : tycho::vf::VectorFunction<BlockedControlTableOde, 3, 1,
+                                tycho::vf::DenseDerivativeMode::FDiffFwd,
+                                tycho::vf::DenseDerivativeMode::FDiffFwd> {
+    using Base = tycho::vf::VectorFunction<BlockedControlTableOde, 3, 1,
+                                           tycho::vf::DenseDerivativeMode::FDiffFwd,
+                                           tycho::vf::DenseDerivativeMode::FDiffFwd>;
+    VF_TYPE_ALIASES(Base)
+
+    template <class InType, class OutType>
+    inline void compute_impl(CVecRef<InType> x, CVecRef<OutType> fx_) const {
+        VecRef<OutType> fx = fx_.const_cast_derived();
+        fx[0] = x[2];
+    }
+};
+
+LGLInterpTable lgl_table_blocked_ode_table(TranscriptionModes mode) {
+    return LGLInterpTable(GenericFunction<-1, -1>(BlockedControlTableOde()), /*xv=*/1,
+                          /*uv=*/1, mode);
+}
+
+struct LglTableBlockedOdeData {
+    std::vector<Eigen::VectorXd> nodes;
+    std::vector<double> boundaries;
+    std::vector<double> controls;
+    std::vector<double> left_states;
+};
+
+LglTableBlockedOdeData lgl_table_blocked_ode_data(TranscriptionModes mode,
+                                                  const std::vector<double> &widths,
+                                                  const std::vector<double> &controls, double t0) {
+    LGLInterpTable shape(/*xv=*/1, /*uv=*/1, mode);
+    const int stride = shape.block_size_ - 1;
+    const int num_blocks = static_cast<int>(widths.size());
+    LglTableBlockedOdeData data;
+    data.controls = controls;
+    data.boundaries.resize(num_blocks + 1, t0);
+    for (int i = 0; i < num_blocks; i++) {
+        data.boundaries[i + 1] = data.boundaries[i] + widths[i];
+    }
+    data.left_states.resize(num_blocks + 1, 0.0);
+    for (int i = 0; i < num_blocks; i++) {
+        data.left_states[i + 1] = data.left_states[i] + controls[i] * widths[i];
+    }
+    const int num_nodes = num_blocks * stride + 1;
+    data.nodes.resize(num_nodes);
+    for (int id = 0; id < num_nodes; id++) {
+        int block = num_blocks - 1;
+        int local = stride;
+        if (id < num_nodes - 1) {
+            block = id / stride;
+            local = id % stride;
+        }
+        const double left = data.boundaries[block];
+        const double width = data.boundaries[block + 1] - left;
+        const double t = left + shape.t_spacing_[local] * width;
+        const double x = data.left_states[block] + controls[block] * (t - left);
+        data.nodes[id] = Eigen::VectorXd(3);
+        data.nodes[id] << x, t, controls[block];
+    }
+    return data;
+}
+
+} // namespace
+
+TEST(LGLTableRobustness, BlockConstantOdeInterpolationMatchesPiecewiseSolution) {
+    const std::vector<double> widths = {0.1, 0.2, 0.3, 0.4};
+    const std::vector<double> controls = {1.0, -2.0, 3.0, 0.5};
+    for (auto mode :
+         {TranscriptionModes::LGL3, TranscriptionModes::LGL5, TranscriptionModes::LGL7}) {
+        SCOPED_TRACE(fmt::format("mode {}", static_cast<int>(mode)));
+        const auto data = lgl_table_blocked_ode_data(mode, widths, controls, 0.0);
+        auto tab = lgl_table_blocked_ode_table(mode);
+        tab.set_blocked_controls(true);
+        tab.load_exact_data(data.nodes);
+        for (int b = 0; b < static_cast<int>(widths.size()); b++) {
+            const double left = data.boundaries[b];
+            const double width = widths[b];
+            const double u = controls[b];
+            for (double s : {0.1, 0.25, 0.5, 0.75, 0.9}) {
+                const double t = left + s * width;
+                const double expected_x = data.left_states[b] + u * (t - left);
+                const auto fx = tab.interpolate(t);
+                const auto deriv = tab.interpolate_deriv(t);
+                SCOPED_TRACE(fmt::format("block {} s {}", b, s));
+                EXPECT_NEAR(fx[0], expected_x, 1e-10);
+                EXPECT_NEAR(fx[2], u, 1e-10);
+                EXPECT_NEAR(deriv(0, 0), expected_x, 1e-10);
+                EXPECT_NEAR(deriv(0, 1), u, 1e-10);
+            }
+        }
+    }
+}
+
+TEST(LGLTableRobustness, BlockConstantControlsAtLargeTimesUseStartingBlock) {
+    const int num_blocks = 4;
+    const double base = 7.5e8;
+    const double width = 10.0;
+    auto tab = lgl_table_blocked_ode_table(TranscriptionModes::LGL3);
+    tab.set_blocked_controls(true);
+    std::vector<double> controls(num_blocks);
+    for (int b = 0; b < num_blocks; b++) {
+        controls[b] = double(b + 1);
+    }
+    std::vector<double> times(num_blocks + 1);
+    for (int k = 0; k <= num_blocks; k++) {
+        times[k] = base + width * double(k);
+    }
+    for (int k = 1; k < num_blocks; k++) {
+        times[k] = std::nextafter(times[k], times[0]);
+    }
+    std::vector<Eigen::VectorXd> nodes(num_blocks + 1);
+    for (int k = 0; k <= num_blocks; k++) {
+        const int block = std::min(k, num_blocks - 1);
+        nodes[k] = Eigen::VectorXd(3);
+        nodes[k] << 0.0, times[k], controls[block];
+    }
+    tab.load_even_data(nodes);
+    for (int k = 0; k <= num_blocks; k++) {
+        const int block = std::min(k, num_blocks - 1);
+        SCOPED_TRACE(fmt::format("node {} t={}", k, times[k]));
+        EXPECT_NEAR(tab.interpolate(times[k])[2], controls[block], 1e-12);
+    }
 }
