@@ -84,7 +84,6 @@ struct InterpFunction : VectorFunction<InterpFunction<OR>, 1, OR, DenseDerivativ
         }
 
         this->set_io_rows(1, this->vars.size());
-        // this->setHessFDSteps(tab->delta_t_/10.0);
     }
     /// @brief Construct interpolating all state variables of the table.
     /// @param tab  The trajectory table to interpolate.
@@ -101,7 +100,6 @@ struct InterpFunction : VectorFunction<InterpFunction<OR>, 1, OR, DenseDerivativ
         for (int i = 0; i < this->vars.size(); i++)
             this->vars[i] = i;
         this->set_io_rows(1, this->vars.size());
-        // this->setHessFDSteps(tab->delta_t_ / 10.0);
     }
 
     /// @internal
@@ -198,41 +196,20 @@ struct InterpFunction : VectorFunction<InterpFunction<OR>, 1, OR, DenseDerivativ
         MatRef<AdjHessType> hx = adjhess_.const_cast_derived();
 
         auto Impl = [&](auto maxsize) {
-            if (this->table->method_ == TranscriptionModes::LGL3) {
-                Scalar t = x[0];
-                Eigen::Matrix<Scalar, TempSize, 3, 0, maxsize.value, 3> state;
-                state.resize(this->table->xtu_vars_, 3);
-                this->table->interpolate_2nd_deriv_ref(t, state);
-                for (int i = 0; i < this->output_rows(); i++) {
-                    fx[i] = state(this->vars[i], 0);
-                    jx(i, 0) = state(this->vars[i], 1);
-                    adjgrad[0] += jx(i, 0) * adjvars[i];
-                    hx(0, 0) += (state(this->vars[i], 2)) * adjvars[i];
-                }
-            } else {
-                Scalar t = x[0];
-                Eigen::Matrix<Scalar, TempSize, 2, 0, maxsize.value, 2> state;
-                state.resize(this->table->xtu_vars_, 2);
-                this->table->interpolate_deriv_ref(t, state);
-                for (int i = 0; i < this->output_rows(); i++) {
-                    fx[i] = state(this->vars[i], 0);
-                    jx(i, 0) = state(this->vars[i], 1);
-                    adjgrad[0] += jx(i, 0) * adjvars[i];
-                }
-                state.setZero();
-                // Local FD step: delta_t_ is only set by the even-data loaders; the
-                // phase path uses load_exact_data(), which leaves delta_t_ == 0. Fall
-                // back to the table's average block width so h stays strictly
-                // positive (OC review §1.5).
-                double span = this->table->delta_t_ > 0.0
-                                  ? this->table->delta_t_
-                                  : this->table->total_t_ / std::max(1, this->table->num_blocks_);
-                Scalar h = Scalar(span / 10.0);
-                this->table->interpolate_deriv_ref(t + h, state);
-                for (int i = 0; i < this->output_rows(); i++) {
-                    hx(0, 0) += (state(this->vars[i], 1) - jx(i, 0)) * adjvars[i] / h;
-                }
+            Scalar t = x[0];
+            Eigen::Matrix<Scalar, TempSize, 3, 0, maxsize.value, 3> state;
+            state.resize(this->table->xtu_vars_, 3);
+            this->table->interpolate_2nd_deriv_ref(t, state);
+            Scalar adjgrad_sum = Scalar(0.0);
+            Scalar adjhess_sum = Scalar(0.0);
+            for (int i = 0; i < this->output_rows(); i++) {
+                fx[i] = state(this->vars[i], 0);
+                jx(i, 0) = state(this->vars[i], 1);
+                adjgrad_sum += jx(i, 0) * adjvars[i];
+                adjhess_sum += state(this->vars[i], 2) * adjvars[i];
             }
+            adjgrad[0] = adjgrad_sum;
+            hx(0, 0) = adjhess_sum;
         };
 
         if constexpr (OR > 0)

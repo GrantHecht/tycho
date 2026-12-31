@@ -190,9 +190,7 @@ inline std::shared_ptr<ODEPhase<LinearODE>> make_linear_phase(int nsegs = 2) {
 // Helper: build a non-even-data LGLInterpTable via load_exact_data
 //
 // load_exact_data() is the loader used by the phase path (ode_phase_base.cpp);
-// unlike the even-data loaders it leaves delta_t_ at 0.0. Used to
-// reproduce OC review §1.5: InterpFunction's non-LGL3 FD-Hessian branch
-// historically derived its step directly from delta_t_.
+// unlike the even-data loaders it leaves delta_t_ at 0.0.
 ///////////////////////////////////////////////////////////////////////////////
 
 /// Build a single-state (no controls) LGLInterpTable in the given transcription

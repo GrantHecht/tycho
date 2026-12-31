@@ -110,7 +110,6 @@ struct LGLInterpTable {
     double total_t_ = 0.0; ///< Total time span of the trajectory.
     double t0_ = 0;        ///< Initial time.
     double tf_ = 0;        ///< Final time.
-    double eps_ = 1.0e-4;  ///< Finite-difference step for error estimation.
     /// Fraction of the block width within which a local time counts as the block end.
     static constexpr double kBlockEndTol = 1.0e-9;
 
@@ -360,13 +359,13 @@ struct LGLInterpTable {
         : xtu_data_(other.xtu_data_), xdot_data_(other.xdot_data_),
           block_xdot_data_(other.block_xdot_data_), x_vars_(other.x_vars_), u_vars_(other.u_vars_),
           xtu_vars_(other.xtu_vars_), axis_(other.axis_), delta_t_(other.delta_t_),
-          total_t_(other.total_t_), t0_(other.t0_), tf_(other.tf_), eps_(other.eps_),
-          method_(other.method_), blocked_controls_(other.blocked_controls_),
-          has_ode_(other.has_ode_), order_(other.order_), error_weight_(other.error_weight_),
-          block_size_(other.block_size_), num_blocks_(other.num_blocks_),
-          num_states_(other.num_states_), last_block_accessed_(0), periodic_(other.periodic_),
-          even_data_(other.even_data_), t_spacing_(other.t_spacing_), x_weights_(other.x_weights_),
-          dx_weights_(other.dx_weights_), u_weights_(other.u_weights_) {
+          total_t_(other.total_t_), t0_(other.t0_), tf_(other.tf_), method_(other.method_),
+          blocked_controls_(other.blocked_controls_), has_ode_(other.has_ode_),
+          order_(other.order_), error_weight_(other.error_weight_), block_size_(other.block_size_),
+          num_blocks_(other.num_blocks_), num_states_(other.num_states_), last_block_accessed_(0),
+          periodic_(other.periodic_), even_data_(other.even_data_), t_spacing_(other.t_spacing_),
+          x_weights_(other.x_weights_), dx_weights_(other.dx_weights_),
+          u_weights_(other.u_weights_) {
         if (other.has_ode_) {
             this->ode_ = other.ode_;
         }
@@ -395,7 +394,6 @@ struct LGLInterpTable {
         total_t_ = other.total_t_;
         t0_ = other.t0_;
         tf_ = other.tf_;
-        eps_ = other.eps_;
         method_ = other.method_;
         blocked_controls_ = other.blocked_controls_;
         has_ode_ = other.has_ode_;
@@ -1223,7 +1221,8 @@ struct LGLInterpTable {
     /// @tparam XtUBlockType Eigen state-block type.
     /// @tparam DXBlockType  Eigen derivative-block type.
     /// @param t       Local fractional time in @f$[0,1]@f$.
-    /// @param fx      Output packed-state vector to write.
+    /// @param fx      Output packed-state vector to write; must be zero on entry because the
+    ///                kernel adds to it.
     /// @param xtublk  State/time/control data columns of the block.
     /// @param dxblk   State-derivative data columns of the block.
     /// @endinternal
@@ -1282,7 +1281,8 @@ struct LGLInterpTable {
     /// @tparam XtUBlockType Eigen state-block type.
     /// @tparam DXBlockType  Eigen derivative-block type.
     /// @param t       Local fractional time in @f$[0,1]@f$.
-    /// @param fx      Output @c [value, d/dt] matrix to write.
+    /// @param fx      Output @c [value, d/dt] matrix to write; must be zero on entry because the
+    ///                kernel adds to it.
     /// @param xtublk  State/time/control data columns of the block.
     /// @param dxblk   State-derivative data columns of the block.
     /// @endinternal
@@ -1347,17 +1347,18 @@ struct LGLInterpTable {
     }
 
     /// @internal
-    /// @brief General-order interpolation of state and first derivative within a block;
-    ///        block-constant controls hold the first node's value with zero derivative.
+    /// @brief General-order interpolation of state, control, and their first two time
+    ///        derivatives within a block; block-constant controls hold the first node's value
+    ///        with zero derivatives.
     /// @tparam Scalar       Arithmetic scalar type.
     /// @tparam OutType      Eigen output type.
     /// @tparam XtUBlockType Eigen state-block type.
     /// @tparam DXBlockType  Eigen derivative-block type.
     /// @param t       Local fractional time in @f$[0,1]@f$.
-    /// @param fx      Output @c [value, d/dt] matrix to write (value and first derivative only).
+    /// @param fx      Output @c [value, d/dt, d2/dt2] matrix to write; must be zero on entry
+    ///                because the kernel adds to it.
     /// @param xtublk  State/time/control data columns of the block.
     /// @param dxblk   State-derivative data columns of the block.
-    /// @note Not on the active 2nd-derivative dispatch path.
     /// @endinternal
     template <class Scalar, class OutType, class XtUBlockType, class DXBlockType>
     void interp_block_deriv2_gen(Scalar t, const Eigen::MatrixBase<OutType> &fx,
@@ -1370,11 +1371,14 @@ struct LGLInterpTable {
         MaxVector<Scalar, kMaxLGLWeightRows> tpow2(x_weights_.rows());
         tpow2[0] = Scalar(0.0);
         tpow2[1] = Scalar(1.0);
+        MaxVector<Scalar, kMaxLGLWeightRows> tpow3(x_weights_.rows());
+        tpow3.setZero();
         for (int i = 1; i < x_weights_.rows(); i++) {
             tpow[i] = tpow[i - 1] * t;
         }
         for (int i = 2; i < x_weights_.rows(); i++) {
             tpow2[i] = tpow[i - 1] * Scalar(i);
+            tpow3[i] = tpow[i - 2] * Scalar(i * (i - 1));
         }
 
         Eigen::MatrixBase<OutType> &xtu_n = fx.const_cast_derived();
@@ -1387,31 +1391,45 @@ struct LGLInterpTable {
             Scalar dxsc = tpow.dot(this->dx_weights_.col(i).template cast<Scalar>());
             Scalar xsc_dt = tpow2.dot(this->x_weights_.col(i).template cast<Scalar>());
             Scalar dxsc_dt = tpow2.dot(this->dx_weights_.col(i).template cast<Scalar>());
-            xtu_n.col(0).head(this->x_vars_) += xtublk.col(i).head(this->x_vars_) * xsc +
-                                                dxblk.col(i).head(this->x_vars_) * dxsc * h;
-            xtu_n.col(1).head(this->x_vars_) += xtublk.col(i).head(this->x_vars_) * xsc_dt / h +
-                                                dxblk.col(i).head(this->x_vars_) * dxsc_dt;
+            Scalar xsc_dt2 = tpow3.dot(this->x_weights_.col(i).template cast<Scalar>());
+            Scalar dxsc_dt2 = tpow3.dot(this->dx_weights_.col(i).template cast<Scalar>());
+            xtu_n.col(0).head(this->x_vars_) +=
+                xtublk.col(i).head(this->x_vars_).template cast<Scalar>() * xsc +
+                dxblk.col(i).head(this->x_vars_).template cast<Scalar>() * dxsc * h;
+            xtu_n.col(1).head(this->x_vars_) +=
+                xtublk.col(i).head(this->x_vars_).template cast<Scalar>() * xsc_dt / h +
+                dxblk.col(i).head(this->x_vars_).template cast<Scalar>() * dxsc_dt;
+            xtu_n.col(2).head(this->x_vars_) +=
+                xtublk.col(i).head(this->x_vars_).template cast<Scalar>() * xsc_dt2 / (h * h) +
+                dxblk.col(i).head(this->x_vars_).template cast<Scalar>() * dxsc_dt2 / h;
         }
         xtu_n.col(0)[axis_] = t0 + h * t;
         xtu_n.col(1)[axis_] = 1.0;
+        xtu_n.col(2)[axis_] = 0.0;
 
         if (this->u_vars_ > 0) {
             if (this->blocked_controls_) {
                 xtu_n.col(0).tail(this->u_vars_) =
                     xtublk.col(0).tail(this->u_vars_).template cast<Scalar>();
                 xtu_n.col(1).tail(this->u_vars_).setZero();
+                xtu_n.col(2).tail(this->u_vars_).setZero();
             } else {
                 MaxVector<Scalar, kMaxLGLWeightRows> utpow = tpow.head(u_weights_.rows());
                 MaxVector<Scalar, kMaxLGLWeightRows> utpow2 = tpow2.head(u_weights_.rows());
+                MaxVector<Scalar, kMaxLGLWeightRows> utpow3 = tpow3.head(u_weights_.rows());
 
                 for (int i = 0; i < this->block_size_; i++) {
                     Scalar usc = utpow.dot(this->u_weights_.col(i).template cast<Scalar>());
                     Scalar usc_dt = utpow2.dot(this->u_weights_.col(i).template cast<Scalar>());
+                    Scalar usc_dt2 = utpow3.dot(this->u_weights_.col(i).template cast<Scalar>());
 
                     xtu_n.col(0).tail(this->u_vars_) +=
                         xtublk.col(i).tail(this->u_vars_).template cast<Scalar>() * usc;
                     xtu_n.col(1).tail(this->u_vars_) +=
                         xtublk.col(i).tail(this->u_vars_).template cast<Scalar>() * usc_dt / h;
+                    xtu_n.col(2).tail(this->u_vars_) +=
+                        xtublk.col(i).tail(this->u_vars_).template cast<Scalar>() * usc_dt2 /
+                        (h * h);
                 }
             }
         }
@@ -1663,7 +1681,8 @@ struct LGLInterpTable {
     }
 
     /// @internal
-    /// @brief Dispatch second-derivative interpolation (LGL3 only).
+    /// @brief Dispatch second-derivative interpolation to the cubic-Hermite (LGL3) or
+    ///        general-order kernel by method.
     /// @tparam Scalar       Arithmetic scalar type.
     /// @tparam OutType      Eigen output type.
     /// @tparam XtUBlockType Eigen state-block type.
@@ -1672,7 +1691,6 @@ struct LGLInterpTable {
     /// @param fx      Output @c [value, d/dt, d2/dt2] matrix to write.
     /// @param xtublk  State/time/control data columns of the block.
     /// @param dxblk   State-derivative data columns of the block.
-    /// @throws std::invalid_argument for methods other than LGL3.
     /// @endinternal
     template <class Scalar, class OutType, class XtUBlockType, class DXBlockType>
     void interp_block_2nd_deriv(Scalar t, const Eigen::MatrixBase<OutType> &fx,
@@ -1680,9 +1698,8 @@ struct LGLInterpTable {
                                 const Eigen::MatrixBase<DXBlockType> &dxblk) const {
         if (this->method_ == TranscriptionModes::LGL3) {
             return this->interp_block_deriv2_lgl3(t, fx, xtublk, dxblk);
-        } else {
-            throw std::invalid_argument("Implement LGL Table 2ndDerives");
         }
+        return this->interp_block_deriv2_gen(t, fx, xtublk, dxblk);
     }
 
     /// @internal
