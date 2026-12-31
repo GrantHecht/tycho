@@ -71,25 +71,23 @@ class TestTrajectoryValidation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"empty"):
             tab.interpolate_deriv(0.0)
 
-    def test_empty_lgl_table_interp_function_raises(self):
+    def test_empty_lgl_table_interp_function_raises_on_evaluation(self):
         tab = oc.LGLInterpTable(2, 0, oc.TranscriptionModes.LGL3)
+        fn = oc.InterpFunction(tab, range(0, 1))
         with self.assertRaisesRegex(ValueError, r"empty"):
-            oc.InterpFunction(tab, range(0, 1))
+            fn.compute([0.0])
         tab1 = oc.LGLInterpTable(1, 0, oc.TranscriptionModes.LGL3)
+        fn1 = oc.InterpFunction_1(tab1)
         with self.assertRaisesRegex(ValueError, r"empty"):
-            oc.InterpFunction_1(tab1)
+            fn1.compute([0.0])
 
     def test_set_traj_short_row_raises_naming_row_and_lengths(self):
         phase = SHO_Ode().phase("LGL3", _sho_guess(), 4)
         bad = _sho_guess()
         bad[1] = bad[1][:2]
-        with self.assertRaisesRegex(
-            ValueError, r"Row 1 has length 2, expected 3"
-        ):
+        with self.assertRaisesRegex(ValueError, r"Row 1 has length 2, expected 3"):
             phase.set_traj(bad, 4)
-        with self.assertRaisesRegex(
-            ValueError, r"Row 1 has length 2, expected 3"
-        ):
+        with self.assertRaisesRegex(ValueError, r"Row 1 has length 2, expected 3"):
             phase.set_traj(bad)
 
     def test_lgl_table_short_row_raises_naming_row_and_lengths(self):
@@ -99,14 +97,10 @@ class TestTrajectoryValidation(unittest.TestCase):
             np.array([1.0]),
             np.array([0.0, 1.0]),
         ]
-        with self.assertRaisesRegex(
-            ValueError, r"row 1 has length 1, expected 2"
-        ):
+        with self.assertRaisesRegex(ValueError, r"row 1 has length 1, expected 2"):
             tab.load_even_data(nodes)
-        with self.assertRaisesRegex(
-            ValueError, r"row 1 has length 1, expected 2"
-        ):
-            tab.load_exact_data(nodes)
+        with self.assertRaisesRegex(ValueError, r"row 1 has length 1, expected 2"):
+            tab.load_uneven_data(2, nodes)
 
     def test_phase_solves_after_error_and_set_traj(self):
         phase = SHO_Ode().phase("LGL3")
@@ -118,9 +112,7 @@ class TestTrajectoryValidation(unittest.TestCase):
 
         phase.set_traj(_sho_guess(), 4)
         phase.add_boundary_value("Front", [0, 1, 2], [1.0, 0.0, 0.0])
-        phase.add_boundary_value(
-            "Back", [0, 1, 2], [np.cos(1.0), -np.sin(1.0), 1.0]
-        )
+        phase.add_boundary_value("Back", [0, 1, 2], [np.cos(1.0), -np.sin(1.0), 1.0])
         result = phase.solve(ipm, mode="feasible")
         self.assertTrue(result.converged())
         self.assertGreater(len(phase.return_traj()), 0)

@@ -165,6 +165,9 @@ TEST(LGLTableRobustness, LoadExactDataMisSizedBlocksRejected) {
         xdotdat.push_back(d);
     }
     EXPECT_THROW(tab.load_exact_data(xtudat, xdotdat), std::invalid_argument);
+    EXPECT_EQ(tab.num_states_, 0);
+    EXPECT_EQ(tab.num_blocks_, 0);
+    EXPECT_THROW((void)tab.interpolate(0.5), std::invalid_argument);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -303,8 +306,7 @@ TEST(LGLTableRobustness, PeriodicWrapMultiPeriodSanity) {
 
 TEST(LGLTableRobustness, EmptyTablePublicEntriesThrow) {
     LGLInterpTable tab(/*xv=*/1, /*uv=*/0, TranscriptionModes::LGL3);
-    const std::string expected =
-        "LGLInterpTable: table is empty; load trajectory data first.";
+    const std::string expected = "LGLInterpTable: table is empty; load trajectory data first.";
     auto expect_empty = [&](auto &&fn) {
         try {
             fn();
@@ -333,20 +335,49 @@ TEST(LGLTableRobustness, EmptyTablePublicEntriesThrow) {
     expect_empty([&] { (void)tab.nd_distribute(dbs, dpb); });
 }
 
-TEST(LGLTableRobustness, EmptyTableInterpFunctionThrows) {
-    auto tab = std::make_shared<LGLInterpTable>(/*xv=*/1, /*uv=*/0,
-                                                TranscriptionModes::LGL3);
+TEST(LGLTableRobustness, EmptyTableInterpFunctionThrowsOnEvaluation) {
+    auto tab = std::make_shared<LGLInterpTable>(/*xv=*/1, /*uv=*/0, TranscriptionModes::LGL3);
     Eigen::VectorXi vars(1);
     vars << 0;
-    try {
-        InterpFunction<-1> fn(tab, vars);
-        (void)fn;
-        FAIL() << "expected std::invalid_argument";
-    } catch (const std::invalid_argument &e) {
-        EXPECT_EQ(std::string(e.what()),
-                  "LGLInterpTable: table is empty; load trajectory data first.");
+    InterpFunction<-1> fn(tab, vars);
+    InterpFunction<1> fn1(tab);
+    Eigen::VectorXd x(1);
+    x << 0.5;
+    Eigen::VectorXd fx(1);
+    EXPECT_THROW(fn.compute(x, fx), std::invalid_argument);
+    EXPECT_THROW(fn1.compute(x, fx), std::invalid_argument);
+}
+
+TEST(LGLTableRobustness, InterpFunctionMadeBeforeTableLoadWorks) {
+    auto tab = std::make_shared<LGLInterpTable>(/*xv=*/1, /*uv=*/0, TranscriptionModes::LGL3);
+    Eigen::VectorXi vars(1);
+    vars << 0;
+    InterpFunction<-1> fn(tab, vars);
+    InterpFunction<1> fn1(tab);
+
+    std::vector<Eigen::VectorXd> xtudat;
+    constexpr int num_nodes = 9;
+    for (int i = 0; i < num_nodes; ++i) {
+        double t = static_cast<double>(i) / (num_nodes - 1);
+        Eigen::VectorXd node(2);
+        node << std::sin(t), t;
+        xtudat.push_back(node);
     }
-    EXPECT_THROW((InterpFunction<1>(tab)), std::invalid_argument);
+    tab->load_even_data(xtudat);
+
+    Eigen::VectorXd x(1);
+    x << 0.33;
+    Eigen::VectorXd fx(1);
+    fx.setZero();
+    fn.compute(x, fx);
+    const Eigen::VectorXd expected = tab->interpolate(0.33);
+    EXPECT_NEAR(fx[0], expected[0], 1e-12);
+    EXPECT_NEAR(fx[0], std::sin(0.33), 1e-2);
+
+    Eigen::VectorXd fx1(1);
+    fx1.setZero();
+    fn1.compute(x, fx1);
+    EXPECT_NEAR(fx1[0], expected[0], 1e-12);
 }
 
 TEST(LGLTableRobustness, LoadersShortRowNamesRowAndLengths) {

@@ -342,10 +342,27 @@ numpy.ndarray
 
     ///////////////////////
 
-    obj.def_rw("auto_scaling", &OptimalControlProblemBase::auto_scaling_,
-               R"doc(Enable automatic output scaling for link functions and phases.)doc");
-    obj.def_rw("sync_objective_scales", &OptimalControlProblemBase::sync_objective_scales_,
-               R"doc(Keep link-objective scales in sync when automatic scaling is updated.)doc");
+    obj.def_prop_rw(
+        "auto_scaling", [](const OptimalControlProblemBase &self) { return self.auto_scaling_; },
+        [](OptimalControlProblemBase &self, bool value) { self.set_auto_scaling(value, false); },
+        R"doc(Enable automatic output scaling for link functions (bool, default ``False``).
+
+Setting this attribute sets the problem's own flag only and leaves the phases'
+flags unchanged; it resets the cached transcription and discards stored
+constraint values and multipliers. Use :meth:`set_auto_scaling` with its
+``auto_scaling`` and ``apply_to_phases`` arguments to set the problem and its
+phases together.
+)doc");
+    obj.def_prop_rw(
+        "sync_objective_scales",
+        [](const OptimalControlProblemBase &self) { return self.sync_objective_scales_; },
+        [](OptimalControlProblemBase &self, bool value) { self.set_sync_objective_scales(value); },
+        R"doc(Keep link-objective scales in sync when automatic scaling is updated
+(bool, default ``True``).
+
+Setting this attribute sets the problem's own flag, resets the cached
+transcription and discards stored constraint values and multipliers.
+)doc");
 
     obj.def_rw("adaptive_mesh", &OptimalControlProblemBase::adaptive_mesh_,
                R"doc(Enable problem-wide adaptive mesh refinement across all phases.)doc");
@@ -370,8 +387,8 @@ call without ``presolve=``.
                R"doc(The mesh loop stops when a solve ends with a status at least this severe
 (SolveStatus, default kDiverging). The order is kOptimal, kAcceptable,
 kInterrupted, kIterationLimit, kWorkLimit, kTimeLimit, kStalled, kInfeasible,
-kDiverging, kNumericalError. An interrupted solve or a stage that ends at its time limit
-always stops the loop.)doc");
+kDiverging, kNumericalError. An interrupted solve or a main stage that ends at its time
+limit always stops the loop.)doc");
 
     obj.def("set_adaptive_mesh", &OptimalControlProblemBase::set_adaptive_mesh,
             nb::arg("adaptive_mesh") = true, nb::arg("apply_to_phases") = true,

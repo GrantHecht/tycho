@@ -11,9 +11,7 @@ class _BrachOde(oc.ODEBase):
         xtu = oc.ODEArguments(3, 1)
         _, _, v = xtu.x_vec().tolist()
         theta = xtu.u_var(0)
-        ode = vf.stack(
-            [vf.sin(theta) * v, -1.0 * vf.cos(theta) * v, g * vf.cos(theta)]
-        )
+        ode = vf.stack([vf.sin(theta) * v, -1.0 * vf.cos(theta) * v, g * vf.cos(theta)])
         super().__init__(ode, 3, 1)
 
 
@@ -48,3 +46,19 @@ def test_brachistochrone_objective_is_caller_scale_with_auto_scaling():
     assert r_scaled.objective() == pytest.approx(tf_scaled, rel=1e-6)
     assert r_unscaled.objective() == pytest.approx(tf_unscaled, rel=1e-6)
     assert r_scaled.objective() == pytest.approx(r_unscaled.objective(), rel=1e-6)
+
+
+def test_auto_scaling_attribute_retranscribes_with_units():
+    phase = _brach_phase(False)
+    phase.set_units([10.0, 10.0, 5.0, 2.0, 0.5])
+    ipm = _quiet_ipm()
+    r1 = phase.solve(ipm)
+    assert bool(r1)
+    traj1 = [row.copy() for row in phase.return_traj()]
+
+    phase.auto_scaling = True
+    r2 = phase.solve(ipm)
+    assert bool(r2)
+    traj2 = phase.return_traj()
+
+    np.testing.assert_allclose(traj2, traj1, rtol=1e-2, atol=1e-3)

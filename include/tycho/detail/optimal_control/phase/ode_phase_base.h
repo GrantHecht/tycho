@@ -237,6 +237,14 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
         this->invalidate_post_opt_info();
     }
 
+    /// @brief Enable or disable objective-scale synchronization and reset transcription.
+    /// @param sync  Whether objective scales track the auto-scaling.
+    void set_sync_objective_scales(bool sync) {
+        this->sync_objective_scales_ = sync;
+        this->reset_transcription();
+        this->invalidate_post_opt_info();
+    }
+
     /// @brief Enable or disable adaptive mesh refinement.
     /// @param amesh  Whether to enable adaptive mesh refinement.
     void set_adaptive_mesh(bool amesh) { this->adaptive_mesh_ = amesh; }
@@ -1829,8 +1837,8 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     void fill_objective_piece_scales(std::vector<double> &piece_scales) const;
 
     /// @brief Convert a stage's solver-scale objective to the caller's scale.
-    double objective_in_caller_scale(double solver_value,
-                                     const Eigen::VectorXd &x) const override;
+    double objective_in_caller_scale(double solver_value, const Eigen::VectorXd &x,
+                                     std::string *error_note = nullptr) const override;
 
     /// @internal
     /// @brief Validate that a lower-bound scale is strictly positive.

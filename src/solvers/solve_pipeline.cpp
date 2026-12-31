@@ -413,17 +413,22 @@ void change_idle_engine(const void *engine, const std::function<void()> &change)
     change();
 }
 
-StageOutput BackendProblemBase::run_stage(EngineRef engine, Mode mode,
-                                          const Eigen::VectorXd &x0,
+StageOutput BackendProblemBase::run_stage(EngineRef engine, Mode mode, const Eigen::VectorXd &x0,
                                           const hven::WarmStart *warm) {
     StageOutput out = run_engine_stage(engine, mode, *this->problem_, x0, warm);
-    out.report_.objective_ = this->objective_in_caller_scale(out.report_.objective_, out.primal_);
+    std::string rescale_note;
+    out.report_.objective_ =
+        this->objective_in_caller_scale(out.report_.objective_, out.primal_, &rescale_note);
+    if (!rescale_note.empty()) {
+        out.report_.engine_notes_["objective_rescale"] = rescale_note;
+    }
     return out;
 }
 
 double BackendProblemBase::rescale_objective(double solver_value, const Eigen::VectorXd &x,
                                              const hven::AssemblyDeclaration &declaration,
-                                             const std::vector<double> &piece_scales) {
+                                             const std::vector<double> &piece_scales,
+                                             std::string *error_note) {
     if (!std::isfinite(solver_value) || piece_scales.empty()) {
         return solver_value;
     }
@@ -449,13 +454,29 @@ double BackendProblemBase::rescale_objective(double solver_value, const Eigen::V
             declaration.objectives[i].objective(1.0, x, value);
             total += value / piece_scales[i];
         }
+    } catch (const std::exception &error) {
+        if (error_note != nullptr) {
+            const char *what = error.what();
+            *error_note = (what != nullptr && what[0] != '\0')
+                              ? what
+                              : "exception while rescaling the objective";
+        }
+        return std::numeric_limits<double>::quiet_NaN();
     } catch (...) {
+        if (error_note != nullptr) {
+            *error_note = "unknown exception while rescaling the objective";
+        }
         return std::numeric_limits<double>::quiet_NaN();
     }
     return total;
 }
 
 SolveResult BackendProblemBase::solve(EngineRef engine, const SolveOptions &opts_in) {
+    return this->solve_impl(engine, opts_in, /*latch_problem=*/true);
+}
+
+SolveResult BackendProblemBase::solve_impl(EngineRef engine, const SolveOptions &opts_in,
+                                           bool latch_problem) {
     SolveOptions opts = opts_in;
 
     // --- Refusal matrix, checked before touching the engine or the NLP ---
@@ -486,12 +507,13 @@ SolveResult BackendProblemBase::solve(EngineRef engine, const SolveOptions &opts
             engine_name(engine)));
     }
 
-    // Throws std::invalid_argument, naming the reason, if any named engine or
-    // this problem (or a phase it holds) is already inside another solve()
-    // call. Held for the rest of this call.
+    // Throws std::invalid_argument, naming the reason, if any named engine is
+    // already inside another solve() call. The problem's own latch is held by
+    // solve() and, for the inner solve, by jet_run() around its
+    // initialize/release bracket.
     std::vector<SolveLatch> latches = latch_solve_engines(engine, opts);
     std::vector<SolveLatch> problem_latches =
-        latch_solve_problems(this->solve_identities());
+        latch_problem ? latch_solve_problems(this->solve_identities()) : std::vector<SolveLatch>();
 
     // --- Transcription / wiring ---
     this->prepare_solve();
@@ -624,10 +646,9 @@ SolveResult BackendProblemBase::solve(EngineRef engine, const SolveOptions &opts
                                "differently because their common.infinite_bound options differ), "
                                "so this stage ran cold, from the problem's own current point.";
             }
-            StageOutput polish_out = this->run_stage(*opts.polish, Mode::Optimal,
-                                                     this->initial_primal(),
-                                                     handoff_note.empty() ? &result.warm_
-                                                                          : nullptr);
+            StageOutput polish_out =
+                this->run_stage(*opts.polish, Mode::Optimal, this->initial_primal(),
+                                handoff_note.empty() ? &result.warm_ : nullptr);
             this->accept_stage(polish_out);
             append_stage(result, polish_out, "polish");
             if (!handoff_note.empty()) {
@@ -676,6 +697,8 @@ hven::SolveStatus BackendProblemBase::jet_run() {
             "before Jet::map runs it");
     }
 
+    std::vector<SolveLatch> problem_latches = latch_solve_problems(this->solve_identities());
+
     this->jet_initialize();
 
     SolveResult result;
@@ -710,7 +733,7 @@ hven::SolveStatus BackendProblemBase::jet_run() {
             }
         }
 
-        result = this->solve(main_clone->ref(), opts);
+        result = this->solve_impl(main_clone->ref(), opts, /*latch_problem=*/false);
     } catch (...) {
         this->jet_release();
         throw;
@@ -759,8 +782,8 @@ AmrLoopOutcome BackendProblemBase::run_amr_loop(EngineRef engine, Mode mode, Sol
     auto run_one = [&](EngineRef eng, Mode m, const char *role, const hven::WarmStart *warm,
                        const Eigen::VectorXd &seed = Eigen::VectorXd()) -> StageOutput {
         this->prepare_solve();
-        StageOutput out = this->run_stage(
-            eng, m, seed.size() != 0 ? seed : this->initial_primal(), warm);
+        StageOutput out =
+            this->run_stage(eng, m, seed.size() != 0 ? seed : this->initial_primal(), warm);
         this->accept_stage(out);
         append_stage(r, out, role);
         return out;

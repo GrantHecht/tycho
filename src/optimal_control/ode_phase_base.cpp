@@ -1169,7 +1169,8 @@ Eigen::VectorXd tycho::oc::ODEPhaseBase::get_input_scale(PhaseRegionFlags flag, 
     // check_param_region_invariant rejects that binding at construction (the phase indexer
     // binds Params/ODEParams/StaticParams regions from op/sp vars only and ignores
     // xtu_vars_, see PhaseIndexer::make_Vindex_Cindex). A param-region `flag` arriving
-    // here with indices in OPV/SPV is valid and scales correctly.
+    // here with indices in OPV/SPV is valid and scales correctly. When this phase's
+    // auto_scaling_ is off its variables are not scaled, so every input scale is 1.
     int nloops;
     switch (flag) {
     case PhaseRegionFlags::Front:
@@ -1195,6 +1196,9 @@ Eigen::VectorXd tycho::oc::ODEPhaseBase::get_input_scale(PhaseRegionFlags flag, 
     }
 
     int isize = XtUV.size() * nloops + OPV.size() + SPV.size();
+    if (!this->auto_scaling_) {
+        return Eigen::VectorXd::Ones(isize);
+    }
     VectorXd scales(isize);
 
     int next = 0;
@@ -1372,8 +1376,7 @@ void tycho::oc::ODEPhaseBase::update_objective_scales(double scale) {
     }
 }
 
-void tycho::oc::ODEPhaseBase::fill_objective_piece_scales(
-    std::vector<double> &piece_scales) const {
+void tycho::oc::ODEPhaseBase::fill_objective_piece_scales(std::vector<double> &piece_scales) const {
     auto record = [&](int global_index, double scale) {
         if (global_index >= 0 && global_index < static_cast<int>(piece_scales.size())) {
             piece_scales[global_index] = scale;
@@ -1392,14 +1395,16 @@ void tycho::oc::ODEPhaseBase::fill_objective_piece_scales(
 }
 
 double tycho::oc::ODEPhaseBase::objective_in_caller_scale(double solver_value,
-                                                          const Eigen::VectorXd &x) const {
+                                                          const Eigen::VectorXd &x,
+                                                          std::string *error_note) const {
     if (this->problem_ == nullptr) {
         return solver_value;
     }
     const hven::AssemblyDeclaration &declaration = this->problem_->declaration();
     std::vector<double> piece_scales(declaration.objectives.size(), 1.0);
     this->fill_objective_piece_scales(piece_scales);
-    return BackendProblemBase::rescale_objective(solver_value, x, declaration, piece_scales);
+    return BackendProblemBase::rescale_objective(solver_value, x, declaration, piece_scales,
+                                                 error_note);
 }
 
 void tycho::oc::ODEPhaseBase::transcribe_var_bounds(TranscriptionDeclaration &declaration,

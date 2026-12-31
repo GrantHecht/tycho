@@ -53,8 +53,7 @@ With nothing else, the optimizer derives scales from the problem itself. The
 boolean is also the read/write attribute `phase.auto_scaling`. For a
 multi-phase problem, the same call on the
 {py:class}`~tychopy.optimal_control.OptimalControlProblem` propagates to every
-phase. With automatic scaling the iteration table and the engine's own result
-show scaled values, while `result.objective()` reports the caller's scale:
+phase.
 
 ::::{tab-set}
 :::{tab-item} Python
@@ -68,6 +67,9 @@ ocp.set_auto_scaling(true);       // second arg applytophases defaults true
 ```
 :::
 ::::
+
+With automatic scaling the iteration table and the engine's own result show
+scaled values, while `result.objective()` reports the caller's scale.
 
 ## Supply per-variable units
 

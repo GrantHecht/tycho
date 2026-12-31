@@ -376,10 +376,13 @@ struct BackendProblemBase {
 
     /// @brief Converts a solver-scale objective value to the caller's scale
     ///        for the stage that ended at @p x, a point in solver variables.
-    ///        The default returns @p solver_value unchanged.
-    virtual double objective_in_caller_scale(double solver_value,
-                                             const Eigen::VectorXd &x) const {
+    ///        The default returns @p solver_value unchanged. When rescaling
+    ///        fails because evaluation threw, @p error_note receives the
+    ///        exception's message.
+    virtual double objective_in_caller_scale(double solver_value, const Eigen::VectorXd &x,
+                                             std::string *error_note = nullptr) const {
         (void)x;
+        (void)error_note;
         return solver_value;
     }
 
@@ -391,10 +394,12 @@ struct BackendProblemBase {
     /// @brief Converts a solver-scale objective to the caller's scale from the
     ///        per-piece scales of the solved transcription. Non-finite values
     ///        stay as they are; no objectives leave the value unchanged; a
-    ///        wrong-sized point or an evaluation that throws gives NaN.
+    ///        wrong-sized point gives NaN; an evaluation that throws gives NaN
+    ///        and, when @p error_note is non-null, records the exception's text.
     static double rescale_objective(double solver_value, const Eigen::VectorXd &x,
                                     const hven::AssemblyDeclaration &declaration,
-                                    const std::vector<double> &piece_scales);
+                                    const std::vector<double> &piece_scales,
+                                    std::string *error_note = nullptr);
 
     /// @brief Writes one finished stage's primal/dual output back onto the
     ///        problem (and its post-optimality constraint info, when the
@@ -497,6 +502,13 @@ struct BackendProblemBase {
     const SolveOptions *active_solve_options_ = nullptr;
 
   private:
+    /// @brief solve() body: checks the refusal matrix, latches the engines,
+    ///        and runs the stages. When @p latch_problem is true it also
+    ///        latches the problem identities (the public solve() path);
+    ///        jet_run() passes false because it already holds that latch
+    ///        around jet_initialize()/jet_release().
+    SolveResult solve_impl(EngineRef engine, const SolveOptions &opts_in, bool latch_problem);
+
     /// @brief Value cache backing last_result(); unset until the first
     ///        solve() call completes.
     std::optional<SolveResult> last_result_cache_;
@@ -596,8 +608,9 @@ struct BackendProblemBase {
     ///        concurrency latch (solve()'s "this engine instance is already
     ///        inside a solve" guard), and every shared engine is left
     ///        exactly as cold as it started once the whole batch finishes.
-    ///        A problem instance is latched by its own solve() call, so it
-    ///        must appear in only one job of a batch at a time.
+    ///        A problem instance is latched by jet_run() from before its
+    ///        jet_initialize() until after its jet_release(), so it must
+    ///        appear in only one job of a batch at a time.
     ///
     ///        Refusal-matrix predicates that do not depend on engine/NLP
     ///        state (`polish=` with `mode=Feasible`, `presolve=`/
@@ -718,18 +731,20 @@ struct BackendProblemBase {
         this->jet_warm_storage_.reset();
     }
 
-    /// @brief Runs the job set_jet_job() staged: jet_initialize(), clone the
-    ///        staged prototype engine (and, if staged, the presolve/polish
-    ///        auxiliary engines), this->solve() the clones with the staged
-    ///        options, jet_release(), and return the deciding stage's
-    ///        status. last_result() reflects this call afterward,
-    ///        same as any other solve() call. Called by Jet::map on pool
-    ///        worker threads (see the concurrency note on set_jet_job()
-    ///        above for why that is safe against shared engines). This
-    ///        problem is latched for the duration of its solve() call, so
-    ///        two jet_run() calls on the same instance cannot overlap.
+    /// @brief Runs the job set_jet_job() staged: take the problem latch,
+    ///        jet_initialize(), clone the staged prototype engine (and, if
+    ///        staged, the presolve/polish auxiliary engines), solve with the
+    ///        clones and staged options, jet_release(), and return the
+    ///        deciding stage's status. last_result() reflects this call
+    ///        afterward, same as any other solve() call. Called by Jet::map
+    ///        on pool worker threads (see the concurrency note on
+    ///        set_jet_job() above for why that is safe against shared
+    ///        engines). The problem (and its phases) is latched from before
+    ///        jet_initialize() until after jet_release(), so two jet_run()
+    ///        calls on the same instance cannot overlap and a refused call
+    ///        leaves the problem untouched (no initialize or release).
     ///
-    /// jet_release() still runs when this->solve() throws, so a failed
+    /// jet_release() still runs when the inner solve throws, so a failed
     /// jet_run() leaves the problem in the same released state a successful
     /// one would.
     ///

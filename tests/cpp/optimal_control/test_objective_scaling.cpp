@@ -3,10 +3,12 @@
 ///////////////////////////////////////////////////////////////////////////////
 
 #include "oc_test_utils.h"
+#include <algorithm>
 #include <cmath>
 #include <gtest/gtest.h>
 #include <memory>
 #include <tuple>
+#include <vector>
 
 using namespace tycho;
 using namespace TychoTest;
@@ -31,6 +33,80 @@ objective_scaling_solve_ocp(tycho::oc::OptimalControlProblemBase &ocp) {
     ipm.options().common.optimality_tol = 1e-10;
     ipm.options().common.feasibility_tol = 1e-10;
     return ocp.solve(ipm);
+}
+
+std::tuple<std::shared_ptr<ODEPhase<LinearODE>>, std::shared_ptr<ODEPhase<LinearODE>>>
+objective_scaling_make_linked_linear_phases() {
+    auto make_phase = [](double t_begin, double t_end, bool fix_front) {
+        constexpr int n_pts = 5;
+        std::vector<Eigen::VectorXd> traj;
+        traj.reserve(n_pts);
+        for (int i = 0; i < n_pts; ++i) {
+            double s = static_cast<double>(i) / (n_pts - 1);
+            double t = t_begin + (t_end - t_begin) * s;
+            Eigen::VectorXd pt(3);
+            pt << t, 1.0, t;
+            traj.push_back(pt);
+        }
+        LinearODE ode;
+        auto phase =
+            std::make_shared<ODEPhase<LinearODE>>(ode, TranscriptionModes::LGL3, traj, 2);
+        if (fix_front) {
+            Eigen::VectorXi idx(3);
+            idx << 0, 1, 2;
+            Eigen::VectorXd val(3);
+            val << 0.0, 1.0, 0.0;
+            phase->add_boundary_value(PhaseRegionFlags::Front, idx, val, ScaleModes::AUTO);
+        }
+        Eigen::VectorXi back_idx(1);
+        back_idx << 2;
+        Eigen::VectorXd back_val(1);
+        back_val << t_end;
+        phase->add_boundary_value(PhaseRegionFlags::Back, back_idx, back_val, ScaleModes::AUTO);
+        return phase;
+    };
+    auto phase0 = make_phase(0.0, 1.0, true);
+    auto phase1 = make_phase(1.0, 2.0, false);
+    return {phase0, phase1};
+}
+
+void objective_scaling_check_two_phase_link(bool problem_on, bool phase0_on, bool phase1_on) {
+    auto [phase0, phase1] = objective_scaling_make_linked_linear_phases();
+    Eigen::VectorXd units0(3), units1(3);
+    units0 << 2.0, 3.0, 4.0;
+    units1 << 5.0, 7.0, 9.0;
+    phase0->set_units(units0);
+    phase1->set_units(units1);
+    phase0->set_auto_scaling(phase0_on);
+    phase1->set_auto_scaling(phase1_on);
+
+    auto ocp = std::make_shared<OptimalControlProblemBase>();
+    ocp->add_phase(phase0);
+    ocp->add_phase(phase1);
+    ocp->set_auto_scaling(problem_on, false);
+
+    Eigen::VectorXi link_idx(3);
+    link_idx << 0, 1, 2;
+    ocp->add_direct_link_equal_con(0, PhaseRegionFlags::Back, link_idx, 1,
+                                   PhaseRegionFlags::Front, link_idx, ScaleModes::AUTO);
+    Eigen::VectorXi x_idx(1);
+    x_idx << 0;
+    auto args = vf::Arguments<2>();
+    auto link_obj = vf::GenericFunction<-1, 1>(args.coeff<0>() + args.coeff<1>());
+    ocp->add_link_objective(link_obj, 0, PhaseRegionFlags::Back, x_idx, 1,
+                            PhaseRegionFlags::Front, x_idx, ScaleModes::AUTO);
+
+    auto r = objective_scaling_solve_ocp(*ocp);
+    ASSERT_TRUE(r.converged());
+
+    const Eigen::VectorXd end0 = phase0->return_traj().back();
+    const Eigen::VectorXd start1 = phase1->return_traj().front();
+    EXPECT_NEAR(end0[0], start1[0], 1e-5);
+    EXPECT_NEAR(end0[1], start1[1], 1e-5);
+    EXPECT_NEAR(end0[2], start1[2], 1e-5);
+    const double expected = end0[0] + start1[0];
+    EXPECT_NEAR(r.objective(), expected, 1e-5 * std::max(1.0, std::abs(expected)));
+    EXPECT_NEAR(expected, 2.0, 1e-4);
 }
 
 } // namespace
@@ -63,6 +139,9 @@ TEST(ObjectiveScaling, IntegralObjectiveAutoScalingUsesCallerScale) {
         auto integrand = 100.0 * vf::Arguments<1>().coeff<0>();
         phase->add_integral_objective(vf::GenericFunction<-1, 1>(integrand), x_idx,
                                       ScaleModes::AUTO);
+        Eigen::VectorXd units(3);
+        units << 2.0, 3.0, 4.0;
+        phase->set_units(units);
         phase->set_auto_scaling(auto_scaling);
         return phase;
     };
@@ -114,6 +193,8 @@ TEST(ObjectiveScaling, TwoPhaseOcpLinkAndPhaseObjectivesUseCallerScale) {
     auto make_ocp = [](bool auto_scaling) {
         auto phase0 = make_brach_phase(30, 8);
         auto phase1 = make_brach_phase(30, 8);
+        phase0->set_units(brach_nonunit_units());
+        phase1->set_units(brach_nonunit_units());
         auto ocp = std::make_shared<OptimalControlProblemBase>();
         ocp->add_phase(phase0);
         ocp->add_phase(phase1);
@@ -146,6 +227,52 @@ TEST(ObjectiveScaling, TwoPhaseOcpLinkAndPhaseObjectivesUseCallerScale) {
                 1e-6 * std::abs(unscaled_expected));
     EXPECT_NEAR(r_scaled.objective(), r_unscaled.objective(),
                 1e-6 * std::abs(r_scaled.objective()));
+}
+
+TEST(ObjectiveScaling, TwoPhaseOcpCustomLinkObjectiveScaleUsesCallerScale) {
+    auto phase0 = make_brach_phase(30, 8);
+    auto phase1 = make_brach_phase(30, 8);
+    phase0->set_units(brach_nonunit_units());
+    phase1->set_units(brach_nonunit_units());
+    phase0->remove_state_objective(-1);
+    phase1->remove_state_objective(-1);
+    phase0->add_delta_time_objective(1.0, 1.0);
+    phase1->add_delta_time_objective(1.0, 1.0);
+
+    auto ocp = std::make_shared<OptimalControlProblemBase>();
+    ocp->add_phase(phase0);
+    ocp->add_phase(phase1);
+
+    Eigen::VectorXi t_idx(1);
+    t_idx << 3;
+    auto args = vf::Arguments<2>();
+    auto link_obj = vf::GenericFunction<-1, 1>(args.coeff<0>() + args.coeff<1>());
+    ocp->add_link_objective(link_obj, 0, PhaseRegionFlags::Back, t_idx, 1,
+                            PhaseRegionFlags::Back, t_idx, Eigen::VectorXi(), 3.0);
+    ocp->set_auto_scaling(true, true);
+
+    auto r = objective_scaling_solve_ocp(*ocp);
+    ASSERT_TRUE(r.converged());
+    EXPECT_NEAR(ocp->return_link_objective_scales(0)[0], 3.0, 1e-12);
+
+    const double expected =
+        2.0 * (phase0->return_traj().back()[3] + phase1->return_traj().back()[3]);
+    EXPECT_NEAR(r.objective(), expected, 1e-6 * std::abs(expected));
+}
+
+TEST(ObjectiveScaling, TwoPhaseLinkProblemScalingOnly) {
+    objective_scaling_check_two_phase_link(/*problem_on=*/true, /*phase0_on=*/false,
+                                           /*phase1_on=*/false);
+}
+
+TEST(ObjectiveScaling, TwoPhaseLinkPhaseScalingOnly) {
+    objective_scaling_check_two_phase_link(/*problem_on=*/false, /*phase0_on=*/true,
+                                           /*phase1_on=*/true);
+}
+
+TEST(ObjectiveScaling, TwoPhaseLinkMixedPhaseScaling) {
+    objective_scaling_check_two_phase_link(/*problem_on=*/false, /*phase0_on=*/true,
+                                           /*phase1_on=*/false);
 }
 
 TEST(ObjectiveScaling, PresolveStageUsesCallerScale) {

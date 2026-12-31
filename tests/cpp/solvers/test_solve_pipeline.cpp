@@ -1066,6 +1066,47 @@ TEST(SolvePipeline, SamePhaseSolveFromIterationCallbackRefuses) {
     EXPECT_TRUE(again.converged());
 }
 
+TEST(SolvePipeline, JetRunFromOwnIterationCallbackRefusesWithoutTouchingProblem) {
+    const std::string expected =
+        "this phase or problem is already being solved, in another thread or from a callback of "
+        "its own solve; use a copy for each thread";
+    auto phase = TychoTest::make_brach_phase(50, 8);
+    phase->print_mesh_info_ = false;
+    phase->set_num_partitions(1);
+    IpmSolver outer;
+    quiet_ipm(outer);
+    outer.options().common.threads = 1;
+    IpmSolver prototype;
+    quiet_ipm(prototype);
+    prototype.options().common.threads = 1;
+    phase->set_jet_job(prototype, SolveOptions{});
+
+    bool attempted = false;
+    bool problem_untouched = false;
+    std::string message;
+    outer.engine().set_iteration_callback([&](const hven::IterationEvent &) {
+        if (!attempted) {
+            attempted = true;
+            auto before = phase->problem_;
+            try {
+                (void)phase->jet_run();
+            } catch (const std::invalid_argument &e) {
+                message = e.what();
+            } catch (...) {
+                message = "wrong exception type";
+            }
+            problem_untouched = (phase->problem_ == before);
+        }
+        return hven::CallbackAction::kContinue;
+    });
+
+    SolveResult result = phase->solve(outer);
+    EXPECT_TRUE(attempted);
+    EXPECT_EQ(message, expected);
+    EXPECT_TRUE(problem_untouched);
+    EXPECT_TRUE(result.converged());
+}
+
 TEST(SolvePipeline, SamePhaseSolveInAnotherThreadRefuses) {
     const std::string expected =
         "this phase or problem is already being solved, in another thread or from a callback of "

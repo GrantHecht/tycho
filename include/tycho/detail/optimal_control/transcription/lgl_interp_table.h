@@ -149,9 +149,9 @@ struct LGLInterpTable {
     static void check_node_lengths(const std::vector<VecType> &nodes, Eigen::Index expected) {
         for (Eigen::Index i = 0; i < static_cast<Eigen::Index>(nodes.size()); i++) {
             if (nodes[i].size() != expected) {
-                throw std::invalid_argument(fmt::format(
-                    "LGLInterpTable: row {0} has length {1}, expected {2}.", i, nodes[i].size(),
-                    expected));
+                throw std::invalid_argument(
+                    fmt::format("LGLInterpTable: row {0} has length {1}, expected {2}.", i,
+                                nodes[i].size(), expected));
             }
         }
     }
@@ -412,6 +412,20 @@ struct LGLInterpTable {
     }
 
     /// @internal
+    /// @brief Validate that @p num_states nodes divide evenly into blocks of `block_size_`.
+    /// @param num_states  Number of stored nodes.
+    /// @throws std::invalid_argument if @p num_states - 1 is not evenly divisible by
+    ///         `block_size_ - 1`.
+    /// @endinternal
+    void check_num_states(Eigen::Index num_states) const {
+        if ((num_states - 1) % (this->block_size_ - 1) != 0) {
+            throw std::invalid_argument(
+                fmt::format("LGLInterpTable: node count {} is incompatible with block size {} "
+                            "(node count - 1 must be evenly divisible by block size - 1).",
+                            num_states, this->block_size_));
+        }
+    }
+    /// @internal
     /// @brief Compute `num_blocks_` from `num_states_` and `block_size_`, validating that the
     ///        node count evenly divides into blocks.
     ///
@@ -423,12 +437,7 @@ struct LGLInterpTable {
     ///         `block_size_ - 1`.
     /// @endinternal
     void compute_num_blocks() {
-        if ((this->num_states_ - 1) % (this->block_size_ - 1) != 0) {
-            throw std::invalid_argument(
-                fmt::format("LGLInterpTable: node count {} is incompatible with block size {} "
-                            "(node count - 1 must be evenly divisible by block size - 1).",
-                            this->num_states_, this->block_size_));
-        }
+        this->check_num_states(this->num_states_);
         this->num_blocks_ = (this->num_states_ - 1) / (this->block_size_ - 1);
     }
 
@@ -463,6 +472,7 @@ struct LGLInterpTable {
         }
         check_node_lengths(xtudat, this->xtu_vars_);
         check_input(xtudat);
+        this->check_num_states(xtudat.size());
         this->xtu_data_.resize(this->xtu_vars_, xtudat.size());
         this->xdot_data_.resize(this->x_vars_, xtudat.size());
         this->t0_ = xtudat[0][axis_];
@@ -525,6 +535,7 @@ struct LGLInterpTable {
         check_node_lengths(xdotdat, this->x_vars_);
 
         check_input(xtudat);
+        this->check_num_states(xtudat.size());
 
         this->xtu_data_.resize(this->xtu_vars_, xtudat.size());
         this->xdot_data_.resize(this->x_vars_, xtudat.size());
@@ -624,6 +635,7 @@ struct LGLInterpTable {
 
         check_node_lengths(xtudat, this->xtu_vars_);
         check_input(xtudat);
+        this->check_num_states(xtudat.size());
 
         this->xtu_data_.resize(this->xtu_vars_, xtudat.size());
         this->xtu_data_.setZero();
@@ -657,6 +669,7 @@ struct LGLInterpTable {
 
         check_node_lengths(xtudat, this->xtu_vars_);
         check_input(xtudat);
+        this->check_num_states(xtudat.size());
 
         this->xtu_data_.resize(this->xtu_vars_, xtudat.size());
         this->xtu_data_.setZero();
@@ -698,6 +711,7 @@ struct LGLInterpTable {
         }
         check_node_lengths(xdotdat, this->x_vars_);
         check_input(xtudat);
+        this->check_num_states(xtudat.size());
         this->xtu_data_.resize(this->xtu_vars_, xtudat.size());
         this->xtu_data_.setZero();
         this->xdot_data_.resize(this->x_vars_, xtudat.size());

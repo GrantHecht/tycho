@@ -534,9 +534,9 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
         const int expected = this->ode_.input_rows();
         for (int i = 0; i < static_cast<int>(xs.size()); i++) {
             if (xs[i].size() != expected) {
-                throw std::invalid_argument(fmt::format(
-                    "Integrator::{0}: row {1} has length {2}, expected {3}.", func, i,
-                    xs[i].size(), expected));
+                throw std::invalid_argument(
+                    fmt::format("Integrator::{0}: row {1} has length {2}, expected {3}.", func, i,
+                                xs[i].size(), expected));
             }
         }
     }

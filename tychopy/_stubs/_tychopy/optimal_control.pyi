@@ -1005,7 +1005,8 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
         list of numpy.ndarray
             Per-node multiplier vectors for the control-spline continuity constraint,
             or an empty list if no control-spline constraint is active. Only meaningful
-            after a successful :meth:`solve`.
+            after a successful :meth:`solve`. With automatic scaling these multipliers
+            are in scaled units.
         """
 
     def return_u_spline_con_vals(self) -> list[numpy.ndarray]:
@@ -2227,9 +2228,8 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
         Enable automatic variable/equation scaling (bool, default ``False``).
 
         When ``True``, the transcription scales each decision variable and constraint
-        by values derived from the current trajectory. Writing this attribute directly
-        sets the flag only; use :meth:`set_auto_scaling` to update it and reset the
-        cached transcription in one step.
+        by values derived from the current trajectory. Setting this attribute resets
+        the cached transcription and discards stored constraint values and multipliers.
         """
 
     @auto_scaling.setter
@@ -2241,7 +2241,9 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
         Synchronize objective scales with auto-scaling (bool, default ``True``).
 
         When ``True`` and :attr:`auto_scaling` is enabled, objective scale factors are
-        updated together with the variable/constraint scales.
+        updated together with the variable/constraint scales. Setting this attribute
+        resets the cached transcription and discards stored constraint values and
+        multipliers.
         """
 
     @sync_objective_scales.setter
@@ -2537,7 +2539,7 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
     @property
     def mesh_abort_status(self) -> _tychopy.solvers.SolveStatus:
         """
-        The mesh loop stops when a solve ends with a status at least this severe (SolveStatus, default kDiverging). The order is kOptimal, kAcceptable, kInterrupted, kIterationLimit, kWorkLimit, kTimeLimit, kStalled, kInfeasible, kDiverging, kNumericalError. An interrupted solve or a stage that ends at its time limit always stops the loop.
+        The mesh loop stops when a solve ends with a status at least this severe (SolveStatus, default kDiverging). The order is kOptimal, kAcceptable, kInterrupted, kIterationLimit, kWorkLimit, kTimeLimit, kStalled, kInfeasible, kDiverging, kNumericalError. An interrupted solve or a main stage that ends at its time limit always stops the loop.
         """
 
     @mesh_abort_status.setter
@@ -3179,14 +3181,28 @@ class OptimalControlProblem(_tychopy.solvers.OptimizationProblemBase):
 
     @property
     def auto_scaling(self) -> bool:
-        """Enable automatic output scaling for link functions and phases."""
+        """
+        Enable automatic output scaling for link functions (bool, default ``False``).
+
+        Setting this attribute sets the problem's own flag only and leaves the phases'
+        flags unchanged; it resets the cached transcription and discards stored
+        constraint values and multipliers. Use :meth:`set_auto_scaling` with its
+        ``auto_scaling`` and ``apply_to_phases`` arguments to set the problem and its
+        phases together.
+        """
 
     @auto_scaling.setter
     def auto_scaling(self, arg: bool, /) -> None: ...
 
     @property
     def sync_objective_scales(self) -> bool:
-        """Keep link-objective scales in sync when automatic scaling is updated."""
+        """
+        Keep link-objective scales in sync when automatic scaling is updated
+        (bool, default ``True``).
+
+        Setting this attribute sets the problem's own flag, resets the cached
+        transcription and discards stored constraint values and multipliers.
+        """
 
     @sync_objective_scales.setter
     def sync_objective_scales(self, arg: bool, /) -> None: ...
@@ -3238,8 +3254,8 @@ class OptimalControlProblem(_tychopy.solvers.OptimizationProblemBase):
         The mesh loop stops when a solve ends with a status at least this severe
         (SolveStatus, default kDiverging). The order is kOptimal, kAcceptable,
         kInterrupted, kIterationLimit, kWorkLimit, kTimeLimit, kStalled, kInfeasible,
-        kDiverging, kNumericalError. An interrupted solve or a stage that ends at its time limit
-        always stops the loop.
+        kDiverging, kNumericalError. An interrupted solve or a main stage that ends at its time
+        limit always stops the loop.
         """
 
     @mesh_abort_status.setter

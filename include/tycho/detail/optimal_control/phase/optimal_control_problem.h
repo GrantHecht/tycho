@@ -61,6 +61,7 @@ using tycho::solvers::StageOutput;
 // VF types
 using vf::Arguments;
 using vf::GenericFunction;
+using vf::IOScaled;
 using vf::StackedOutputs;
 
 /// @ingroup optimal_control
@@ -248,6 +249,14 @@ struct OptimalControlProblemBase : BackendProblemBase {
                 phase->set_auto_scaling(autoscale);
             }
         }
+        this->reset_transcription();
+        this->invalidate_post_opt_info();
+    }
+
+    /// @brief Enable or disable objective-scale synchronization and reset transcription.
+    /// @param sync  Whether objective scales track auto-scaling.
+    void set_sync_objective_scales(bool sync) {
+        this->sync_objective_scales_ = sync;
         this->reset_transcription();
         this->invalidate_post_opt_info();
     }
@@ -1436,7 +1445,58 @@ struct OptimalControlProblemBase : BackendProblemBase {
     Eigen::VectorXd get_input_scale(LinkFlags lflag, Eigen::Vector<PhaseRegionFlags, -1> regs,
                                     std::vector<VectorXi> phases_to_link,
                                     std::vector<VectorXi> XtUVars, std::vector<VectorXi> OPVars,
-                                    std::vector<VectorXi> SPVars, std::vector<VectorXi> LVars);
+                                    std::vector<VectorXi> SPVars,
+                                    std::vector<VectorXi> LVars) const;
+
+    /// @internal
+    /// @brief Whether a link function needs scaling: the problem's auto-scaling is on, or any
+    ///        phase the link reads has its own auto-scaling on.
+    /// @param func  The link function.
+    /// @return True when the link function must be wrapped in its input and output scales.
+    /// @endinternal
+    template <class LinkFunc> bool link_scaling_active(const LinkFunc &func) const {
+        if (this->auto_scaling_) {
+            return true;
+        }
+        for (const auto &ptl : func.phases_to_link_) {
+            for (int i = 0; i < ptl.size(); i++) {
+                if (this->phases[ptl[i]]->auto_scaling_) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /// @internal
+    /// @brief Output scales a link function is wrapped with.
+    /// @param func  The link function.
+    /// @return The function's output scales when the problem's auto-scaling is on, ones otherwise.
+    /// @endinternal
+    template <class LinkFunc> Eigen::VectorXd link_output_scales(const LinkFunc &func) const {
+        if (this->auto_scaling_) {
+            return func.output_scales_;
+        }
+        return Eigen::VectorXd::Ones(func.func_.output_rows());
+    }
+
+    /// @internal
+    /// @brief Wrap a link function in its input and output scales when any scaling applies.
+    /// @param link  The link function.
+    /// @return The wrapped function, or the function itself when no input or output is scaled.
+    /// @endinternal
+    template <class LinkFunc>
+    auto scaled_link_function(const LinkFunc &link) const -> decltype(link.func_) {
+        if (!this->link_scaling_active(link)) {
+            return link.func_;
+        }
+        Eigen::VectorXd input_scales =
+            this->get_input_scale(link.link_flag_, link.phase_reg_flags_, link.phases_to_link_,
+                                  link.xtu_vars_, link.op_vars_, link.sp_vars_, link.link_params_);
+        Eigen::VectorXd output_scales = this->link_output_scales(link);
+        return decltype(link.func_)(
+            IOScaled<decltype(link.func_)>(link.func_, input_scales, output_scales));
+    }
 
     /// @internal
     /// @brief Sample representative inputs for a link function, used to seed auto-scaling.
@@ -1662,8 +1722,8 @@ struct OptimalControlProblemBase : BackendProblemBase {
     void update_objective_scales(double scale);
 
     /// @brief Convert a stage's solver-scale objective to the caller's scale.
-    double objective_in_caller_scale(double solver_value,
-                                     const Eigen::VectorXd &x) const override;
+    double objective_in_caller_scale(double solver_value, const Eigen::VectorXd &x,
+                                     std::string *error_note = nullptr) const override;
 
     /// @brief Transcribe the problem into its NLP, optionally printing diagnostics.
     /// @param showstats  Whether to print problem-size statistics.
@@ -1884,7 +1944,7 @@ struct OptimalControlProblemBase : BackendProblemBase {
         identities.reserve(this->phases.size() + 1);
         identities.push_back(this);
         for (const auto &phase : this->phases) {
-            identities.push_back(phase.get());
+            identities.push_back(static_cast<const BackendProblemBase *>(phase.get()));
         }
         return identities;
     }

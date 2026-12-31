@@ -464,7 +464,8 @@ Returns
 list of numpy.ndarray
     Per-node multiplier vectors for the control-spline continuity constraint,
     or an empty list if no control-spline constraint is active. Only meaningful
-    after a successful :meth:`solve`.
+    after a successful :meth:`solve`. With automatic scaling these multipliers
+    are in scaled units.
 )doc");
     obj.def("return_u_spline_con_vals", &ODEPhaseBase::return_u_spline_con_vals,
             R"doc(Return the control-spline constraint residual values from the last solve.
@@ -1750,19 +1751,25 @@ When ``True``, :meth:`solve` runs the automatic mesh-refinement
 loop until the per-interval error falls below :attr:`mesh_tol` or
 :attr:`max_mesh_iters` is reached.
 )doc");
-    obj.def_rw("auto_scaling", &ODEPhaseBase::auto_scaling_,
-               R"doc(Enable automatic variable/equation scaling (bool, default ``False``).
+    obj.def_prop_rw(
+        "auto_scaling", [](const ODEPhaseBase &self) { return self.auto_scaling_; },
+        [](ODEPhaseBase &self, bool value) { self.set_auto_scaling(value); },
+        R"doc(Enable automatic variable/equation scaling (bool, default ``False``).
 
 When ``True``, the transcription scales each decision variable and constraint
-by values derived from the current trajectory. Writing this attribute directly
-sets the flag only; use :meth:`set_auto_scaling` to update it and reset the
-cached transcription in one step.
+by values derived from the current trajectory. Setting this attribute resets
+the cached transcription and discards stored constraint values and multipliers.
 )doc");
-    obj.def_rw("sync_objective_scales", &ODEPhaseBase::sync_objective_scales_,
-               R"doc(Synchronize objective scales with auto-scaling (bool, default ``True``).
+    obj.def_prop_rw(
+        "sync_objective_scales",
+        [](const ODEPhaseBase &self) { return self.sync_objective_scales_; },
+        [](ODEPhaseBase &self, bool value) { self.set_sync_objective_scales(value); },
+        R"doc(Synchronize objective scales with auto-scaling (bool, default ``True``).
 
 When ``True`` and :attr:`auto_scaling` is enabled, objective scale factors are
-updated together with the variable/constraint scales.
+updated together with the variable/constraint scales. Setting this attribute
+resets the cached transcription and discards stored constraint values and
+multipliers.
 )doc");
 
     obj.def("set_auto_scaling", &ODEPhaseBase::set_auto_scaling, nb::arg("auto_scaling") = true,
@@ -2038,8 +2045,8 @@ without ``presolve=``.
                "The mesh loop stops when a solve ends with a status at least this severe "
                "(SolveStatus, default kDiverging). The order is kOptimal, kAcceptable, "
                "kInterrupted, kIterationLimit, kWorkLimit, kTimeLimit, kStalled, kInfeasible, "
-               "kDiverging, kNumericalError. An interrupted solve or a stage that ends at its "
-               "time limit always stops the loop.");
+               "kDiverging, kNumericalError. An interrupted solve or a main stage that ends at "
+               "its time limit always stops the loop.");
 
     obj.def_rw("num_extra_segs", &ODEPhaseBase::num_extra_segs_,
                "Extra segments added when refining a mesh interval (int, default 4).");

@@ -290,8 +290,8 @@ constraints block the solution: `return_equal_con_vals`,
 measures them at an infeasible point too; the interior-point engine does not,
 and `engine_notes["residuals"]` then says so.
 `engine_notes` also carries `warm_payload`, `warm_handoff`, `warm_export`,
-`last_evaluation_error`, `mesh_check`, `polish`, and Ipopt's `status`,
-`normalized`, `residuals` and `tolerance_baseline`.
+`last_evaluation_error`, `mesh_check`, `polish`, `objective_rescale`, and Ipopt's
+`status`, `normalized`, `residuals` and `tolerance_baseline`.
 
 ## Warm starts
 
