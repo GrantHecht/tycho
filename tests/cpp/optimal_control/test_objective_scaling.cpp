@@ -36,8 +36,8 @@ objective_scaling_solve_ocp(tycho::oc::OptimalControlProblemBase &ocp) {
 }
 
 std::tuple<std::shared_ptr<ODEPhase<LinearODE>>, std::shared_ptr<ODEPhase<LinearODE>>>
-objective_scaling_make_linked_linear_phases() {
-    auto make_phase = [](double t_begin, double t_end, bool fix_front) {
+objective_scaling_make_linked_linear_phases(double x_shift = 0.0, bool fix_x = true) {
+    auto make_phase = [=](double t_begin, double t_end, bool fix_front) {
         constexpr int n_pts = 5;
         std::vector<Eigen::VectorXd> traj;
         traj.reserve(n_pts);
@@ -45,18 +45,21 @@ objective_scaling_make_linked_linear_phases() {
             double s = static_cast<double>(i) / (n_pts - 1);
             double t = t_begin + (t_end - t_begin) * s;
             Eigen::VectorXd pt(3);
-            pt << t, 1.0, t;
+            pt << t + x_shift, 1.0, t;
             traj.push_back(pt);
         }
         LinearODE ode;
         auto phase =
             std::make_shared<ODEPhase<LinearODE>>(ode, TranscriptionModes::LGL3, traj, 2);
         if (fix_front) {
+            // State x, its rate v and the time t; without fix_x only v and t.
+            const Eigen::Index first = fix_x ? 0 : 1;
             Eigen::VectorXi idx(3);
             idx << 0, 1, 2;
             Eigen::VectorXd val(3);
-            val << 0.0, 1.0, 0.0;
-            phase->add_boundary_value(PhaseRegionFlags::Front, idx, val, ScaleModes::AUTO);
+            val << x_shift, 1.0, 0.0;
+            phase->add_boundary_value(PhaseRegionFlags::Front, Eigen::VectorXi(idx.tail(3 - first)),
+                                      Eigen::VectorXd(val.tail(3 - first)), ScaleModes::AUTO);
         }
         Eigen::VectorXi back_idx(1);
         back_idx << 2;
@@ -273,6 +276,74 @@ TEST(ObjectiveScaling, TwoPhaseLinkPhaseScalingOnly) {
 TEST(ObjectiveScaling, TwoPhaseLinkMixedPhaseScaling) {
     objective_scaling_check_two_phase_link(/*problem_on=*/false, /*phase0_on=*/true,
                                            /*phase1_on=*/false);
+}
+
+// Objectives keep their weights against each other whichever flags are on: x^2 at the end of
+// phase 0 and (x - 1)^2 at the start of phase 1 have their minimum at x = 0.5.
+TEST(ObjectiveScaling, TwoPhaseObjectivesKeepTheirWeightsWithMixedFlags) {
+    for (int flags = 0; flags < 8; ++flags) {
+        SCOPED_TRACE(flags);
+        auto [phase0, phase1] = objective_scaling_make_linked_linear_phases(-0.8, false);
+        phase0->set_auto_scaling((flags & 1) != 0);
+        phase1->set_auto_scaling((flags & 2) != 0);
+        Eigen::VectorXi x_idx(1);
+        x_idx << 0;
+        auto x = vf::Arguments<1>().coeff<0>();
+        phase0->add_state_objective(PhaseRegionFlags::Back, vf::GenericFunction<-1, 1>(x * x),
+                                    x_idx, ScaleModes::AUTO);
+        phase1->add_state_objective(PhaseRegionFlags::Front,
+                                    vf::GenericFunction<-1, 1>((x - 1.0) * (x - 1.0)), x_idx,
+                                    ScaleModes::AUTO);
+
+        OptimalControlProblemBase ocp;
+        ocp.add_phase(phase0);
+        ocp.add_phase(phase1);
+        ocp.set_auto_scaling((flags & 4) != 0, false);
+        Eigen::VectorXi link_idx(3);
+        link_idx << 0, 1, 2;
+        ocp.add_direct_link_equal_con(0, PhaseRegionFlags::Back, link_idx, 1,
+                                      PhaseRegionFlags::Front, link_idx, ScaleModes::AUTO);
+
+        auto r = objective_scaling_solve_ocp(ocp);
+        ASSERT_TRUE(r.converged());
+        EXPECT_NEAR(phase0->return_traj().back()[0], 0.5, 1e-6);
+        EXPECT_NEAR(r.objective(), 0.5, 1e-6);
+    }
+}
+
+// One link function applied to link parameters with different units cannot share one scale.
+TEST(ObjectiveScaling, LinkApplicationsWithDifferentUnitsAreRefused) {
+    for (bool scaling : {false, true}) {
+        SCOPED_TRACE(scaling);
+        auto [phase0, phase1] = objective_scaling_make_linked_linear_phases();
+        OptimalControlProblemBase ocp;
+        ocp.add_phase(phase0);
+        ocp.add_phase(phase1);
+        Eigen::VectorXi link_idx(3);
+        link_idx << 0, 1, 2;
+        ocp.add_direct_link_equal_con(0, PhaseRegionFlags::Back, link_idx, 1,
+                                      PhaseRegionFlags::Front, link_idx, ScaleModes::AUTO);
+        Eigen::VectorXd params(2), units(2);
+        params << 1.0, 1.0;
+        units << 2.0, 5.0;
+        ocp.set_link_params(params, units);
+        Eigen::VectorXi first(1), second(1);
+        first << 0;
+        second << 1;
+        ocp.add_link_param_equal_con(
+            vf::GenericFunction<-1, -1>(vf::Arguments<1>().coeff<0>() - 3.0),
+            std::vector<Eigen::VectorXi>{first, second}, ScaleModes::AUTO);
+        ocp.set_auto_scaling(scaling, true);
+
+        if (scaling) {
+            EXPECT_THROW(objective_scaling_solve_ocp(ocp), std::invalid_argument);
+        } else {
+            auto r = objective_scaling_solve_ocp(ocp);
+            ASSERT_TRUE(r.converged());
+            EXPECT_NEAR(ocp.return_link_params()[0], 3.0, 1e-8);
+            EXPECT_NEAR(ocp.return_link_params()[1], 3.0, 1e-8);
+        }
+    }
 }
 
 TEST(ObjectiveScaling, PresolveStageUsesCallerScale) {

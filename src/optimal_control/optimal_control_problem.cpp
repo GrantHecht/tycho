@@ -27,47 +27,39 @@ Eigen::VectorXd tycho::oc::OptimalControlProblemBase::get_input_scale(
     std::vector<VectorXi> XtUVars, std::vector<VectorXi> OPVars, std::vector<VectorXi> SPVars,
     std::vector<VectorXi> LVars) const {
 
-    std::vector<VectorXd> scales;
-    int size = 0;
+    // Input scales of one application of the link function.
+    auto application_scale = [&](std::size_t appl) {
+        std::vector<double> scales;
+        if (appl < phases_to_link.size()) {
+            for (int i = 0; i < phases_to_link[appl].size(); i++) {
+                int pnum = phases_to_link[appl][i];
+                VectorXd scale =
+                    this->phases[pnum]->get_input_scale(regs[i], XtUVars[i], OPVars[i], SPVars[i]);
+                scales.insert(scales.end(), scale.data(), scale.data() + scale.size());
+            }
+        }
+        if (appl < LVars.size()) {
+            bool scale_link_params = this->auto_scaling_ && this->lp_units_.size() > 0;
+            for (int i = 0; i < LVars[appl].size(); i++) {
+                scales.push_back(scale_link_params ? this->lp_units_[LVars[appl][i]] : 1.0);
+            }
+        }
+        return scales;
+    };
 
-    if (phases_to_link.size() > 0) {
-
-        for (int i = 0; i < phases_to_link[0].size(); i++) {
-
-            int pnum = phases_to_link[0][i];
-            auto flag = regs[i];
-            auto XtUV = XtUVars[i];
-            auto OPV = OPVars[i];
-            auto SPV = SPVars[i];
-
-            VectorXd scale = this->phases[pnum]->get_input_scale(flag, XtUV, OPV, SPV);
-            scales.push_back(scale);
-            size += scale.size();
+    std::vector<double> first = application_scale(0);
+    // The function is wrapped once for all its applications, so they must share their scales.
+    std::size_t num_appl = std::max(phases_to_link.size(), LVars.size());
+    for (std::size_t appl = 1; appl < num_appl; appl++) {
+        if (application_scale(appl) != first) {
+            throw std::invalid_argument(fmt::format(
+                "Automatic scaling: application {} of a link function has other units than its "
+                "first application. Add one link function for each set of units.",
+                appl));
         }
     }
 
-    if (LVars.size() > 0) {
-
-        VectorXd lscales(LVars[0].size());
-        bool scale_link_params = this->auto_scaling_ && this->lp_units_.size() > 0;
-        for (int i = 0; i < LVars[0].size(); i++) {
-            lscales[i] = scale_link_params ? this->lp_units_[LVars[0][i]] : 1.0;
-            size++;
-        }
-        scales.push_back(lscales);
-    }
-
-    VectorXd input_scales(size);
-
-    int start = 0;
-
-    for (int i = 0; i < scales.size(); i++) {
-        size = scales[i].size();
-        input_scales.segment(start, size) = scales[i];
-        start += size;
-    }
-
-    return input_scales;
+    return Eigen::Map<const VectorXd>(first.data(), Eigen::Index(first.size()));
 }
 
 std::vector<Eigen::VectorXd> tycho::oc::OptimalControlProblemBase::get_test_inputs(
@@ -432,28 +424,30 @@ void tycho::oc::OptimalControlProblemBase::transcribe(bool showstats, bool showf
     }
     if (this->auto_scaling_ || any_phase_auto_scaling) {
         this->calc_auto_scales();
-        if (this->auto_scaling_) {
-            if (this->sync_objective_scales_) {
-                // Ensure that all objectives have same scale factor to preserve meaning of
-                // un-scaled problem Common scale is mean of all separate scale factors
-                auto objscales = this->get_objective_scales();
-                if (objscales.size() > 0) {
-                    double meanobjscale = std::accumulate(objscales.begin(), objscales.end(), 0.0) /
-                                          double(objscales.size());
-                    this->update_objective_scales(meanobjscale);
+        if (this->sync_objective_scales_) {
+            // One factor for every automatically scaled objective of the problem, so their
+            // weights against each other stay as given: the mean of the separate factors.
+            // Objectives of a phase, or links of a problem, whose flag is off are not
+            // scaled; with such an objective in AUTO mode the common factor is 1.
+            bool unscaled_objective = false;
+            if (!this->auto_scaling_) {
+                for (auto &[key, obj] : this->link_objectives_) {
+                    unscaled_objective |= obj.scale_mode_ == ScaleModes::AUTO;
                 }
             }
-        } else {
             for (auto &phase : this->phases) {
-                if (!phase->auto_scaling_ || !phase->sync_objective_scales_) {
-                    continue;
+                // Lists the phase's objectives in AUTO mode, whatever its flag is.
+                unscaled_objective |=
+                    !phase->auto_scaling_ && !phase->get_objective_scales().empty();
+            }
+            auto objscales = this->get_objective_scales();
+            if (objscales.size() > 0) {
+                double common_scale = 1.0;
+                if (!unscaled_objective) {
+                    common_scale = std::accumulate(objscales.begin(), objscales.end(), 0.0) /
+                                   double(objscales.size());
                 }
-                auto objscales = phase->get_objective_scales();
-                if (objscales.size() > 0) {
-                    double meanobjscale = std::accumulate(objscales.begin(), objscales.end(), 0.0) /
-                                          double(objscales.size());
-                    phase->update_objective_scales(meanobjscale);
-                }
+                this->update_objective_scales(common_scale);
             }
         }
     }
