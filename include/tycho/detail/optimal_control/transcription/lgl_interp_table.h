@@ -91,11 +91,15 @@ struct LGLInterpTable {
 
     Eigen::MatrixXd xtu_data_;  ///< Per-node state/time/control data (columns are nodes).
     Eigen::MatrixXd xdot_data_; ///< Per-node state-derivative data.
-    /// @brief Derivative at each block's last node using that block's control.
+    /// @brief Per-block state-derivative columns of the interpolation.
     ///
-    /// Only filled when @c blocked_controls_ && @c has_ode_ && @c u_vars_ > 0;
-    /// otherwise empty and the evaluation uses @c xdot_data_ directly.
-    Eigen::MatrixXd xdot_end_data_;
+    /// Holds @c block_size_ columns per block, one block after the other: columns 0 to
+    /// @c block_size_ - 2 of block @c b are columns @c (block_size_ - 1) * b and following
+    /// of @c xdot_data_, and the last column is the derivative at the block's last node
+    /// evaluated with the block's own control. Only filled when
+    /// @c blocked_controls_ && @c has_ode_ && @c u_vars_ > 0; otherwise empty and the
+    /// evaluation uses @c xdot_data_ directly.
+    Eigen::MatrixXd block_xdot_data_;
 
     int x_vars_ = 0;   ///< Number of state variables.
     int u_vars_ = 0;   ///< Number of control variables.
@@ -151,7 +155,7 @@ struct LGLInterpTable {
         explicit LoadGuard(LGLInterpTable &table) : table_(&table) {
             this->table_->periodic_ = false;
             this->table_->delta_t_ = 0.0;
-            this->table_->xdot_end_data_.resize(0, 0);
+            this->table_->block_xdot_data_.resize(0, 0);
         }
         ~LoadGuard() {
             if (!this->committed_) {
@@ -161,7 +165,7 @@ struct LGLInterpTable {
                 this->table_->tf_ = 0.0;
                 this->table_->total_t_ = 0.0;
                 this->table_->delta_t_ = 0.0;
-                this->table_->xdot_end_data_.resize(0, 0);
+                this->table_->block_xdot_data_.resize(0, 0);
             }
         }
         LoadGuard(const LoadGuard &) = delete;
@@ -354,7 +358,7 @@ struct LGLInterpTable {
     /// sets `has_ode_ = true` in the same statement sequence.
     LGLInterpTable(const LGLInterpTable &other)
         : xtu_data_(other.xtu_data_), xdot_data_(other.xdot_data_),
-          xdot_end_data_(other.xdot_end_data_), x_vars_(other.x_vars_), u_vars_(other.u_vars_),
+          block_xdot_data_(other.block_xdot_data_), x_vars_(other.x_vars_), u_vars_(other.u_vars_),
           xtu_vars_(other.xtu_vars_), axis_(other.axis_), delta_t_(other.delta_t_),
           total_t_(other.total_t_), t0_(other.t0_), tf_(other.tf_), eps_(other.eps_),
           method_(other.method_), blocked_controls_(other.blocked_controls_),
@@ -382,7 +386,7 @@ struct LGLInterpTable {
         }
         xtu_data_ = other.xtu_data_;
         xdot_data_ = other.xdot_data_;
-        xdot_end_data_ = other.xdot_end_data_;
+        block_xdot_data_ = other.block_xdot_data_;
         x_vars_ = other.x_vars_;
         u_vars_ = other.u_vars_;
         xtu_vars_ = other.xtu_vars_;
@@ -412,55 +416,59 @@ struct LGLInterpTable {
     }
 
     /// @internal
-    /// @brief Compute the block-end derivatives for given node data.
+    /// @brief Compute the per-block derivative columns for given node and derivative data.
     ///
     /// Returns an empty matrix unless @c blocked_controls_ && @c has_ode_ && @c u_vars_ > 0.
-    /// @param xtu_data  Per-node state/time/control data.
-    /// @return Per-block state derivatives.
+    /// @param xtu_data   Per-node state/time/control data.
+    /// @param xdot_data  Per-node state-derivative data.
+    /// @return Per-block state-derivative columns.
     /// @endinternal
-    Eigen::MatrixXd compute_xdot_end_data(const Eigen::MatrixXd &xtu_data) const {
+    Eigen::MatrixXd compute_block_xdot_data(const Eigen::MatrixXd &xtu_data,
+                                            const Eigen::MatrixXd &xdot_data) const {
         if (!(this->blocked_controls_ && this->has_ode_ && this->u_vars_ > 0) ||
             this->num_states_ == 0 || this->num_blocks_ <= 0) {
             return Eigen::MatrixXd();
         }
-        Eigen::MatrixXd xdot_end(this->x_vars_, this->num_blocks_);
+        Eigen::MatrixXd block_xdot(this->x_vars_, this->block_size_ * this->num_blocks_);
         Eigen::VectorXd node(this->xtu_vars_);
         Eigen::VectorXd temp(this->x_vars_);
         for (int b = 0; b < this->num_blocks_; b++) {
             const int start = (this->block_size_ - 1) * b;
             const int last = start + this->block_size_ - 1;
+            block_xdot.middleCols(this->block_size_ * b, this->block_size_ - 1) =
+                xdot_data.middleCols(start, this->block_size_ - 1);
             node = xtu_data.col(last);
             node.tail(this->u_vars_) = xtu_data.col(start).tail(this->u_vars_);
             temp.setZero();
             this->ode_.compute(node, temp);
-            xdot_end.col(b) = temp;
+            block_xdot.col(this->block_size_ * b + this->block_size_ - 1) = temp;
         }
-        return xdot_end;
+        return block_xdot;
     }
     /// @internal
-    /// @brief Recompute the block-end derivatives from the loaded nodes.
+    /// @brief Recompute the per-block derivative columns from the loaded nodes and derivatives.
     ///
     /// Empties the matrix unless @c blocked_controls_ && @c has_ode_ && @c u_vars_ > 0.
     /// @endinternal
-    void update_xdot_end_data() {
-        this->xdot_end_data_ = this->compute_xdot_end_data(this->xtu_data_);
+    void update_block_xdot_data() {
+        this->block_xdot_data_ = this->compute_block_xdot_data(this->xtu_data_, this->xdot_data_);
     }
     /// @brief Set whether controls are block-constant.
     ///
-    /// Clears the stored block-end derivatives; the next load fills them when
+    /// Clears the stored per-block derivative columns; the next load fills them when
     /// @c blocked_controls_ && @c has_ode_ && @c u_vars_ > 0.
     /// @param blocked  Whether each block holds the control of its first node.
     void set_blocked_controls(bool blocked) {
         this->blocked_controls_ = blocked;
-        this->xdot_end_data_.resize(0, 0);
+        this->block_xdot_data_.resize(0, 0);
     }
     /// @internal
-    /// @brief Whether block-end derivatives replace the last derivative column per block.
-    /// @return True when @c xdot_end_data_ holds one column per block.
+    /// @brief Whether stored per-block derivative columns are used for evaluation.
+    /// @return True when @c block_xdot_data_ holds @c block_size_ columns per block.
     /// @endinternal
-    bool has_xdot_end_data() const {
-        return this->blocked_controls_ && this->num_blocks_ > 0 &&
-               this->xdot_end_data_.cols() == this->num_blocks_;
+    bool has_block_xdot_data() const {
+        return this->blocked_controls_ && this->num_blocks_ > 0 && this->block_size_ > 0 &&
+               this->block_xdot_data_.cols() == this->block_size_ * this->num_blocks_;
     }
     /// @brief Return a non-owning shared pointer aliasing this table.
     ///
@@ -576,10 +584,10 @@ struct LGLInterpTable {
         new_xtu.col(last).head(this->x_vars_) = x0.head(this->x_vars_);
         new_xdot.col(last).head(this->x_vars_) = xd0.head(this->x_vars_);
         // Evaluate the ODE before committing, so a throw leaves the table unchanged.
-        Eigen::MatrixXd new_xdot_end = this->compute_xdot_end_data(new_xtu);
+        Eigen::MatrixXd new_block_xdot = this->compute_block_xdot_data(new_xtu, new_xdot);
         this->xtu_data_ = std::move(new_xtu);
         this->xdot_data_ = std::move(new_xdot);
-        this->xdot_end_data_ = std::move(new_xdot_end);
+        this->block_xdot_data_ = std::move(new_block_xdot);
         this->periodic_ = true;
     }
     /// @internal
@@ -634,7 +642,7 @@ struct LGLInterpTable {
                 this->xdot_data_.col(i) = datatmp[i].head(this->x_vars_);
             }
         }
-        this->update_xdot_end_data();
+        this->update_block_xdot_data();
         guard.commit();
     }
 
@@ -682,7 +690,7 @@ struct LGLInterpTable {
             this->xtu_data_.col(i) = xtudat[i];
             this->xdot_data_.col(i) = xdotdat[i];
         }
-        this->update_xdot_end_data();
+        this->update_block_xdot_data();
         guard.commit();
     }
 
@@ -764,7 +772,7 @@ struct LGLInterpTable {
             this->xtu_data_.col(i) = xtudat[i];
             this->xdot_data_.col(i) = temp;
         }
-        this->update_xdot_end_data();
+        this->update_block_xdot_data();
         std::vector<Eigen::VectorXd> nxs = this->nd_equidist(dnum, 0.0, 1.0);
         this->load_even_data(nxs);
         guard.commit();
@@ -801,7 +809,7 @@ struct LGLInterpTable {
             this->xtu_data_.col(i) = xtudat[i];
             this->xdot_data_.col(i) = temp;
         }
-        this->update_xdot_end_data();
+        this->update_block_xdot_data();
         guard.commit();
     }
     /// @internal
@@ -842,7 +850,7 @@ struct LGLInterpTable {
             this->xtu_data_.col(i) = xtudat[i];
             this->xdot_data_.col(i) = xdotdat[i];
         }
-        this->update_xdot_end_data();
+        this->update_block_xdot_data();
         guard.commit();
     }
 
@@ -1146,6 +1154,26 @@ struct LGLInterpTable {
     }
 
     /// @internal
+    /// @brief Derivative columns of block @p i as a map over @c xdot_data_ or @c block_xdot_data_.
+    ///
+    /// Both matrices have @c x_vars_ rows and are column-major, so only the start pointer
+    /// differs. The caller must ensure @c xdot_data_ is not empty when @c block_xdot_data_ is.
+    /// @param i  Block index.
+    /// @return Map over the @c x_vars_ by @c block_size_ derivative columns of block @p i.
+    /// @endinternal
+    Eigen::Map<const Eigen::MatrixXd> block_xdot_cols(int i) const {
+        if (this->has_block_xdot_data()) {
+            return Eigen::Map<const Eigen::MatrixXd>(this->block_xdot_data_.data() +
+                                                         static_cast<Eigen::Index>(i) *
+                                                             this->block_size_ * this->x_vars_,
+                                                     this->x_vars_, this->block_size_);
+        }
+        return Eigen::Map<const Eigen::MatrixXd>(this->xdot_data_.data() +
+                                                     static_cast<Eigen::Index>(i) *
+                                                         (this->block_size_ - 1) * this->x_vars_,
+                                                 this->x_vars_, this->block_size_);
+    }
+    /// @internal
     /// @brief Interpolate the state within block @p i at local fractional time @p t.
     /// @tparam Scalar   Arithmetic scalar type.
     /// @tparam OutType  Eigen output type.
@@ -1157,13 +1185,7 @@ struct LGLInterpTable {
     void interp_ith_block(Scalar t, const Eigen::MatrixBase<OutType> &fx, int i) const {
         const int start = (this->block_size_ - 1) * i;
         const auto xtublk = this->xtu_data_.middleCols(start, this->block_size_);
-        if (this->has_xdot_end_data()) {
-            Eigen::MatrixXd dxblk = this->xdot_data_.middleCols(start, this->block_size_);
-            dxblk.col(this->block_size_ - 1) = this->xdot_end_data_.col(i);
-            return this->interp_block(t, fx, xtublk, dxblk);
-        }
-        return this->interp_block(t, fx, xtublk,
-                                  this->xdot_data_.middleCols(start, this->block_size_));
+        return this->interp_block(t, fx, xtublk, this->block_xdot_cols(i));
     }
     /// @internal
     /// @brief Interpolate the state and derivative within block @p i at local time @p t.
@@ -1177,13 +1199,7 @@ struct LGLInterpTable {
     void interp_ith_block_deriv(Scalar t, const Eigen::MatrixBase<OutType> &fx, int i) const {
         const int start = (this->block_size_ - 1) * i;
         const auto xtublk = this->xtu_data_.middleCols(start, this->block_size_);
-        if (this->has_xdot_end_data()) {
-            Eigen::MatrixXd dxblk = this->xdot_data_.middleCols(start, this->block_size_);
-            dxblk.col(this->block_size_ - 1) = this->xdot_end_data_.col(i);
-            return this->interp_block_deriv(t, fx, xtublk, dxblk);
-        }
-        return this->interp_block_deriv(t, fx, xtublk,
-                                        this->xdot_data_.middleCols(start, this->block_size_));
+        return this->interp_block_deriv(t, fx, xtublk, this->block_xdot_cols(i));
     }
     /// @internal
     /// @brief Interpolate state and first/second derivatives within block @p i at local time @p t.
@@ -1197,13 +1213,7 @@ struct LGLInterpTable {
     void interp_ith_block_2nd_deriv(Scalar t, const Eigen::MatrixBase<OutType> &fx, int i) const {
         const int start = (this->block_size_ - 1) * i;
         const auto xtublk = this->xtu_data_.middleCols(start, this->block_size_);
-        if (this->has_xdot_end_data()) {
-            Eigen::MatrixXd dxblk = this->xdot_data_.middleCols(start, this->block_size_);
-            dxblk.col(this->block_size_ - 1) = this->xdot_end_data_.col(i);
-            return this->interp_block_2nd_deriv(t, fx, xtublk, dxblk);
-        }
-        return this->interp_block_2nd_deriv(t, fx, xtublk,
-                                            this->xdot_data_.middleCols(start, this->block_size_));
+        return this->interp_block_2nd_deriv(t, fx, xtublk, this->block_xdot_cols(i));
     }
 
     /// @internal

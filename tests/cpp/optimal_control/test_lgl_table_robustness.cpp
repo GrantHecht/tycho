@@ -666,14 +666,14 @@ TEST(LGLTableRobustness, ThrowingOdeLeavesTableUnchangedOnMakePeriodic) {
     tab.load_even_data(nodes);
     const Eigen::MatrixXd xtu_before = tab.xtu_data_;
     const Eigen::MatrixXd xdot_before = tab.xdot_data_;
-    const Eigen::MatrixXd xdot_end_before = tab.xdot_end_data_;
+    const Eigen::MatrixXd block_xdot_before = tab.block_xdot_data_;
     const double t0_before = tab.t0_;
     const double tf_before = tab.tf_;
     EXPECT_THROW(tab.make_periodic(), std::runtime_error);
     EXPECT_FALSE(tab.periodic_);
     EXPECT_EQ(tab.xtu_data_, xtu_before);
     EXPECT_EQ(tab.xdot_data_, xdot_before);
-    EXPECT_EQ(tab.xdot_end_data_, xdot_end_before);
+    EXPECT_EQ(tab.block_xdot_data_, block_xdot_before);
     EXPECT_EQ(tab.t0_, t0_before);
     EXPECT_EQ(tab.tf_, tf_before);
 }
@@ -973,6 +973,22 @@ LglTableBlockedOdeData lgl_table_blocked_ode_data(TranscriptionModes mode,
     return data;
 }
 
+struct PeriodicBlockedControlTableOde
+    : tycho::vf::VectorFunction<PeriodicBlockedControlTableOde, 3, 1,
+                                tycho::vf::DenseDerivativeMode::FDiffFwd,
+                                tycho::vf::DenseDerivativeMode::FDiffFwd> {
+    using Base = tycho::vf::VectorFunction<PeriodicBlockedControlTableOde, 3, 1,
+                                           tycho::vf::DenseDerivativeMode::FDiffFwd,
+                                           tycho::vf::DenseDerivativeMode::FDiffFwd>;
+    VF_TYPE_ALIASES(Base)
+
+    template <class InType, class OutType>
+    inline void compute_impl(CVecRef<InType> x, CVecRef<OutType> fx_) const {
+        VecRef<OutType> fx = fx_.const_cast_derived();
+        fx[0] = x[0] + x[2];
+    }
+};
+
 } // namespace
 
 TEST(LGLTableRobustness, BlockConstantOdeInterpolationMatchesPiecewiseSolution) {
@@ -999,6 +1015,66 @@ TEST(LGLTableRobustness, BlockConstantOdeInterpolationMatchesPiecewiseSolution) 
                 EXPECT_NEAR(fx[2], u, 1e-10);
                 EXPECT_NEAR(deriv(0, 0), expected_x, 1e-10);
                 EXPECT_NEAR(deriv(0, 1), u, 1e-10);
+            }
+        }
+    }
+}
+
+TEST(LGLTableRobustness, BlockConstantMakePeriodicMatchesDirectPeriodicLoad) {
+    const std::vector<double> widths = {0.1, 0.2, 0.3, 0.4};
+    const std::vector<double> controls = {1.0, -2.0, 3.0, -1.5 + 1.0e-8};
+    for (auto mode :
+         {TranscriptionModes::LGL3, TranscriptionModes::LGL5, TranscriptionModes::LGL7}) {
+        SCOPED_TRACE(fmt::format("mode {}", static_cast<int>(mode)));
+        const auto data = lgl_table_blocked_ode_data(mode, widths, controls, 0.0);
+        LGLInterpTable tab(GenericFunction<-1, -1>(PeriodicBlockedControlTableOde()), /*xv=*/1,
+                           /*uv=*/1, mode);
+        tab.set_blocked_controls(true);
+        tab.load_exact_data(data.nodes);
+        tab.make_periodic();
+
+        std::vector<Eigen::VectorXd> periodic_nodes = data.nodes;
+        const int last = static_cast<int>(periodic_nodes.size()) - 1;
+        periodic_nodes[last].head(tab.x_vars_) = periodic_nodes[0].head(tab.x_vars_);
+        LGLInterpTable direct(GenericFunction<-1, -1>(PeriodicBlockedControlTableOde()), /*xv=*/1,
+                              /*uv=*/1, mode);
+        direct.set_blocked_controls(true);
+        direct.load_exact_data(periodic_nodes);
+
+        const int block_size = tab.block_size_;
+        const int start = (block_size - 1) * (tab.num_blocks_ - 1);
+        const double t_left = tab.xtu_data_(tab.axis_, start);
+        const double t_right = tab.xtu_data_(tab.axis_, start + block_size - 1);
+        for (double s : {0.1, 0.25, 0.5, 0.75, 0.9}) {
+            const double t = t_left + s * (t_right - t_left);
+            SCOPED_TRACE(fmt::format("s {}", s));
+            const Eigen::VectorXd value_a = tab.interpolate(t);
+            const Eigen::VectorXd value_b = direct.interpolate(t);
+            ASSERT_EQ(value_a.size(), value_b.size());
+            for (Eigen::Index k = 0; k < value_a.size(); ++k) {
+                EXPECT_NEAR(value_a[k], value_b[k], 1.0e-14 * std::max(1.0, std::abs(value_b[k])));
+            }
+            const auto deriv_a = tab.interpolate_deriv(t);
+            const auto deriv_b = direct.interpolate_deriv(t);
+            ASSERT_EQ(deriv_a.rows(), deriv_b.rows());
+            ASSERT_EQ(deriv_a.cols(), deriv_b.cols());
+            for (Eigen::Index r = 0; r < deriv_a.rows(); ++r) {
+                for (Eigen::Index c = 0; c < deriv_a.cols(); ++c) {
+                    EXPECT_NEAR(deriv_a(r, c), deriv_b(r, c),
+                                1.0e-14 * std::max(1.0, std::abs(deriv_b(r, c))));
+                }
+            }
+        }
+
+        ASSERT_EQ(tab.block_xdot_data_.rows(), tab.x_vars_);
+        ASSERT_EQ(tab.block_xdot_data_.cols(), block_size * tab.num_blocks_);
+        for (int b = 0; b < tab.num_blocks_; ++b) {
+            for (int j = 0; j < block_size - 1; ++j) {
+                const int block_col = b * block_size + j;
+                const int node_col = (block_size - 1) * b + j;
+                for (Eigen::Index r = 0; r < tab.x_vars_; ++r) {
+                    EXPECT_EQ(tab.block_xdot_data_(r, block_col), tab.xdot_data_(r, node_col));
+                }
             }
         }
     }
