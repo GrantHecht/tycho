@@ -7,7 +7,7 @@ solve **engines** — `IpmSolver` (alias `IPM`), the interior-point engine;
 `IpoptSolver`, a peer engine wrapping a linked Ipopt installation — the
 `solve()` call every problem container exposes, the result and warm-start
 value types, and the enumerations they use. Every symbol below is a
-nanobind-bound C++ type.
+nanobind-bound C++ type or function, or a Python alias to one.
 
 ```{eval-rst}
 .. currentmodule:: tychopy.solvers
@@ -48,8 +48,19 @@ Which one to use:
 - **`SqpSolver`** is for problems whose solution is nearly known: to polish a
   solution (`polish=`), to follow a solution while a parameter changes
   (continuation, with `warm=`), and to solve again after mesh refinement. From a rough
-  guess it is slow on a large collocation problem, because its work grows with the
-  number of variables that lie between their limits.
+  guess it is slow on a large collocation problem, because its work grows with
+  the number of free directions: the variables minus the active constraints. In a
+  collocation problem these are roughly the control values that are not at a limit.
+  It gets slow from about 2,000 of them, and past 3,000 a solve can run for a very
+  long time (see {ref}`what to do then <the-sqp-engine-runs-for-a-very-long-time>`).
+  It solves its quadratic subproblems with an active-set method, warm-started from
+  the previous subproblem's working set; a warm start supplies the initial active set
+  when it carries one.
+  Setting the option `experimental.sqp.active_set_kernel` to `False` selects
+  hven's other active-set method, called the walk in its docs. On macOS the walk can
+  need very much memory on a large problem, until the system ends the process without
+  a status; leave `qp.max_iterations` unset with the walk
+  (see {ref}`what to do then <the-sqp-engine-runs-for-a-very-long-time>`).
 
 Engines are built with a dict of options keyed by hven's names; enum options
 take the enumerator name as a string:
@@ -142,7 +153,7 @@ Options people set most (defaults from hven's table; Tycho sets
 | `linear.ordering` | Fill-reducing ordering of the KKT factorization: `kMinimumDegree`, `kNestedDissection`, `kParallelNestedDissection` (IPM). | `kNestedDissection` |
 | `linear.conditional_reproducibility` | Bit-reproducible factorization across thread counts; Pardiso only; requires `linear.dense_policy = "kNever"` (IPM). | `False` |
 | `advanced.acceptance_mode` | Step-acceptance test: `kClassicMerit`, `kMerit`, `kFunnel`, `kFilter` (IPM, advanced tier). | `kFilter` |
-| `advanced.solve_line_search_mode` | Line search in the feasibility (`kSolve`) phase: `kAugmentedLagrangian`, `kLagrangian`, `kL1`, `kNone`. Read only by a feasibility solve; `mode="optimal"` runs none (IPM, advanced tier). | `kNone` |
+| `advanced.solve_line_search_mode` | Line search in the feasibility (`kSolve`) phase: `kAugmentedLagrangian`, `kLagrangian`, `kL1`, `kNone`. Read only in a feasibility stage: `mode="feasible"` or a presolve stage (IPM, advanced tier). | `kNone` |
 
 For every other option, call `engine.options.describe(name)`, and see hven's
 options reference at `dep/hven/docs/options-reference.md` in the source tree.
@@ -239,6 +250,22 @@ tolerance ladder; still a usable answer). Every other status —
 `kInterrupted`, `kWorkLimit`, `kTimeLimit` — is not converged.
 `StopReason` says which exit produced the status beside it; `kNone` means the
 status names the cause on its own.
+
+**End messages.** `message` says in words how the stage ended. Compare statuses in
+a program, not messages. For four statuses the message says more than the name:
+
+| Status | Interior-point engine | SQP engine |
+| --- | --- | --- |
+| `kOptimal` | `converged: optimality and feasibility tolerances met`. After a feasibility stage: `converged: feasibility tolerance met by a feasibility phase (IpmPhase::kSolve); optimality was not tested`. | The same first words. It can add `second order not verified` or `second order passed a test in double precision, not proved`. Where a test found a direction of negative curvature that leads down, it adds that the point `may be no local minimizer`. |
+| `kAcceptable` | `converged to an acceptable level: the acceptable tolerances were met`, then the number of consecutive iterates or what stopped the solve. | `converged to an acceptable level: the solve stopped at a point inside the acceptable tolerances`, then the reason why it stopped there. |
+| `kInfeasible` | `locally infeasible`, usually with `(uncertified: restoration reached a locally infeasible point)`. | Begins with `locally infeasible`, or with `locally infeasible to first order only` where the second-order check could not decide. It says whether it is `certified` that the constraints, linearized at the point, have no solution within the variable bounds. It adds `the point passed the second-order check` where that is so. |
+| `kStalled` | `stalled: the iteration stopped making progress`, sometimes with the reason. | Begins with `stalled:` and gives the reason. |
+
+The interior-point engine reports no second-order check. The SQP engine can go on
+from an optimal point where its test found a direction of negative curvature that
+leads down. If it then ends with another status, the message gives the objective at
+that point and says that the solve has reached feasible points with a lower
+objective since.
 
 Each stage's {py:class}`~tychopy.solvers.StageResult` carries `role`,
 `engine_name` (`"IpmSolver"`, `"SqpSolver"` or `"Ipopt"`), `mode` (which

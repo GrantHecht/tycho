@@ -4,10 +4,11 @@
 The Python API for Tycho's integrators subsystem, exposed through
 `tychopy.optimal_control`. The subsystem provides adaptive-step Runge-Kutta
 integrators that can propagate any ODE defined as a
-{py:class}`~tychopy.optimal_control.PhaseInterface` ODE. Users never
-construct the ``Integrator`` class directly; instead they call
-``ode.integrator(dt)`` on an ODE phase type, which returns a ready-to-use
-integrator bound to that ODE.
+{py:class}`~tychopy.optimal_control.PhaseInterface` ODE. You normally do not
+construct the ``Integrator`` class directly; instead you call
+``ode.integrator(dt)`` on an ODE object (for example an
+{py:class}`~tychopy.optimal_control.ODEBase` instance or an
+``oc.ode_x.ode``), which returns a ready-to-use integrator bound to that ODE.
 
 Three enums control the integrator's algorithm, step-size controller, and
 error-norm strategy. ``EventPack`` specifies zero-crossing events to be
@@ -61,7 +62,7 @@ scalar norm that is compared against the tolerance target.
 Specifies a single zero-crossing event to be located during integration. A
 list of ``EventPack`` objects is passed to the ``integrate`` / ``integrate_dense``
 family of methods; the integrator tracks each event independently and returns
-the bracketed crossing locations.
+its crossing state-and-time vectors.
 
 ```{eval-rst}
 .. autoclass:: EventPack
@@ -72,8 +73,8 @@ the bracketed crossing locations.
 
 The ``Integrator`` class is constructed by calling ``ode.integrator(dt)`` (which
 uses the default algorithm) — or ``ode.integrator(IVPAlg.DOPRI87, dt)`` to select
-a method — on any ODE phase type (e.g. ``tychopy.optimal_control.ode_x``,
-``tychopy.optimal_control.ode_6``, etc.). The resulting object provides
+a method — on any ODE object (e.g. ``tychopy.optimal_control.ode_x.ode``,
+``tychopy.optimal_control.ode_6.ode``, etc.). The resulting object provides
 single-shot, dense, parallel, and state-transition-matrix integration of the
 bound ODE.
 

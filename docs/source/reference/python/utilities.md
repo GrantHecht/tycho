@@ -30,8 +30,9 @@ startup before any parallel computation begins.
 
 Per-thread bump allocator that manages SIMD-aligned arena buffers for ODE
 evaluation temporaries. The allocator self-tunes upward after overflow;
-``resize`` lets you pre-size the arenas to avoid runtime reallocation in
-performance-critical loops.
+``resize`` lets you pre-size the calling thread's arenas to avoid runtime
+reallocation in performance-critical loops. Thread-pool workers have their own
+arenas and warm up independently.
 
 ```{eval-rst}
 .. autoclass:: BumpAllocator

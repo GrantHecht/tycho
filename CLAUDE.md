@@ -600,8 +600,8 @@ revisit `simd_math.h` and the rule-of-thumb above.
 | ----------------------------- | -------------------------------------------------------------------------------------------- |
 | `Python_EXECUTABLE`           | Path to Python interpreter to build against                                                  |
 | `PYTHON_LOCAL_INSTALL_DIR`    | Site-packages directory to install into; defaults to `python -m site --user-site` if not set |
-| `TYCHO_FP_MODE`               | Floating-point mode: `STRICT` or `SAFER_FAST` (default `SAFER_FAST`)                        |
-| `BUILD_SPHINX_DOCS`           | `ON` to also build documentation (requires sphinx, breathe, furo, exhale)                    |
+| `TYCHO_FP_MODE`               | Floating-point mode of tycho and hven: `STRICT` or `SAFER_FAST` (default `SAFER_FAST`)      |
+| `BUILD_SPHINX_DOCS`           | `ON` to also build documentation (requires Doxygen and the packages in `docs/requirements-docs.txt`) |
 | `BUILD_CPP_EXAMPLES`          | `ON` to build C++ example programs under `examples/cpp_examples/` (default OFF)              |
 | `BUILD_CPP_TESTS`             | `ON` to build C++ unit tests via Google Test (fetched via FetchContent)                       |
 | `BUILD_CPP_BENCHMARKS`        | `ON` to build C++ benchmarks via Google Benchmark (fetched via FetchContent)                  |

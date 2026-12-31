@@ -7,9 +7,9 @@ The C++ API for Tycho's integrators subsystem, declared in the
 the {doc}`Python reference </reference/python/integrators>`.
 
 The subsystem implements a family of embedded Runge-Kutta adaptive-step
-integrators. The design is built around a layered CRTP hierarchy:
-``Stepper`` encapsulates a single adaptive step; ``Integrator`` (templated on
-an ODE type) composes a stepper with a step-size controller and exposes the
+integrators. The design is built around a layered hierarchy:
+``Stepper`` encapsulates a single Runge-Kutta step; ``Integrator`` (templated
+on an ODE type) composes a stepper with a step-size controller and exposes the
 full integration interface including event detection; the higher-level
 ``AdaptiveDriver``, ``ParallelDriver``, and ``STMDriver`` utilities build
 multi-trajectory or sensitivity-matrix workflows on top.
@@ -107,8 +107,8 @@ dense-output, parallel, and event-aware integration.
 
 ### ``AdaptiveDriver``
 
-Integrates a batch of initial conditions over a shared time grid, optionally
-with a vectorised (SuperScalar) inner loop.
+Integrates a single trajectory adaptively with step-size control and event
+detection.
 
 ```{eval-rst}
 .. doxygenclass:: tycho::integrators::AdaptiveDriver
@@ -118,7 +118,8 @@ with a vectorised (SuperScalar) inner loop.
 
 ### ``ParallelDriver``
 
-Runs multiple independent integrations in parallel using the thread pool.
+Integrates a batch of trajectories together through one SuperScalar stepper,
+packing the trajectories into SIMD lanes.
 
 ```{eval-rst}
 .. doxygenclass:: tycho::integrators::ParallelDriver

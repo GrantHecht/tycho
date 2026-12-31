@@ -21,8 +21,9 @@ that assume a `phase` (or `ocp`) already in scope, not standalone programs.
 The {py:class}`~tychopy.optimal_control.ScaleModes` enum has three values:
 
 - `AUTO` — scales are computed automatically from the problem.
-- `CUSTOM` — you supply the per-variable scales yourself.
-- `NONE` — no scaling; unit scales everywhere.
+- `CUSTOM` — you supply the output scale or scales yourself. You select it by
+  passing a number or an array of scales, not by its name.
+- `NONE` — no scaling for that function; unit scales.
 
 There are two complementary mechanisms, and they work together: **units**
 (per-variable scales you supply) and **auto-scaling** (the optimizer deriving
@@ -68,8 +69,8 @@ ocp.set_auto_scaling(true);       // second arg applytophases defaults true
 :::
 ::::
 
-With automatic scaling the iteration table and the engine's own result show
-scaled values, while `result.objective()` reports the caller's scale.
+With automatic scaling the iteration table shows scaled values, while
+`result.objective()` and each stage's `objective` report the caller's scale.
 
 ## Supply per-variable units
 
@@ -137,13 +138,15 @@ constraint and objective residual scales on top.
 
 ## Per-constraint scale control
 
-Every constraint- and objective-adding method on a phase takes an optional
-`auto_scale` argument (a {py:class}`~tychopy.optimal_control.ScaleModes` value
-or its string name, defaulting to `"auto"`), plus a numeric `scale` factor on
-the bound/value methods. This gives you per-constraint flexibility — the
-`ScaleType` flexibility referenced in the API — without changing the phase's
-global mode. Hand-scale a single constraint when its residual is naturally far
-from order one:
+The methods of a phase that add a constraint or an objective take an optional
+`auto_scale` argument: `"auto"` (the default), `"none"`, a number, or an array of
+scales. Only the variable bounds (`add_lower_var_bound`, `add_upper_var_bound`,
+`add_lu_var_bound`, `add_lu_var_bounds`) do not take it. The function, norm and
+delta bounds also take an optional numeric `scale` factor, and `add_value_objective`,
+`add_delta_var_objective` and `add_delta_time_objective` require one. This gives you
+per-constraint flexibility — the `ScaleType` flexibility referenced in the API
+— without changing the phase's global mode. Hand-scale a single constraint when
+its residual is naturally far from order one:
 
 ::::{tab-set}
 :::{tab-item} Python

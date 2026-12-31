@@ -1,9 +1,9 @@
 (getting-started-install)=
 # Installing Tycho
 
-Tycho is currently distributed as source and builds into a
+Tycho is currently distributed as source and builds in a
 [conda](https://docs.conda.io/) environment — there is no PyPI package yet, so
-"installing" means building the `_tychopy` extension into your environment. The
+"installing" means building the `_tychopy` extension yourself. The
 build is driven by CMake + Ninja; the first build takes between half an hour and
 two hours, depending on the machine.
 
@@ -40,8 +40,8 @@ the submodules are missing.)
 ## 3. Build for your platform
 
 Each platform has a CMake preset and a sparse linear solver. **Always use the
-preset for your platform.** The configure-and-build pair is the same everywhere;
-the per-platform setup differs.
+preset for your platform.** On macOS and Linux only the setup and the preset name
+differ; Windows builds into the preset's own output directory.
 
 ::::{tab-set}
 :::{tab-item} macOS (Apple Silicon)
@@ -98,8 +98,9 @@ cmake --build --preset x64-Clang-Release
 files keep filling the remaining slots.
 :::
 
-The build installs both `_tychopy.*.so` and the `tychopy/` package directly into
-your environment's `site-packages`.
+The build copies both `_tychopy.*.so` and the `tychopy/` package into your
+Python user site-packages directory (the environment's site-packages on
+Windows).
 
 ## 4. Verify the install
 

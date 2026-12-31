@@ -47,6 +47,7 @@ tuning.
    ode = VanderPol()
 
    phase = ode.phase("LGL3", TrajIG, 256)
+   phase.integrator.set_initial_step_size(0.25)
    phase.set_control_mode("BlockConstant")
    phase.add_boundary_value("Front", range(0, 3), [0, 1, 0])
    phase.add_lu_var_bound("Path", 3, -0.75, 1.0)
@@ -81,7 +82,7 @@ tuning.
 **Result:** the optimizer drives both states to the origin at `t = tf` while
 minimizing the running cost; the control briefly goes negative, then rides
 its upper bound around `t ≈ 1.2` before relaxing to zero as the states
-settle — "Optimal Solution Found" in 14 iterations, objective ≈ 2.8737.
+settle. The solve ends with `SolveStatus.kOptimal` and an objective of about 2.8737.
 
 ## C++
 

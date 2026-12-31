@@ -41,6 +41,7 @@ ipm = slv.IPM({"common.feasibility_tol": 1.0e-8})
 ```cpp
 using namespace tycho;
 using namespace tycho::oc;
+using namespace tycho::solvers;
 
 phase.set_adaptive_mesh(true);
 phase.set_mesh_tol(1.0e-7);

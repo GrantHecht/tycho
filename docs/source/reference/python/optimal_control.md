@@ -29,8 +29,8 @@ hands-on introduction see the
 The dynamics of a phase are defined by subclassing
 {py:class}`~tychopy.optimal_control.ODEBase`.
 {py:class}`~tychopy.optimal_control.ODEArguments` is the symbolic argument
-vector — time, state, control, and parameters — that a dynamics
-VectorFunction is written against.
+vector — state, time, control, and parameters, in that packed order — that a
+dynamics VectorFunction is written against.
 
 ```{eval-rst}
 .. autoclass:: ODEBase
@@ -53,7 +53,7 @@ trajectory together with its transcription, constraints, and objectives.
 ## Optimal-control problem
 
 A container that links one or more phases (and shared link parameters) into a
-single multi-phase problem solved by the interior-point solver.
+single multi-phase problem solved by the engine passed to `solve()`.
 
 ```{eval-rst}
 .. autoclass:: OptimalControlProblem

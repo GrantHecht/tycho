@@ -125,6 +125,7 @@ nitpick_ignore_regex = [
     # so trailing context must be absorbed (use ``.*<.*`` not ``.*<.*>``).
     ("cpp:identifier", r"tycho(::.*)?"),
     ("cpp:identifier", r"Eigen(::.*)?"),
+    ("cpp:identifier", r"hven(::.*)?"),
     ("cpp:identifier", r".*<.*"),  # any template instantiation, incl. ``::value`` tails
     ("cpp:identifier", r".*::.*"),  # any unqualified-rendered nested name (Base::IRC, …)
     ("cpp:identifier", r"Dense(First|Second)Derivatives.*"),

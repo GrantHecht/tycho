@@ -3,7 +3,7 @@
 
 Tycho's astrodynamics subsystem gives you three orbital state representations,
 analytic two-body propagation, Lambert's problem, and a menu of dynamics models
-that drop straight in as the ODE of an optimal-control
+that plug into an ODE for an optimal-control
 {doc}`Phase </explanation/direct_collocation>`. This page is practical
 orientation: what each piece is for and how to choose between them. For the full
 API surface see the {doc}`Python reference </reference/python/astrodynamics>` and
@@ -105,13 +105,13 @@ breaking the optimizer's derivative chain. For worked conversions see
 
 For an unperturbed two-body orbit — no thrust, no higher-order gravity, no drag —
 the trajectory from an initial state to any later time is computed exactly in
-closed form. Tycho exposes this through `propagate_cartesian`,
-`propagate_classic`, and `propagate_modified`, which share a single
-**universal-variable** algorithm (Stumpff functions) that stays well-behaved
-across elliptic, parabolic, and hyperbolic regimes without separate cases. The
-`tychopy.astro.kepler.KeplerPropagator` VectorFunction takes an initial state
-and a time-of-flight and returns the propagated state with exact analytic
-Jacobian and Hessian.
+closed form. `propagate_cartesian` uses the **universal-variable** algorithm
+(Stumpff functions), which covers elliptic, parabolic, and hyperbolic orbits with
+one equation for the time of flight. `propagate_classic` advances the mean
+anomaly analytically, and `propagate_modified` round-trips MEE through classical
+elements around that update. The `tychopy.astro.kepler.KeplerPropagator`
+VectorFunction takes an initial state and a time-of-flight and returns the
+propagated state with exact analytic Jacobian and Hessian.
 
 Analytic propagation is useful in three contexts:
 
@@ -149,10 +149,11 @@ $[\text{state}(6), \mathbf{a}(3)]$ (IR = 9) to the state derivative $\dot{x}$
 (OR = 6). The trailing three inputs are the *non-two-body acceleration* — every
 acceleration beyond central-body point-mass gravity. In an optimal-control
 problem this is usually the thrust control the optimizer chooses, but it can
-equally carry modeled perturbations (J2, drag, SRP) or their sum. This is exactly
-the ODE form a {doc}`Phase </explanation/direct_collocation>` expects, and each
-model carries analytic Jacobian and Hessian implementations so the interior-point solver receives
-exact derivatives.
+equally carry modeled perturbations (J2, drag, SRP) or their sum. Because this
+input has no time slot, wrap the model in an `ODEBase` whose input is
+$[\text{state}(6), t, \mathbf{a}(3)]$ to use it in a
+{doc}`Phase </explanation/direct_collocation>`; each model carries analytic
+Jacobian and Hessian implementations, so the solver receives exact derivatives.
 
 ### cartesian_dynamics
 
@@ -216,13 +217,14 @@ VectorFunctions that add into the equations of motion:
   perturbation for planet-orbit trajectories, causing secular precession of RAAN
   and argument of perigee. `j2_cartesian` (C++ `J2Cartesian`) takes the position
   and a (not necessarily normalized) north-pole direction (IR = 6) and returns
-  the J2 acceleration. Add it to the gravity term in `cartesian_dynamics` for a
-  perturbed model.
+  the J2 acceleration. Add it to the non-two-body acceleration input of
+  `cartesian_dynamics` for a perturbed model.
 - **Solar sail (`non_ideal_solar_sail`)** — the thrust from solar radiation
   pressure on a flat reflective sail. `non_ideal_solar_sail` (C++
   `NonIdealSolarSail`) takes position and sail
-  normal (IR = 6) and returns the acceleration, parameterized by lightness number
-  $\beta$ and optical efficiencies. The sail normal is typically the control.
+  normal (IR = 6) and returns the acceleration, parameterized by the
+  gravitational parameter $\mu$, lightness number $\beta$ and optical
+  efficiencies. The sail normal is typically the control.
 - **Thrust** — for low-thrust problems the control acceleration in
   `cartesian_dynamics` and `modified_dynamics` acts directly as thrust per unit mass.
   Adding a magnitude constraint ($\|\mathbf{u}\| \le a_{\max}$) and an objective on
@@ -255,7 +257,8 @@ phase = ode.phase("LGL3", traj_guess, 30)   # 30 LGL3 segments from an initial g
 
 Once a phase holds a dynamics model, the transcription builds defect constraints
 from it at every node, boundary and path constraints can be attached in whatever
-coordinates are convenient, and the interior-point solver solves the resulting NLP — the full
+coordinates are convenient, and the solver engine passed to `solve()` solves the
+resulting NLP — the full
 collocation machinery (mesh refinement, control parameterization, Lagrange
 objectives) is available regardless of the model. A multi-phase trajectory can
 even mix models: a `cartesian_dynamics` thrust arc, a `modified_dynamics` heliocentric
@@ -268,5 +271,4 @@ structure, and that choice decides how well the optimizer traverses
 low-eccentricity and low-inclination regimes; analytic two-body propagation gives
 exact unperturbed trajectories and underpins initial-guess and Lambert
 boundary-value work; and the dynamics models are VectorFunctions that plug
-directly into a `Phase` with full analytic derivatives.
-</content>
+into an `ODEBase` in a `Phase` with full analytic derivatives.

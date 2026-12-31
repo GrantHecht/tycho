@@ -74,10 +74,11 @@ Vector6<double> classic_true = cartesian_to_classic_true(rv, mu);
 :::
 ::::
 
-**Singularity warning.** Near circular orbits ($e \approx 0$) ω becomes
-undefined; near equatorial orbits ($i \approx 0$ or $i \approx \pi$) Ω
-becomes undefined.  Both return `NaN` in those slots rather than raising an
-exception.  If your orbit passes through near-circular or near-equatorial
+**Singularity warning.** At a circular orbit ($e = 0$) ω is undefined; at an
+equatorial orbit ($i = 0$ or $i = \pi$) Ω is undefined.  No exception is raised.
+Near a circular orbit the returned ω and M are finite but inaccurate, and
+converting them back can give a wrong position; at an exactly equatorial orbit Ω
+can be `NaN`.  If your orbit passes through near-circular or near-equatorial
 conditions, use MEE instead.
 
 ## Cartesian ↔ MEE
@@ -112,8 +113,8 @@ supported.
 
 ## Classical ↔ MEE
 
-`classic_to_modified` converts `[a, e, i, Ω, ω, M]` directly to MEE; `mu`
-is accepted for API symmetry but is not used in the algebraic mapping:
+`classic_to_modified` converts `[a, e, i, Ω, ω, M]` to MEE; `mu` is accepted
+for API symmetry but is not used in the conversion:
 
 ::::{tab-set}
 :::{tab-item} Python
@@ -134,11 +135,10 @@ Vector6<double> classic_back = modified_to_classic(mee, mu);
 :::
 ::::
 
-Because `classic_to_modified` first solves Kepler's equation to extract the
-true anomaly, it inherits the classical-element singularities: passing a
-nearly circular orbit (e ≈ 0) may produce NaN in the MEE output even though
-MEE itself has no such singularity.  When in doubt, convert Cartesian → MEE
-directly via `cartesian_to_modified`.
+Because `classic_to_modified` first solves Kepler's equation for the anomaly,
+a near-parabolic eccentricity or an extreme mean anomaly can make the iteration
+fail; the Python wrapper then raises `RuntimeError`.  When in doubt, convert
+Cartesian → MEE directly via `cartesian_to_modified`.
 
 ## Quick reference
 
@@ -153,11 +153,13 @@ directly via `cartesian_to_modified`.
 | MEE → Classical        | `modified_to_classic`       | output: M |
 
 All functions accept a NumPy array of shape `(6,)` and return the same shape.
-Each also accepts a `VectorFunction` as its first argument (instead of a
-numeric array), in which case it returns a composed `VectorFunction` suitable
-for embedding inside an optimal-control expression graph — see the
+`cartesian_to_classic`, `cartesian_to_modified`, and `modified_to_cartesian`
+also accept a `VectorFunction` as their first argument (instead of a numeric
+array), in which case they return a composed `VectorFunction` suitable for
+embedding inside an optimal-control expression graph.  The other four
+conversion functions are numeric only.  The
 `CartesianToClassic`, `ModifiedToCartesian`, and `CartesianToMEE` VectorFunction
-classes in the reference.
+classes implement the same three conversions.
 
 ## See also
 

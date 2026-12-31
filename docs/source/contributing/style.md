@@ -7,8 +7,8 @@ on this page.
 ## Formatting
 
 All source code is formatted by automated tools. **Run the formatter
-before committing.** Tycho's CI does not auto-format your PR — it
-fails when the diff is not clean.
+before committing.** Tycho's CI neither formats your PR nor checks its
+formatting.
 
 ### C++ — clang-format
 

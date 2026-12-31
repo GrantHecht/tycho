@@ -29,14 +29,15 @@ A phase is built from two things you supply and a discretization it owns for you
 **The dynamics, as an ODE.** You give the equations of motion as an **ODE**: a
 VectorFunction of the packed argument $[x, t, u, p]$ (state, time, control, and
 optional static parameters) that returns the state derivative $\dot{x}$. Any of
-the {doc}`astrodynamics models </explanation/astrodynamics>` can serve directly as
-an ODE, or you can compose your own.
+the {doc}`astrodynamics models </explanation/astrodynamics>` can be wrapped as
+an ODE (see {doc}`How to use astrodynamics dynamics in a phase </how_to/astro_dynamics_in_a_phase>`),
+or you can compose your own.
 
 **A `Phase`, built from that ODE.** The phase owns the discretization (the mesh
 and transcription order), holds the constraints and objective you attach, and
 drives the solve. The typical flow is: define the ODE, create a phase from it
 with a transcription mode and an initial mesh, attach the boundary values, path
-constraints, and objective, then call `solve` or `optimize` — when the phase is a
+constraints, and objective, then call `solve` — when the phase is a
 standalone problem. (When it is one segment of a linked problem the solve call
 moves up to the `OptimalControlProblem`, as the next section explains.)
 
@@ -207,8 +208,8 @@ main stage ends at its time limit. Two settings shape it:
 
 The loop is governed by a target tolerance (`mesh_tol`) and bounded by a maximum
 iteration count and min/max segment counts, so it always terminates. A common,
-deliberate pattern is to *solve* (feasibility only) on the first coarse mesh and
-switch to full *optimize* once the mesh is fine enough to trust — cheap iterations
+deliberate pattern is to solve in `mode="feasible"` on the first coarse mesh and
+switch to `mode="optimal"` once the mesh is fine enough to trust — cheap iterations
 early, accurate iterations late. For a step-by-step recipe see
 {doc}`How to refine a mesh </how_to/mesh_refinement>`.
 
@@ -326,13 +327,13 @@ structure as a single phase, just with a few extra coupling blocks at the seams.
 
 ### Solving with the interior-point solver
 
-The transcribed NLP is handed to **hven's interior-point solver**, the bundled sparse
-interior-point nonlinear optimizer. It consumes the decision vector, constraint residuals,
-objective, and their analytic derivatives — all delivered by the assembled
-VectorFunctions — and returns a decision vector that is locally optimal and
-feasible to a requested tolerance.
+The interior-point engine hands the transcribed NLP to **hven's interior-point
+solver**, the bundled sparse interior-point nonlinear optimizer. It consumes the
+decision vector, constraint residuals, objective, and their analytic
+derivatives — all delivered by the assembled VectorFunctions — and returns a
+decision vector that is locally optimal and feasible to a requested tolerance.
 
-The interior-point solver solves the Karush–Kuhn–Tucker (KKT) conditions by following an
+The interior-point engine solves the Karush–Kuhn–Tucker (KKT) conditions by following an
 interior-point path, assembling a sparse KKT linear system at each iteration from
 the Jacobians and adjoint Hessians the VectorFunctions provide, and factoring it
 with a sparse linear solver. The fused value-Jacobian-gradient-Hessian call that
@@ -340,10 +341,11 @@ every VectorFunction supports exists precisely so this inner loop never has to
 reconstruct derivatives numerically. The interior-point internals — barrier
 parameters, line searches, the KKT factorization, convergence flags — are a topic
 of their own. For understanding a phase, the essential contract is:
-**transcription produces a sparse, differentiable NLP; the interior-point solver solves it.** A phase
-can run the interior-point solver in `mode="feasible"` (drive constraints to feasibility) or
-`mode="optimal"` (feasibility plus minimizing the objective). An `OptimalControlProblem`
-exposes the same two modes and runs them on the single combined system, so every
+**transcription produces a sparse, differentiable NLP; a solver engine solves it.**
+The interior-point engine can run a phase in `mode="feasible"` (drive constraints
+to feasibility) or `mode="optimal"` (feasibility plus minimizing the objective);
+the SQP and Ipopt engines run `mode="optimal"`. An `OptimalControlProblem`
+exposes the same modes and runs them on the single combined system, so every
 linked phase converges together rather than in isolation.
 
 ## Where to go next
@@ -370,5 +372,3 @@ phases — turns a continuous optimal-control problem into a sparse, differentia
 NLP by enforcing the dynamics as **defect constraints** on a collocation mesh, and
 **mesh refinement** iterates that discretization until the discrete solution
 faithfully represents the continuous trajectory.
-</content>
-</invoke>

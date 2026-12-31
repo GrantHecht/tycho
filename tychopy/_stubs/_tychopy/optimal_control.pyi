@@ -914,12 +914,16 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
 
     def return_traj_range(self, arg0: int, arg1: float, arg2: float, /) -> list[numpy.ndarray]:
         """
-        Return the trajectory resampled to ``num`` points over a time range.
+        Resample the trajectory over a time range.
+
+        Resamples the trajectory into ``num`` equally-spaced segments spanning the
+        time range ``[tl, th]``. Nodes within each segment follow the
+        transcription's LGL node spacing, so the returned list is longer than ``num``.
 
         Parameters
         ----------
         num : int
-            Number of output samples.
+            Number of equally-spaced segments to divide the range into.
         tl : float
             Lower time bound.
         th : float
@@ -928,7 +932,7 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
         Returns
         -------
         list of numpy.ndarray
-            ``num`` interpolated node vectors spanning ``[tl, th]``.
+            The resampled node vectors spanning ``[tl, th]``.
         """
 
     def return_traj_range_nd(self, arg0: int, arg1: float, arg2: float, /) -> list[numpy.ndarray]:
@@ -2602,9 +2606,9 @@ class OptimalControlProblem(_tychopy.solvers.OptimizationProblemBase):
     solves all phases together.
 
     Phases are referenced by an integer index (assigned in :meth:`add_phase`
-    order), by the phase object itself, or by a registered name. Solve the whole
-    problem with :meth:`solve`, inherited from the shared optimization-problem
-    base; the solver is not owned by the problem, it is passed to that call.
+    order) or by the phase object itself. Solve the whole problem with
+    :meth:`solve`, inherited from the shared optimization-problem base; the solver
+    is not owned by the problem, it is passed to that call.
 
     Examples
     --------
@@ -3622,12 +3626,16 @@ class LGLInterpTable:
 
     def interp_range(self, arg0: int, arg1: float, arg2: float, /) -> list[numpy.ndarray]:
         """
-        Interpolate the trajectory at evenly-spaced samples over a time range.
+        Resample the trajectory over a time range.
+
+        Resamples the trajectory into ``num`` equally-spaced segments spanning the
+        time range ``[tl, th]``. Nodes within each segment follow the table's LGL
+        node spacing, so the returned list is longer than ``num``.
 
         Parameters
         ----------
         num : int
-            Number of output samples.
+            Number of equally-spaced segments to divide the range into.
         tl : float
             Lower time bound.
         th : float
@@ -3636,22 +3644,26 @@ class LGLInterpTable:
         Returns
         -------
         list of numpy.ndarray
-            ``num`` interpolated node vectors spanning ``[tl, th]``.
+            The resampled node vectors spanning ``[tl, th]``.
         """
 
     def interp_whole_range(self, arg: int, /) -> list[numpy.ndarray]:
         """
-        Interpolate the trajectory at evenly-spaced samples over ``[t0, tf]``.
+        Resample the trajectory over ``[t0, tf]``.
+
+        Resamples the trajectory into ``num`` equally-spaced segments spanning the
+        full table range ``[t0, tf]``. Nodes within each segment follow the table's
+        LGL node spacing, so the returned list is longer than ``num``.
 
         Parameters
         ----------
         num : int
-            Number of output samples.
+            Number of equally-spaced segments to divide the range into.
 
         Returns
         -------
         list of numpy.ndarray
-            ``num`` interpolated node vectors spanning the full table range.
+            The resampled node vectors spanning the full table range.
         """
 
     def error_integral(self, arg: int, /) -> list[numpy.ndarray]:

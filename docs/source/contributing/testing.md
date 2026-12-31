@@ -17,7 +17,7 @@ The `pytest` suite under `tychopy/test/` exercises the Python API and the
 nanobind bindings against a built `_tychopy`. Tests are organised by
 subsystem — `test_VectorFunctions/`, `test_OptimalControl/`,
 `test_Astro/`, `test_AdaptiveMesh/`, `test_AutoScaling/`,
-`test_Bindings/`, and `test_FullProblems/`.
+`test_Bindings/`, `test_FullProblems/`, and `test_Solvers/`.
 
 `pytest` is not part of the default environment, so install it first (the
 other test dependencies — numpy, scipy, matplotlib, spiceypy — already
@@ -82,8 +82,9 @@ cd build && ninja -j6 tycho_tests tycho_tests_light
 ctest --output-on-failure
 ```
 
-`tycho_tests_light` is a fast-running subset; `tycho_tests` is the full
-suite. CTest runs both.
+`tycho_tests_light` holds the utility and leaf-header tests; `tycho_tests`
+holds the heavier VectorFunction, optimal-control, integrator, astrodynamics,
+and solver tests. CTest runs both.
 
 ## C++ benchmarks
 

@@ -130,7 +130,7 @@ the full ten-element ODE input to the six-element state derivative.
 
 Direct collocation needs a starting trajectory. A constant along-track thrust
 of magnitude $a_{\max}$ raises $p$ at a rate of roughly
-$2 a_{\max} \sqrt{p/\mu}$ per time unit, which for $\mu = p = 1$ gives
+$2 a_{\max} \sqrt{p^3/\mu}$ per time unit, which for $\mu = p = 1$ gives
 $\dot{p} \approx 0.02$. The rate grows as the orbit expands, so doubling $p$
 takes a few tens of time units spread over several revolutions.
 

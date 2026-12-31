@@ -35,7 +35,7 @@ Original ASSET development was funded by NASA under Grant No. 80NSSC19K1643.
 
 Tycho is a C++20 / Python library built with CMake and nanobind. The build
 produces a native extension module (`_tychopy`) and installs it alongside the
-pure-Python `tychopy` package into your active Python environment.
+pure-Python `tychopy` package where your active Python finds it.
 
 Full, per-platform install and build instructions (macOS, Linux/WSL2, Windows),
 prerequisites, CMake options, and build verification live in the documentation:

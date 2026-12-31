@@ -53,6 +53,7 @@ for stage in result.stages:
 | `kNumericalError` with `kNonFiniteStart`, `kNonFiniteIterate` or `kEvaluationFailure` | [The model has no value](#the-model-has-no-value) |
 | `kNumericalError` with another stop reason | [Numerical errors and rank deficiency](#numerical-errors-and-rank-deficiency) |
 | `kTimeLimit`, `kWorkLimit` | You set `common.time_limit_seconds` or `common.max_factorizations`, and the solve reached it. |
+| A long solve with the SQP engine | [The SQP engine runs for a very long time](#the-sqp-engine-runs-for-a-very-long-time) |
 
 `kOptimal` has its limits too. It says that the first-order conditions hold on this
 mesh. The point need not be the best solution, or even a minimum. If the answer looks
@@ -106,7 +107,8 @@ What to look for:
   model lacks a [limit](#1-the-model).
 
 The SQP engine prints other step columns: `radius` is its trust region, and `v` says
-whether the step was accepted (`F`, `H`) or rejected (`J`).
+whether the step was accepted (`F`, `H`), was rejected (`J`), or led to feasibility
+restoration (`Q`).
 
 ## The iteration limit, or a stall
 
@@ -124,6 +126,8 @@ whether the step was accepted (`F`, `H`) or rejected (`J`).
       result = phase.solve(ipm, warm=result)
   ```
 
+- *The solve used the SQP engine on a large problem.* See
+  [The SQP engine runs for a very long time](#the-sqp-engine-runs-for-a-very-long-time).
 - *A variable has run away*, for example to a final time of $-10^7$. More iterations
   will not help. Give it a [limit](#1-the-model).
 - *Most iterations were spent in restoration*
@@ -135,12 +139,54 @@ whether the step was accepted (`F`, `H`) or rejected (`J`).
 - *Nothing of this fits.* Go through [What to change](#what-to-change-in-this-order).
 
 By default the engine returns the last iterate. With `common.return_best` set to
-`"kOnLimit"` or `"kOnAnyNonOptimal"` it returns the best one, and the message says so.
+`"kOnLimit"` it returns the best iterate when it stops at an iteration, work or time
+limit. With `"kOnAnyNonOptimal"` it also does so for every other status except `kOptimal`,
+`kInfeasible` and `kInterrupted`. The message then says so.
 
 *Very many iterations with short steps.* By default Tycho limits constraint violations
 tightly (see [The preset](#4-the-preset)), which can slow a solve down. Use a smaller
 `barrier_initial` when the start guess is good, or set
 `experimental.ipm.violation_limit_factor` to a larger value, up to 1e4 (hven's own value).
+
+(the-sqp-engine-runs-for-a-very-long-time)=
+## The SQP engine runs for a very long time
+
+**What you see.** A solve with `SqpSolver` runs long, ends with `kIterationLimit`
+where more iterations do not help, or ends with `kTimeLimit` after you set
+`common.time_limit_seconds`.
+
+**Why.** hven's default SQP method keeps a dense matrix whose size is the number
+of free directions: the variables minus the active constraints (equality
+constraints, and limits that hold exactly at the current point). Its built-in
+size limit for this matrix is 3,000. It gets slow from about 2,000 free
+directions, and past 3,000 a solve can run for a very long time; no time limit
+is set by default. What counts is the number of free directions, not the number
+of variables: a large problem with many active limits can still be quick. In a
+collocation problem the defect constraints fix the states, so the free
+directions are roughly the control values at the nodes that are not at a limit,
+plus free parameters and free times.
+
+**What to do.**
+
+- Solve with the interior-point engine, `IpmSolver`.
+- Select hven's other active-set method, the walk, by setting
+  `experimental.sqp.active_set_kernel` to `False`. On macOS the walk can need very much
+  memory on a large problem, until the system ends the process without a status; leave
+  `qp.max_iterations` unset with the walk, or use `IpmSolver`.
+- Set `common.time_limit_seconds`. The solve then ends with the status
+  `kTimeLimit` when it reaches the limit. The limit counts for each stage
+  (presolve, main, polish) and each mesh iteration, not for the whole `solve()`
+  call; a main stage that reaches it ends the mesh loop, and a `polish=` stage
+  after it still runs. The walk checks the limit only between iterations, so its
+  solve can run past it.
+
+```python
+sqp = slv.SQP({
+    "experimental.sqp.active_set_kernel": False,
+    "common.time_limit_seconds": 60.0,
+})
+result = phase.solve(sqp)
+```
 
 ## The solve diverges
 
@@ -345,8 +391,8 @@ Without it the solver can shrink the phase to nothing. There every small step ra
 the violation, and a problem that has a solution ends "locally infeasible". Or the time
 becomes negative and runs away. We solved a minimum-time phase (a point mass moved from
 rest to rest) from nine start guesses, with `filter_l1` and `classic`, with and without
-presolve. Without the limit, 16 of the 36 solves ended at the iteration limit with a
-final time below $-10^6$. With it, all 36 converged.
+presolve. Without the limit, 10 of the 36 solves ended at the iteration limit with a
+negative final time, most of them below $-10^6$. With it, all 36 converged.
 
 **Limits that follow from the physics.** Give a state or control the range that it can
 have, even a generous one. This matters most where the objective can improve without end
@@ -358,9 +404,11 @@ phase.add_lu_var_bound("Path", 0, 0.0, 10.0)
 ```
 
 **A lower limit above zero on what you divide by**, such as a mass or a radius. From a
-poor guess the solver can otherwise end at zero or below. A small ascent problem whose
-guess ended with a negative mass failed in all three solves with `filter_l1`, with
-`kNumericalError`. With a lower limit of 0.1 on the mass, all three converged.
+poor guess the solver can otherwise end at zero or below, and even call that point
+optimal. We solved a small ascent problem from three guesses that ended with a negative
+mass. Without a limit, two of the three solves reported `kOptimal` for a trajectory whose
+mass falls to zero. With a lower limit of 0.1 on the mass, all three found the same trajectory,
+whose mass never falls below 0.71.
 
 **Scaling.** Variables and constraints should have values near 1. See
 {doc}`How to scale variables and constraints </how_to/scaling>`.

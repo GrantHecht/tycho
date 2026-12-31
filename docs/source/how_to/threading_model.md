@@ -36,8 +36,10 @@ A few facts about the threading model explain the behavior of the calls below:
   trajectories across cores. Orthogonally, Tycho's SuperScalar (SIMD)
   vectorization packs several trajectories' arithmetic into one wide instruction
   inside a single worker — the batched state-transition-matrix paths use this.
-  The two compose, and SIMD is automatic where the dynamics support it; there is
-  no knob to set.
+  The two compose, and SIMD is automatic where the dynamics support it. In Python,
+  `integ.vectorize_batch_calls = False` turns it off for batches of trajectories,
+  and `integ.enable_vectorization = False` for the state-transition matrix of a
+  single trajectory.
 - **A problem or phase solves alone.** A `solve()` latches its problem object —
   an `OptimalControlProblem` also latches each of its phases — so a second solve
   of the same problem or phase from another thread, or from a callback of its
@@ -80,7 +82,8 @@ region or from a worker thread.
 Passing `n <= 1` (including zero or negative values) selects single-threaded
 mode: the pool stays alive but all work runs inline on the calling thread. This
 is useful for reproducible profiling and for checking whether a result changes
-under serial execution:
+under serial execution — see
+{ref}`Get identical results from run to run <identical-results-from-run-to-run>`:
 
 ::::{tab-set}
 :::{tab-item} Python
@@ -213,6 +216,49 @@ phase.solve(ipm);
 
 The partition count is also available as the read-write attribute
 `phase.num_partitions`.
+
+(identical-results-from-run-to-run)=
+## Get identical results from run to run
+
+With several threads, the last digits of a solve can differ from one run to the
+next, because sums are formed in a different order. This holds for Tycho's
+threads and for the threads of the linear solver, each on its own. On most
+problems only the last digits of the result change. On a sensitive problem, the
+number of iterations can change too, and a solve can even end with another
+status.
+
+To remove this cause on the same machine and the same build, use one thread in
+both places: call `utils.set_num_threads(1)` and set the engine option
+`common.threads` to 1. Keep environment variables such as `MKL_NUM_THREADS` the
+same in all runs you compare, because their values can change the last digits too.
+On macOS the factorization stores `common.threads` and does not apply it, so set
+`VECLIB_MAXIMUM_THREADS=1` in the environment before the program starts. Even
+with one thread, the runs are not guaranteed to be identical: the last digits,
+and in rare cases a counter, can still differ.
+
+::::{tab-set}
+:::{tab-item} Python
+```python
+from tychopy import solvers as slv, utils
+
+utils.set_num_threads(1)
+ipm = slv.IPM({"common.threads": 1})
+phase.solve(ipm)
+```
+:::
+:::{tab-item} C++
+```cpp
+utils::set_num_threads(1);
+IpmSolver ipm;
+ipm.options().common.threads = 1;
+phase.solve(ipm);
+```
+:::
+::::
+
+This costs speed. Use it for debugging and for comparing two versions.
+A solve inside `Jet.map` already uses one partition and one linear-solver thread,
+so it needs none of this.
 
 ## Parallel work inside a `Jet.map` generator
 

@@ -43,9 +43,9 @@ configured independently; the problem adds the cross-phase relationships and
 solves all phases together.
 
 Phases are referenced by an integer index (assigned in :meth:`add_phase`
-order), by the phase object itself, or by a registered name. Solve the whole
-problem with :meth:`solve`, inherited from the shared optimization-problem
-base; the solver is not owned by the problem, it is passed to that call.
+order) or by the phase object itself. Solve the whole problem with
+:meth:`solve`, inherited from the shared optimization-problem base; the solver
+is not owned by the problem, it is passed to that call.
 
 Examples
 --------
