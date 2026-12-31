@@ -18,6 +18,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <mutex>
 #include <vector>
 
@@ -210,4 +212,152 @@ TEST(KktCanonicalLockMirrorPair, ScatterMatchesDenseReference) {
     // explicitly in addition to the loop above so a future refactor that reorders `nelems`
     // still exercises the exact regression scenario this test was written for.
     EXPECT_NEAR(KKTmat.valuePtr()[locs[1]], Mref(1, 0), 1e-13);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// Local Hessian pairs whose two inputs read the same global variable.
+// f(a, b, c) = a*b + 3*a*c + 5*a*a has local lower Hessian H(0,0) = 10,
+// H(1,0) = 1, H(2,0) = 3, zeros elsewhere. Inputs a, b, c read x0, x0, x1:
+// f = 6*x0^2 + 3*x0*x1, so d2f/dx0^2 = 12, d2f/dx0dx1 = 3, d2f/dx1^2 = 0.
+// H(1,0) is added twice since a and b name the same variable: 10 + 2*1 = 12.
+///////////////////////////////////////////////////////////////////////////////
+
+namespace {
+
+struct KktRepeatedVariableOptions {
+    std::array<int, 3> vindex;
+    bool constraint;
+    bool reduced;
+};
+
+template <class Wrap>
+Eigen::MatrixXd kkt_rep_var_run_as(const KktRepeatedVariableOptions &opt, Wrap wrap) {
+    auto args = tycho::vf::Arguments<3>();
+    auto a = args.coeff<0>();
+    auto b = args.coeff<1>();
+    auto c = args.coeff<2>();
+    auto f = a * b + 3.0 * a * c + 5.0 * a * a;
+    auto &&fn = wrap(f);
+
+    Eigen::MatrixXi vindex(3, 1);
+    for (int i = 0; i < 3; ++i)
+        vindex(i) = opt.vindex[i];
+    Eigen::MatrixXi cindex(1, 1);
+    cindex << 0;
+    SolverIndexingData data =
+        opt.constraint ? SolverIndexingData(3, 1, vindex, cindex) : SolverIndexingData(3, vindex);
+    if (opt.reduced) {
+        Eigen::MatrixXi vout(3, 1);
+        for (int i = 0; i < 3; ++i)
+            vout(i) = opt.vindex[i] == 1 ? -1 : opt.vindex[i];
+        data.set_output_v_index(vout);
+    }
+    int surviving = 0;
+    for (int i = 0; i < 3; ++i)
+        if (!opt.reduced || opt.vindex[i] != 1)
+            surviving = std::max(surviving, opt.vindex[i] + 1);
+    const int kkt_dim = surviving + (opt.constraint ? 1 : 0);
+    const int nelems = 6 + (opt.constraint ? 3 : 0);
+    Eigen::VectorXi rows = Eigen::VectorXi::Constant(nelems, -1);
+    Eigen::VectorXi cols = Eigen::VectorXi::Constant(nelems, -1);
+    int freeloc = 0;
+    fn.get_kkt_space(rows, cols, freeloc, opt.constraint ? surviving : 0, opt.constraint, true,
+                     data);
+    EXPECT_EQ(freeloc, nelems);
+    int gfree = 0, cfree = 0;
+    Eigen::VectorXi gxrows(3), fxrows(1);
+    data.get_gradient_space(gxrows, gfree);
+    if (opt.constraint)
+        data.get_constraint_space(fxrows, cfree);
+
+    std::vector<Eigen::Triplet<double>> triplets;
+    for (int e = 0; e < nelems; ++e) {
+        if (rows[e] < 0 || cols[e] < 0) {
+            rows[e] = cols[e] = -1;
+            continue;
+        }
+        if (cols[e] > rows[e])
+            std::swap(rows[e], cols[e]);
+        triplets.emplace_back(cols[e], rows[e], 1.0);
+    }
+    Eigen::SparseMatrix<double, Eigen::RowMajor> KKTmat(kkt_dim, kkt_dim);
+    KKTmat.setFromTriplets(triplets.begin(), triplets.end());
+    KKTmat.makeCompressed();
+    Eigen::VectorXi locs = Eigen::VectorXi::Constant(nelems, -1);
+    for (int e = 0; e < nelems; ++e) {
+        if (rows[e] < 0)
+            continue;
+        for (Eigen::Index k = KKTmat.outerIndexPtr()[cols[e]];
+             k < KKTmat.outerIndexPtr()[cols[e] + 1]; ++k)
+            if (KKTmat.innerIndexPtr()[k] == rows[e]) {
+                locs[e] = static_cast<int>(k);
+                break;
+            }
+    }
+    std::fill_n(KKTmat.valuePtr(), KKTmat.nonZeros(), 0.0);
+
+    Eigen::VectorXd X(3);
+    X << 0.8, -1.7, 0.5;
+    Eigen::VectorXi clashes = Eigen::VectorXi::Constant(kkt_dim, -1);
+    std::vector<std::mutex> locks;
+    if (opt.constraint) {
+        Eigen::VectorXd L(1), FX = Eigen::VectorXd::Zero(1);
+        Eigen::VectorXd AGX = Eigen::VectorXd::Zero(3);
+        L << 1.0;
+        fn.constraints_jacobian_adjointgradient_adjointhessian(X, L, FX, AGX, KKTmat, locs, clashes,
+                                                               locks, data);
+    } else {
+        double Val = 0.0;
+        Eigen::VectorXd GX = Eigen::VectorXd::Zero(3);
+        fn.objective_gradient_hessian(1.0, X, Val, GX, KKTmat, locs, clashes, locks, data);
+    }
+    Eigen::MatrixXd M = Eigen::MatrixXd::Zero(kkt_dim, kkt_dim);
+    for (int e = 0; e < nelems; ++e)
+        if (locs[e] >= 0)
+            M(rows[e], cols[e]) = KKTmat.valuePtr()[locs[e]];
+    return M;
+}
+
+Eigen::MatrixXd kkt_rep_var_run(const KktRepeatedVariableOptions &opt) {
+    return kkt_rep_var_run_as(opt, [](auto &f) -> decltype(auto) { return (f); });
+}
+
+void kkt_rep_var_expect(const Eigen::MatrixXd &got, const Eigen::MatrixXd &want) {
+    EXPECT_LT((got - want).cwiseAbs().maxCoeff(), 1e-12) << "got:\n" << got;
+}
+
+} // namespace
+
+TEST(KktRepeatedVariable, ConstraintHessianDoublesSharedVariablePair) {
+    Eigen::MatrixXd want(3, 3);
+    want << 12.0, 0.0, 0.0, 3.0, 0.0, 0.0, 4.5, 2.4, 0.0;
+    kkt_rep_var_expect(kkt_rep_var_run({{0, 0, 1}, true, false}), want);
+}
+
+TEST(KktRepeatedVariable, ObjectiveHessianDoublesSharedVariablePair) {
+    Eigen::MatrixXd want = (Eigen::MatrixXd(2, 2) << 12.0, 0.0, 3.0, 0.0).finished();
+    kkt_rep_var_expect(kkt_rep_var_run({{0, 0, 1}, false, false}), want);
+}
+
+TEST(KktRepeatedVariable, DifferentVariablesInDescendingOrderStayUnchanged) {
+    Eigen::MatrixXd want(3, 3);
+    want << 0.0, 0.0, 0.0, 1.0, 10.0, 0.0, 0.0, 3.0, 0.0;
+    kkt_rep_var_expect(kkt_rep_var_run({{1, 0, 2}, false, false}), want);
+}
+
+TEST(KktRepeatedVariable, ReducedHessianDoublesSharedVariablePair) {
+    Eigen::MatrixXd want = (Eigen::MatrixXd(2, 2) << 12.0, 0.0, 4.5, 0.0).finished();
+    kkt_rep_var_expect(kkt_rep_var_run({{0, 0, 1}, true, true}), want);
+}
+
+TEST(KktRepeatedVariable, ReducedObjectiveHessianDoublesSharedVariablePair) {
+    Eigen::MatrixXd want = (Eigen::MatrixXd(1, 1) << 12.0).finished();
+    kkt_rep_var_expect(kkt_rep_var_run({{0, 0, 1}, false, true}), want);
+}
+
+TEST(KktRepeatedVariable, TypeErasedReducedSeparatedSharedPair) {
+    Eigen::MatrixXd want = (Eigen::MatrixXd(2, 2) << 16.0, 0.0, 11.1, 0.0).finished();
+    // f = x0*x1 + 8*x0^2: d2f/dx0^2 = 16, df/dx0 = x1 + 16*x0 = 11.1.
+    auto wrap = [](auto &g) { return tycho::vf::GenericFunction<-1, 1>(g); };
+    kkt_rep_var_expect(kkt_rep_var_run_as({{0, 1, 0}, true, true}, wrap), want);
 }
