@@ -13,6 +13,8 @@
 // =============================================================================
 
 #pragma once
+#include <hven/core/errors.h>
+
 #include "tycho/detail/optimal_control/interp/interp_type.h"
 #include "tycho/detail/vf/core/vector_function.h"
 
@@ -251,6 +253,23 @@ struct InterpTable1D {
     }
 
     /// @internal
+    /// @brief Throws @p Error when the query is outside the table range.
+    ///
+    /// A direct query outside the table is a bad argument (`std::invalid_argument`);
+    /// @ref InterpFunction1D throws `hven::EvaluationError`, which a solver
+    /// answers with a shorter step.
+    /// @tparam Error  Exception type to throw.
+    /// @param t  Query time.
+    /// @endinternal
+    template <class Error> void require_in_range(double t) const {
+        double eps = std::numeric_limits<double>::epsilon() * ttotal_;
+        if (!(t >= (ts_[0] - eps) && t <= (ts_[ts_.size() - 1] + eps))) {
+            throw Error(fmt::format("InterpTable1D: query t={} is outside table range [{}, {}]", t,
+                                    ts_[0], ts_[ts_.size() - 1]));
+        }
+    }
+
+    /// @internal
     /// @brief Core interpolation kernel writing the value and requested derivatives.
     /// @tparam VType  The value-vector type.
     /// @param t        Query time.
@@ -263,12 +282,7 @@ struct InterpTable1D {
     template <class VType>
     void interp_impl(double t, int deriv, VType &v, VType &dv_dt, VType &dv2_dt2) const {
 
-        double eps = std::numeric_limits<double>::epsilon() * ttotal_;
-        if (t < (ts_[0] - eps) || t > (ts_[ts_.size() - 1] + eps)) {
-            throw std::invalid_argument(
-                fmt::format("InterpTable1D: query t={} is outside table range [{}, {}]", t, ts_[0],
-                            ts_[ts_.size() - 1]));
-        }
+        this->require_in_range<std::invalid_argument>(t);
 
         double telem = this->get_telem(t);
         double tstep = ts_[telem + 1] - ts_[telem];
@@ -425,6 +439,7 @@ struct InterpFunction1D
         typedef typename InType::Scalar Scalar;
         VecRef<OutType> fx = fx_.const_cast_derived();
 
+        this->tab->template require_in_range<hven::EvaluationError>(x[0]);
         auto Impl = [&](auto &v) {
             this->tab->interp_impl(x[0], 0, v, v, v);
             fx = v;
@@ -449,6 +464,7 @@ struct InterpFunction1D
         VecRef<OutType> fx = fx_.const_cast_derived();
         MatRef<JacType> jx = jx_.const_cast_derived();
 
+        this->tab->template require_in_range<hven::EvaluationError>(x[0]);
         auto Impl = [&](auto &v, auto &dv_dt) {
             this->tab->interp_impl(x[0], 1, v, dv_dt, v);
             fx = v;
@@ -486,6 +502,7 @@ struct InterpFunction1D
         VecRef<AdjGradType> adjgrad = adjgrad_.const_cast_derived();
         MatRef<AdjHessType> adjhess = adjhess_.const_cast_derived();
 
+        this->tab->template require_in_range<hven::EvaluationError>(x[0]);
         auto Impl = [&](auto &v, auto &dv_dt, auto &dv2_dt2) {
             this->tab->interp_impl(x[0], 2, v, dv_dt, dv2_dt2);
             fx = v;

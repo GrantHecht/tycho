@@ -54,10 +54,10 @@ std::vector<Eigen::VectorXd> solve_periodic(const ODE &ode, const Eigen::VectorX
     phase.add_boundary_value(PhaseRegionFlags::Back, 3, 0.0);
     phase.add_boundary_value(PhaseRegionFlags::Back, 5, 0.0);
 
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_econ_tol(1e-12);
-    auto flag = phase.solve(ipm, {.mode = tycho::solvers::Mode::Feasible}).flag_;
-    if (flag > tycho::ConvergenceFlags::ACCEPTABLE) {
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.feasibility_tol = 1e-12;
+    auto flag = phase.solve(ipm, {.mode = tycho::solvers::Mode::Feasible}).status_;
+    if (!tycho::solvers::stage_succeeded(flag)) {
         return {}; // caller checks for empty
     }
 

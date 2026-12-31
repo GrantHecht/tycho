@@ -1,5 +1,5 @@
-"""Direct InteriorPointSolver.solve/optimize and single-trajectory integrate* must
-release the GIL (CODEBASE_REVIEW 1.1).
+"""OptimizationProblem.solve in its solve modes and single-trajectory
+integrate* must release the GIL (CODEBASE_REVIEW 1.1).
 
 Technique: crank sys.setswitchinterval so the interpreter never
 preempts; a parked worker thread can then only run if the measured call
@@ -140,14 +140,18 @@ class TestGilRelease(unittest.TestCase):
         prob.set_vars([-1.0, -1.0])
         prob.add_objective(rosen_obj(), [0, 1])
         prob.add_inequal_con(Args(2).squared_norm() - 2.0, [0, 1])
-        ipm = solvs.InteriorPointSolver()
-        ipm.print_level = 3
+        ipm = solvs.IpmSolver({"common.verbosity": "kSilent"})
         prob.solve(ipm)  # transcribe + first solve (already guarded path)
-        x0 = np.array([-1.0, -1.0])
+        x0 = [-1.0, -1.0]
+
+        def solve_from_start(**kwargs):
+            prob.set_vars(x0)
+            prob.solve(ipm, **kwargs)
+
         cases = {
-            "solve": lambda: [ipm.solve(x0) for _ in range(20)],
-            "optimize": lambda: [ipm.optimize(x0) for _ in range(10)],
-            "solve_optimize": lambda: [ipm.solve_optimize(x0) for _ in range(10)],
+            "solve": lambda: [solve_from_start() for _ in range(20)],
+            "feasible": lambda: [solve_from_start(mode="feasible") for _ in range(10)],
+            "presolve": lambda: [solve_from_start(presolve=True) for _ in range(10)],
         }
         for name, fn in cases.items():
             with self.subTest(method=name):

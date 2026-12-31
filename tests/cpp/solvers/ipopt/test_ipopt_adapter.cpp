@@ -14,6 +14,8 @@
 #include "tycho/detail/solvers/nlp_backend.h"
 #include "tycho/detail/solvers_vf/optimization_problem.h"
 
+#include <hven/core/errors.h>
+
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -93,7 +95,8 @@ double ipopt_adapter_optimal_objective() {
 /// Transcribe the problem and wrap its NLP in an adapter positioned at @p x.
 Ipopt::SmartPtr<TychoTNLP> make_adapter(OptimizationProblem &prob, const Eigen::VectorXd &x) {
     prob.transcribe();
-    return Ipopt::SmartPtr<TychoTNLP>(new TychoTNLP(prob.nlp_, x, 1.0));
+    return Ipopt::SmartPtr<TychoTNLP>(
+        new TychoTNLP(prob.problem_->make_nlp(), prob.problem_->num_equality_rows(), x));
 }
 
 /// Dense Jacobian assembled from the adapter's triplet structure and values.
@@ -165,6 +168,25 @@ template <class Derived>
 inline bool ipopt_adapter_out_of_domain(const Eigen::ArrayBase<Derived> &v) {
     return (v > kIpoptAdapterDomainLimit).any();
 }
+
+struct IpoptAdapterEvaluationErrorObjective
+    : tycho::vf::VectorFunction<IpoptAdapterEvaluationErrorObjective, 1, 1,
+                                tycho::vf::DenseDerivativeMode::FDiffFwd,
+                                tycho::vf::DenseDerivativeMode::FDiffFwd> {
+    using Base = tycho::vf::VectorFunction<IpoptAdapterEvaluationErrorObjective, 1, 1,
+                                           tycho::vf::DenseDerivativeMode::FDiffFwd,
+                                           tycho::vf::DenseDerivativeMode::FDiffFwd>;
+    VF_TYPE_ALIASES(Base)
+
+    template <class InType, class OutType>
+    inline void compute_impl(CVecRef<InType> x, CVecRef<OutType> fx_) const {
+        VecRef<OutType> fx = fx_.const_cast_derived();
+        if (ipopt_adapter_out_of_domain(x[0])) {
+            throw hven::EvaluationError(kIpoptAdapterDomainError);
+        }
+        fx[0] = x[0] * x[0];
+    }
+};
 
 struct IpoptAdapterGuardedObjective
     : tycho::vf::VectorFunction<IpoptAdapterGuardedObjective, 1, 1,
@@ -291,9 +313,9 @@ TEST(IpoptBackend, StructuralShape) {
     x << 0.5, 1.7;
     auto tnlp = make_adapter(*prob, x);
 
-    const int primal_vars = prob->nlp_->primal_vars_;
-    const int equal_cons = prob->nlp_->equal_cons_;
-    const int inequal_cons = prob->nlp_->inequal_cons_;
+    const int primal_vars = prob->problem_->num_variables();
+    const int equal_cons = prob->problem_->num_equality_rows();
+    const int inequal_cons = prob->problem_->num_inequality_rows();
 
     IpIndex n = 0;
     IpIndex m = 0;
@@ -366,18 +388,18 @@ TEST(IpoptBackend, StructuralShape) {
 // on the same solution.
 TEST(IpoptBackend, ParityWithInteriorPointOnSmoothProblem) {
     auto native_prob = build_ipopt_adapter_problem();
-    ts::InteriorPointSolver native_ipm;
-    native_ipm.set_print_level(3);
-    const auto native_flag = native_prob->solve(&native_ipm).flag_;
-    ASSERT_EQ(native_flag, tycho::ConvergenceFlags::CONVERGED);
-    const double native_obj = native_ipm.result().obj_val_;
+    ts::IpmSolver native_ipm;
+    native_ipm.options().common.verbosity = hven::Verbosity::kSilent;
+    native_ipm.options().common.threads = 1;
+    const ts::SolveResult native_result = native_prob->solve(&native_ipm);
+    ASSERT_EQ(native_result.status_, hven::SolveStatus::kOptimal);
+    const double native_obj = native_result.objective();
     const Eigen::VectorXd native_vars = native_prob->return_vars();
 
     auto ipopt_prob = build_ipopt_adapter_problem();
     ts::IpoptSolver ipopt;
     const ts::SolveResult ipopt_result = ipopt_prob->solve(&ipopt);
-    const auto ipopt_flag = ipopt_result.flag_;
-    EXPECT_EQ(ipopt_flag, tycho::ConvergenceFlags::CONVERGED);
+    EXPECT_EQ(ipopt_result.status_, hven::SolveStatus::kOptimal);
     ASSERT_FALSE(ipopt_result.stages_.empty());
     const ts::StageResult &ipopt_stage = ipopt_result.final_stage();
 
@@ -408,7 +430,7 @@ TEST(IpoptBackend, ParityWithInteriorPointOnSmoothProblem) {
 
     EXPECT_EQ(ipopt_stage.engine_name_, ts::IpoptSolver::name());
     EXPECT_EQ(ipopt_stage.engine_notes_.at("normalized"), "converged");
-    EXPECT_EQ(ipopt_stage.flag_, tycho::ConvergenceFlags::CONVERGED);
+    EXPECT_EQ(ipopt_stage.status_, hven::SolveStatus::kOptimal);
     EXPECT_GT(ipopt_stage.iterations_, 0);
     EXPECT_GE(ipopt_stage.wall_time_s_, 0.0);
     EXPECT_LT(ipopt_stage.engine_details_.at("constraint_violation"), 1e-6);
@@ -421,8 +443,7 @@ TEST(IpoptBackend, PhaseProblemEndToEnd) {
     ts::IpoptSolver ipopt;
 
     const ts::SolveResult result = phase->solve(&ipopt);
-    const auto flag = result.flag_;
-    EXPECT_LE(flag, tycho::ConvergenceFlags::ACCEPTABLE)
+    EXPECT_TRUE(ts::stage_succeeded(result.status_))
         << "ipopt backend did not solve the collocation phase";
     ASSERT_FALSE(result.stages_.empty());
     EXPECT_EQ(result.final_stage().engine_name_, ts::IpoptSolver::name());
@@ -445,7 +466,7 @@ TEST(IpoptBackend, PhaseProblemEndToEnd) {
     EXPECT_LT(traj.back()[3], 3.0);
 }
 
-// An evaluation error inside a callback is latched rather than unwound through
+// A plain exception inside a callback is latched rather than unwound through
 // Ipopt, and re-raised once the run returns.
 TEST(IpoptBackend, EvalExceptionSurfacesAfterSolve) {
     using tycho::vf::Arguments;
@@ -470,6 +491,70 @@ TEST(IpoptBackend, EvalExceptionSurfacesAfterSolve) {
         EXPECT_NE(what.find(kIpoptAdapterDomainError), std::string::npos)
             << "message did not carry the evaluation error: " << what;
     }
+}
+
+TEST(IpoptBackend, EvaluationErrorAtStartReportsNumericalError) {
+    using tycho::vf::Arguments;
+    using tycho::vf::GenericFunction;
+
+    OptimizationProblem prob;
+    prob.set_vars(Eigen::VectorXd::Constant(1, 2.0e3));
+    prob.add_objective(GenericFunction<-1, 1>(IpoptAdapterEvaluationErrorObjective()),
+                       (Eigen::VectorXi(1) << 0).finished());
+    {
+        auto args = Arguments<1>();
+        auto x = args.coeff<0>();
+        prob.add_equal_con(GenericFunction<-1, -1>(x - 1.0), (Eigen::VectorXi(1) << 0).finished());
+    }
+    ts::IpoptSolver ipopt;
+
+    ts::SolveResult result;
+    EXPECT_NO_THROW(result = prob.solve(&ipopt));
+    EXPECT_EQ(result.status_, hven::SolveStatus::kNumericalError);
+    ASSERT_FALSE(result.stages_.empty());
+    const ts::StageResult &stage = result.final_stage();
+    EXPECT_GE(stage.engine_details_.at("evaluation_errors"), 1.0);
+    EXPECT_FALSE(stage.engine_notes_.at("last_evaluation_error").empty());
+    EXPECT_EQ(result.eq_lmults_.size(), 0);
+    EXPECT_EQ(result.iq_lmults_.size(), 0);
+    EXPECT_EQ(result.bound_lmults_.size(), 0);
+}
+
+// More equality rows than free variables reaches Ipopt's degree-of-freedom
+// refusal, whose raw status names that no solution was delivered.
+TEST(IpoptBackend, OverdeterminedEqualitiesReportNoSolutionStatus) {
+    using tycho::vf::Arguments;
+    using tycho::vf::GenericFunction;
+
+    OptimizationProblem prob;
+    prob.set_vars(Eigen::VectorXd::Constant(1, 0.0));
+    {
+        auto args = Arguments<1>();
+        auto x = args.coeff<0>();
+        prob.add_objective(GenericFunction<-1, 1>(x * x), (Eigen::VectorXi(1) << 0).finished());
+    }
+    {
+        auto args = Arguments<1>();
+        auto x = args.coeff<0>();
+        prob.add_equal_con(GenericFunction<-1, -1>(x - 1.0), (Eigen::VectorXi(1) << 0).finished());
+    }
+    {
+        auto args = Arguments<1>();
+        auto x = args.coeff<0>();
+        prob.add_equal_con(GenericFunction<-1, -1>(x - 2.0), (Eigen::VectorXi(1) << 0).finished());
+    }
+    ts::IpoptSolver ipopt;
+
+    ts::SolveResult result = prob.solve(&ipopt);
+    ASSERT_FALSE(result.stages_.empty());
+    const ts::StageResult &stage = result.final_stage();
+    const std::string suffix = " (Ipopt delivered no solution)";
+    EXPECT_NE(stage.message_.find("Not_Enough_Degrees_Of_Freedom"), std::string::npos)
+        << stage.message_;
+    EXPECT_NE(stage.message_.find(suffix), std::string::npos) << stage.message_;
+    EXPECT_EQ(stage.message_, stage.engine_notes_.at("status"));
+    EXPECT_EQ(stage.engine_notes_.at("normalized"), "failed");
+    EXPECT_EQ(result.status_, hven::SolveStatus::kNumericalError);
 }
 
 // An option Ipopt does not accept is reported by name instead of being applied

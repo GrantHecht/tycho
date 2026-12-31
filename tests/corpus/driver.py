@@ -1,180 +1,163 @@
 """Shared solve driver for corpus problem modules.
 
 A problem module provides ``TIER``, ``TIMEOUT``, ``SOLVE_CALL``, and
-``build() -> problem`` (fully constructed, unsolved -- everything the old
-``build_and_solve`` did up to but excluding the ``configure(...)`` call). A
-module may also define, at most one of:
+``build() -> problem`` (fully constructed, unsolved). It may also define:
 
-- ``NOTES`` -- a static string (the same static text the old
-  ``build_and_solve`` used to hard-code into its returned dict's
-  ``"notes"``; most modules have none, i.e. ``""``).
-- ``POST_SOLVE(prob) -> str`` -- a hook called after a psiopt-backend solve
-  to compute notes that depend on post-solve state (e.g.
-  ``hard_hypersens_stiff``'s ``phase.mesh_converged`` check). Only
-  consulted on the psiopt path -- see "Backend semantics" below.
+- ``NOTES`` -- a static note string.
+- ``POST_SOLVE(prob) -> str`` -- a hook called after an ipm/sqp-backend solve
+  to compute notes that depend on post-solve state.
+- ``OPTIONS`` -- a dict of engine option names to values, applied before the
+  harness's own ``configure`` callback.
 
-It may also, optionally, define ``configure(engine)`` -- a hook that applies
-any engine settings the *problem itself* owns (tolerances, line-search mode,
-thread count, ...). This replaces the earlier pattern of tweaking
-``phase.optimizer`` directly inside ``build()``: the engine no longer exists
-until the driver constructs it, so a problem-specific tuning that used to be
-baked into the phase's own (always-present) optimizer now has to wait for
-the driver to hand it an engine. ``module.configure`` runs BEFORE the
-harness's own ``configure`` callback (the ``--config KEY=VALUE`` overrides),
-so a CLI override still wins over whatever a problem module sets -- the same
-precedence the earlier code had (build()'s inline tweaks, then the harness's
-``configure(prob.optimizer)`` applied on top).
+``SOLVE_CALL`` is a plain kwargs dict for ``prob.solve(engine, **SOLVE_CALL)``.
+``presolve``/``polish``/``warm`` forward straight through to ``solve()``.
+``feasible_fallback`` is consumed by the driver: when true and the first
+result's status is not exactly ``SolveStatus.kOptimal``, the driver runs a
+second ``solve(engine, mode="feasible", warm=result)``. The record keeps the
+first solve's status and metrics; the retry's solve status is reported in
+``fallback_status`` (``"error"`` when the retry raises, with the exception's
+type and text in ``notes``) and the retry note states how both solves ended.
 
-``SOLVE_CALL`` is a plain kwargs dict for ``prob.solve(engine, **SOLVE_CALL)``
-(e.g. ``dict(mode="optimal")`` or ``dict(mode="optimal", presolve=True)``);
-``presolve``/``polish``/``warm`` forward straight through to ``solve()``,
-unchanged. ``feasible_fallback`` is the one reserved key the driver itself
-consumes and never forwards to ``solve()`` -- see ``_dispatch_psiopt_solve``
-below:
-
-- ``feasible_fallback`` (bool, default False) -- if the main call's flag is
-  not exactly CONVERGED, run a further ``solve(engine, mode="feasible")``,
-  mirroring the retired ``optimize_solve()`` / ``solve_optimize_solve()``
-  combo methods' trailing *conditional* Solve phase (``psiopt/src/
-  psiopt.cpp``: the phase's own ``conditional_`` flag gates on an exact
-  ``converge_flag_ == ConvergenceFlags::CONVERGED``, so a merely-ACCEPTABLE
-  main stage still ran it) -- see ``examples/python_examples/HyperSens.py``
-  for the same fallback pattern used directly by a caller (that example
-  uses the plain ``not result`` idiom instead, which is the correct choice
-  for a hand-written caller; this driver is a fidelity harness reproducing
-  the retired vocabulary's exact gate, so it matches that gate precisely
-  instead).
-
-  The old five-name ``SOLVE_MODE`` vocabulary maps onto this convention as:
-
-  - ``"solve"``                -> ``dict(mode="feasible")``
-  - ``"optimize"``              -> ``dict(mode="optimal")``
-  - ``"solve_optimize"``        -> ``dict(mode="optimal", presolve=True)``
-  - ``"optimize_solve"``        -> ``dict(mode="optimal", feasible_fallback=True)``
-  - ``"solve_optimize_solve"``  -> ``dict(mode="optimal", presolve=True, feasible_fallback=True)``
-
-This driver constructs the engine, applies configuration, dispatches the
-selected backend, runs the solve, and normalizes the result dict -- one
-place instead of seventeen. It reproduces exactly the flag/objective/
-iterations extraction every pre-split module's ``build_and_solve`` tail did
-inline (verified identical across all 17 modules): ``flag.name``;
-``float(engine.last_obj_val)`` / ``int(engine.last_iter_num)``, each
-independently guarded by ``try/except AttributeError: ... = None``.
+The driver builds the engine, applies configuration, dispatches the selected
+backend, and normalizes the result dict.
 
 Backend semantics:
 
-- ``psiopt``: constructs an ``InteriorPointSolver`` engine, applies
-  ``module.configure`` (if defined) then the harness's ``configure``, then
-  dispatches the solve selected by ``call_shape`` -- ``"module"`` (default)
-  runs the module's declared ``SOLVE_CALL`` (with the ``feasible_fallback``
-  conditional chain above), exactly as the pre-split contract's
-  ``SOLVE_MODE`` did; ``"optimize"`` always runs a single
-  ``dict(mode="optimal")`` call instead, regardless of ``SOLVE_CALL``, for
-  cross-backend comparability with the ipopt backend's single-solve mapping
-  below. The returned ``"flag"`` is the raw ``ConvergenceFlags`` member name
-  (e.g. ``"CONVERGED"``) -- this driver does not map it to a status string;
-  ``scripts/run_corpus.py``'s parent process already owns that mapping
-  (``_FLAG_TO_STATUS``) and continues to perform it unchanged, so
-  duplicating it here would risk a second, drifting copy of the flag
-  vocabulary.
-- ``ipopt``: constructs an ``IpoptSolver`` engine and forwards
-  ``backend_options`` (verbatim strings) into its ``.options`` dict, then
-  always runs a single ``prob.solve(engine)`` -- the ipopt backend performs
-  a single NLP solve regardless of a module's ``SOLVE_CALL`` or
-  ``call_shape`` (the staging shapes have no Ipopt analog), so ``SOLVE_CALL``
-  and ``call_shape`` are recorded in ``notes`` instead of being honored.
-  ``"flag"`` stays uniform across both backends (the returned
-  ``SolveResult.flag`` either way). Objective/iterations come from the
-  ``SolveResult`` itself (``result.objective()`` / ``result.iterations()``)
-  -- ``engine.last_obj_val`` / ``last_iter_num`` reflect only the most
-  recent ``InteriorPointSolver`` run and are irrelevant to an
-  ``IpoptSolver``-driven solve -- ``module.configure``/``POST_SOLVE`` are
-  not used on this path.
+- ``ipm`` and ``sqp`` share one branch and differ only in the engine built
+  (``IPM`` or ``SQP``). On ``ipm``, ``preset`` is passed to the
+  ``IpmSolver`` constructor, so it replaces the defaults before any option
+  overrides. Every entry of ``module.OPTIONS`` whose name is in
+  ``engine.options.keys()`` is assigned with ``engine.options[name] = value``;
+  names the engine does not have are collected in the notes. Then
+  ``configure(engine)`` runs, so command-line overrides win. ``call_shape``
+  ``"module"`` runs the module's declared ``SOLVE_CALL``; ``"optimize"`` always
+  runs a single ``{"mode": "optimal"}`` call instead. The ``sqp`` engine has
+  no feasibility mode, so ``presolve`` is not passed and the feasibility retry
+  is not run; the notes say so.
+- ``ipopt`` constructs an ``IpoptSolver`` engine, forwards ``backend_options``
+  into its ``.options`` dict, and always runs one ``prob.solve(engine)``.
+  ``OPTIONS`` and ``configure`` are not used; ``SOLVE_CALL`` and ``call_shape``
+  are recorded in the notes instead.
+
+Every backend returns ``solve_status`` (the optimality solve's status name),
+``fallback_status`` (the retry's status name, ``"error"`` when it raised, or
+None when there was no retry), ``stop_reason`` (its stop-reason name),
+``message``, ``objective`` (None when not finite), ``iterations`` (the sum of
+``stage.iterations`` over all stages of the optimality solve), ``notes``,
+``backend``, and ``call_shape``.
 """
+
+import math
 
 import tychopy.solvers as solvs
 
 
-def _dispatch_psiopt_solve(prob, engine, solve_call):
-    """Run one problem's psiopt-backend solve per its SOLVE_CALL.
+def _dispatch_solve(prob, engine, solve_call, allow_feasible_retry=True):
+    """Run a problem's solves per its SOLVE_CALL and return the results.
 
-    Expresses the old combo-method chain shapes' trailing *conditional*
-    Solve phase (``optimize_solve`` / ``solve_optimize_solve``) as an
-    explicit second call -- see the module docstring's ``SOLVE_CALL``
-    section for the exact mapping. ``presolve``/``polish``/``warm`` forward
-    straight to ``solve()`` unchanged: an empty or non-finite warm payload,
-    whether it came from a previous stage or from the caller, degrades to a
-    cold start at the pipeline level (``src/solvers/solve_pipeline.cpp``)
-    rather than raising, so this driver needs no route around it.
-
-    ``feasible_fallback`` retries with ``mode="feasible"`` only when the
-    main call's flag is not exactly CONVERGED -- mirroring the retired
-    ``optimize_solve()``'s own conditional-phase gate (an ACCEPTABLE main
-    stage still ran the trailing Solve phase under the old vocabulary; see
-    the module docstring). The retry passes ``warm=result``, which is the
-    idiom the documentation gives callers for this exact shape (see the
-    migration table in ``docs/source/reference/python/solvers.md``): a
-    payload that is empty or non-finite -- the likely outcome of a
-    non-convergent main stage -- costs the seeding and nothing else, the
-    retry running cold and saying so in its first stage's
-    ``engine_notes["warm_payload"]``.
+    ``presolve``/``polish``/``warm`` forward straight to ``solve()``.
+    ``feasible_fallback`` retries with ``mode="feasible"`` only when the main
+    call's status is not exactly ``SolveStatus.kOptimal``. The retry passes
+    ``warm=result``. When ``allow_feasible_retry`` is false, the retry is not
+    run. A retry that raises is returned as ``retry_error`` with the main
+    result left as the only result.
     """
     call = dict(solve_call)
     feasible_fallback = call.pop("feasible_fallback", False)
-    result = prob.solve(engine, **call)
-    if feasible_fallback and result.flag != solvs.ConvergenceFlags.CONVERGED:
-        result = prob.solve(engine, mode="feasible", warm=result)
-    return result
+    results = [prob.solve(engine, **call)]
+    retry_error = None
+    if (
+        allow_feasible_retry
+        and feasible_fallback
+        and results[0].status != solvs.SolveStatus.kOptimal
+    ):
+        try:
+            results.append(prob.solve(engine, mode="feasible", warm=results[0]))
+        except Exception as error:
+            retry_error = error
+    return results, retry_error
 
 
-def run(module, configure, backend="psiopt", backend_options=None, call_shape="module"):
+def run(
+    module,
+    configure,
+    backend="ipm",
+    backend_options=None,
+    call_shape="module",
+    preset=None,
+):
     """Build, configure, solve, and normalize the result for one problem module.
 
-    ``call_shape`` selects which solve the psiopt backend runs: ``"module"``
-    (default) runs the module's declared ``SOLVE_CALL``, today's behavior;
-    ``"optimize"`` always runs a single Optimal-mode solve instead, for
-    cross-backend comparability with the ipopt backend's single-solve
-    mapping (see the ``ipopt`` branch below, which always runs a single
-    solve regardless of ``call_shape``).
+    ``call_shape`` selects which solve the ipm/sqp backends run: ``"module"``
+    runs the module's declared ``SOLVE_CALL``; ``"optimize"`` always runs a
+    single Optimal-mode solve instead. ``backend_options`` populates the ipopt
+    engine's ``.options`` dict. ``preset`` names an ``IpmSolver`` preset on the
+    ipm backend; it is applied before ``module.OPTIONS`` and ``configure``.
 
-    Returns the harness result-dict schema: ``{"flag", "objective",
-    "iterations", "notes"}``, plus ``"backend"`` and ``"call_shape"``.
+    Returns ``{"solve_status", "fallback_status", "stop_reason", "message",
+    "objective", "iterations", "notes", "backend", "call_shape"}``.
     """
     prob = module.build()
+    fallback_status = None
 
-    if backend == "psiopt":
-        engine = solvs.IPM()
-        module_configure = getattr(module, "configure", None)
-        if module_configure is not None:
-            module_configure(engine)
+    if preset is not None and backend != "ipm":
+        raise ValueError("preset is only supported for the ipm backend")
+
+    if backend in ("ipm", "sqp"):
+        engine = solvs.IpmSolver(preset=preset) if backend == "ipm" else solvs.SQP()
+        module_options = getattr(module, "OPTIONS", {})
+        available = set(engine.options.keys())
+        unsupported = []
+        for name, value in module_options.items():
+            if name in available:
+                engine.options[name] = value
+            else:
+                unsupported.append(name)
         configure(engine)
 
         solve_call = (
             {"mode": "optimal"} if call_shape == "optimize" else module.SOLVE_CALL
         )
-        result = _dispatch_psiopt_solve(prob, engine, solve_call)
-        flag = result.flag
-
-        try:
-            objective = float(engine.last_obj_val)
-        except AttributeError:
-            objective = None
-        try:
-            iterations = int(engine.last_iter_num)
-        except AttributeError:
-            iterations = None
+        is_sqp = backend == "sqp"
+        if is_sqp:
+            solve_call = {
+                key: value for key, value in solve_call.items() if key != "presolve"
+            }
+        results, retry_error = _dispatch_solve(
+            prob, engine, solve_call, allow_feasible_retry=not is_sqp
+        )
 
         post_solve = getattr(module, "POST_SOLVE", None)
         notes = (
             post_solve(prob) if post_solve is not None else getattr(module, "NOTES", "")
         )
+        if unsupported:
+            unsupported_note = "not options of this engine: " + ", ".join(unsupported)
+            notes = f"{notes}; {unsupported_note}" if notes else unsupported_note
 
-        result = {
-            "flag": flag.name,
-            "objective": objective,
-            "iterations": iterations,
-            "notes": notes,
-        }
+        last = results[0]
+        iterations = sum(stage.iterations for stage in last.stages)
+        if retry_error is not None:
+            fallback_status = "error"
+            retry_note = (
+                "feasibility retry after the optimality solve ended with "
+                f"{last.status.name} raised {type(retry_error).__name__}: "
+                f"{retry_error}; the retry ended with error."
+            )
+        elif len(results) > 1:
+            fallback_status = results[1].status.name
+            retry_note = (
+                "feasibility retry after the optimality solve ended with "
+                f"{last.status.name}; the retry ended with {fallback_status}."
+            )
+        if retry_error is not None or len(results) > 1:
+            notes = f"{notes}; {retry_note}" if notes else retry_note
+        if is_sqp:
+            sqp_note = (
+                "sqp backend has no feasibility mode: presolve is not passed "
+                "and the feasibility retry is not run."
+            )
+            notes = f"{notes}; {sqp_note}" if notes else sqp_note
     elif backend == "ipopt":
         if not solvs.ipopt_available():
             raise RuntimeError(
@@ -182,8 +165,8 @@ def run(module, configure, backend="psiopt", backend_options=None, call_shape="m
             )
         engine = solvs.IpoptSolver()
         engine.options = dict(backend_options or {})
-        solve_result = prob.solve(engine)
-        flag = solve_result.flag
+        last = prob.solve(engine)
+        iterations = sum(stage.iterations for stage in last.stages)
 
         module_notes = getattr(module, "NOTES", "")
         ipopt_notes = (
@@ -191,15 +174,22 @@ def run(module, configure, backend="psiopt", backend_options=None, call_shape="m
             f"{module.SOLVE_CALL!r} (call_shape={call_shape!r} — always a "
             f"single solve on this backend)"
         )
-        result = {
-            "flag": flag.name,
-            "objective": float(solve_result.objective()),
-            "iterations": int(solve_result.iterations()),
-            "notes": f"{module_notes}; {ipopt_notes}" if module_notes else ipopt_notes,
-        }
+        notes = f"{module_notes}; {ipopt_notes}" if module_notes else ipopt_notes
     else:
         raise ValueError(f"unknown backend: {backend!r}")
 
-    result["call_shape"] = call_shape
-    result["backend"] = backend
-    return result
+    objective = last.objective()
+    if not math.isfinite(objective):
+        objective = None
+
+    return {
+        "solve_status": last.status.name,
+        "fallback_status": fallback_status,
+        "stop_reason": last.stop_reason.name,
+        "message": last.message,
+        "objective": objective,
+        "iterations": iterations,
+        "notes": notes,
+        "backend": backend,
+        "call_shape": call_shape,
+    }

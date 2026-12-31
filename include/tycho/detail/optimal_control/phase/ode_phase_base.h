@@ -29,8 +29,6 @@
 #include <array>
 #include <cmath>
 #include <functional>
-#include <hven/drivers/interior_point_solver.h>
-#include <hven/model/non_linear_program.h>
 #include <iostream>
 #include <numeric>
 #include <stdexcept>
@@ -69,11 +67,10 @@ using vf::VectorExpression;
 using vf::VectorFunction;
 
 // Solvers types
+using tycho::solvers::AmrLoopOutcome;
 using tycho::solvers::BackendProblemBase;
 using tycho::solvers::EngineRef;
-using tycho::solvers::InteriorPointSolver;
 using tycho::solvers::Mode;
-using tycho::solvers::NonLinearProgram;
 using tycho::solvers::PhaseResult;
 using tycho::solvers::SolveOptions;
 using tycho::solvers::SolveResult;
@@ -90,7 +87,7 @@ struct OptimalControlProblemBase;
 /// An @c ODEPhaseBase carries one ODE's discretized trajectory plus the
 /// boundary values, path/integral constraints, objectives, control mode, mesh,
 /// and scaling that define an optimal control phase. It transcribes the
-/// continuous problem into an NLP and drives InteriorPointSolver to solve or optimize it, and
+/// continuous problem into an NLP and drives the solver to solve or optimize it, and
 /// owns the adaptive-mesh-refinement loop. The typed @ref ODEPhase derives from
 /// this; @ref OptimalControlProblem links multiple phases together.
 struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
@@ -143,8 +140,8 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     VectorXd active_ode_params_;        ///< Current ODE-parameter values.
     VectorXd active_static_params_;     ///< Current static-parameter values.
 
-    bool multipliers_loaded_ = false;  ///< Whether Lagrange multipliers are available.
-    bool post_opt_info_valid_ = false; ///< Whether post-solve constraint/multiplier data is valid.
+    bool multipliers_loaded_ = false;  ///< Whether the last solve reported Lagrange multipliers.
+    bool post_opt_info_valid_ = false; ///< Whether post-solve constraint values match the layout.
 
     VectorXd active_eq_lmults_; ///< Equality-constraint Lagrange multipliers.
     VectorXd active_iq_lmults_; ///< Inequality-constraint Lagrange multipliers.
@@ -223,8 +220,10 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
                                                                               ///< aggregation.
     MeshErrorAggregation mesh_error_distributor_ = MeshErrorAggregation::AVG; ///< Distribution
                                                                               ///< aggregation.
-    tycho::ConvergenceFlags mesh_abort_flag_ =
-        tycho::ConvergenceFlags::DIVERGING; ///< Solver flag that aborts the mesh loop.
+    /// The mesh loop stops at a status at least this severe, in hven::severity's order;
+    /// kInfeasible and kStalled are below the default, so the loop goes on to the next mesh
+    /// after them.
+    hven::SolveStatus mesh_abort_status_ = hven::SolveStatus::kDiverging;
 
     bool mesh_converged_ = false; ///< Whether the mesh has met the tolerance.
 
@@ -1525,14 +1524,15 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
 
     /// @brief Return the control-spline constraint multipliers from the last solve.
     /// @return Per-node multiplier vectors, or empty if no control-spline constraint exists.
-    /// @throws std::invalid_argument if no solve/optimize has been run.
+    /// @throws std::invalid_argument if no solve/optimize has been run, or if the last
+    ///         solve reported no multipliers.
     std::vector<Eigen::VectorXd> return_u_spline_con_lmults() const {
 
-        if (!this->post_opt_info_valid_) {
-            throw std::invalid_argument(
-                "No multipliers to return, a solve or optimize call must be made "
-                "before returning constraint multipliers ");
-        }
+        tycho::solvers::require_post_opt_multipliers(
+            this->post_opt_info_valid_, this->multipliers_loaded_,
+            "No multipliers to return, a solve or optimize call must be made "
+            "before returning constraint multipliers ",
+            "No multipliers to return, the ");
 
         if (this->control_funcs_index_ < 0) {
             return std::vector<Eigen::VectorXd>();
@@ -1544,7 +1544,7 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
 
     /// @brief Return the control-spline constraint residual values from the last solve.
     /// @return Per-node residual vectors, or empty if no control-spline constraint exists.
-    /// @throws std::invalid_argument if no solve/optimize has been run.
+    /// @throws std::invalid_argument if the last solve measured no constraint values.
     std::vector<Eigen::VectorXd> return_u_spline_con_vals() const {
 
         if (!this->post_opt_info_valid_) {
@@ -1563,20 +1563,21 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     /// @brief Return the Lagrange multipliers of an equality constraint from the last solve.
     /// @param index  Equality-constraint index.
     /// @return Per-application multiplier vectors for the constraint.
-    /// @throws std::invalid_argument if no solve/optimize has been run.
+    /// @throws std::invalid_argument if no solve/optimize has been run, or if the last
+    ///         solve reported no multipliers.
     std::vector<Eigen::VectorXd> return_equal_con_lmults(int index) const {
-        if (!this->post_opt_info_valid_) {
-            throw std::invalid_argument(
-                "No multipliers to return, a solve or optimize call must be made "
-                "before returning constraint multipliers ");
-        }
+        tycho::solvers::require_post_opt_multipliers(
+            this->post_opt_info_valid_, this->multipliers_loaded_,
+            "No multipliers to return, a solve or optimize call must be made "
+            "before returning constraint multipliers ",
+            "No multipliers to return, the ");
         int Gindex = this->user_equalities_.at(index).global_index_;
         return this->indexer_.get_func_eq_multipliers(Gindex, this->active_eq_lmults_);
     }
     /// @brief Return the residual values of an equality constraint from the last solve.
     /// @param index  Equality-constraint index.
     /// @return Per-application residual vectors for the constraint.
-    /// @throws std::invalid_argument if no solve/optimize has been run.
+    /// @throws std::invalid_argument if the last solve measured no constraint values.
     std::vector<Eigen::VectorXd> return_equal_con_vals(int index) const {
         if (!this->post_opt_info_valid_) {
             throw std::invalid_argument(
@@ -1596,13 +1597,14 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     /// @brief Return the Lagrange multipliers of an inequality constraint from the last solve.
     /// @param index  Inequality-constraint index.
     /// @return Per-application multiplier vectors for the constraint.
-    /// @throws std::invalid_argument if no solve/optimize has been run.
+    /// @throws std::invalid_argument if no solve/optimize has been run, or if the last
+    ///         solve reported no multipliers.
     std::vector<Eigen::VectorXd> return_inequal_con_lmults(int index) const {
-        if (!this->post_opt_info_valid_) {
-            throw std::invalid_argument(
-                "No multipliers to return, a solve or optimize call must be made "
-                "before returning constraint multipliers ");
-        }
+        tycho::solvers::require_post_opt_multipliers(
+            this->post_opt_info_valid_, this->multipliers_loaded_,
+            "No multipliers to return, a solve or optimize call must be made "
+            "before returning constraint multipliers ",
+            "No multipliers to return, the ");
         int Gindex = this->user_inequalities_.at(index).global_index_;
         return this->indexer_.get_func_iq_multipliers(Gindex, this->active_iq_lmults_);
     }
@@ -1610,7 +1612,7 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     /// @brief Return the residual values of an inequality constraint from the last solve.
     /// @param index  Inequality-constraint index.
     /// @return Per-application residual vectors for the constraint.
-    /// @throws std::invalid_argument if no solve/optimize has been run.
+    /// @throws std::invalid_argument if the last solve measured no constraint values.
     std::vector<Eigen::VectorXd> return_inequal_con_vals(int index) const {
         if (!this->post_opt_info_valid_) {
             throw std::invalid_argument(
@@ -1629,9 +1631,12 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
 
     /// @brief Return the costate (adjoint) trajectory recovered from the multipliers.
     /// @return One packed costate vector per node.
+    /// @throws std::invalid_argument if no solve/optimize has been run, or if the last
+    ///         solve reported no multipliers.
     std::vector<Eigen::VectorXd> return_costate_traj() const;
     /// @brief Return the per-node discretization-error estimate of the trajectory.
     /// @return One error vector per node.
+    /// @throws std::invalid_argument if the last solve measured no constraint values.
     std::vector<Eigen::VectorXd> return_traj_error() const;
 
     /// @brief Return the output scales of an integral objective.
@@ -1843,15 +1848,14 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     void transcribe_var_bounds(tycho::solvers::TranscriptionDeclaration &declaration, int pnum);
 
     /// @internal
-    /// @brief Transcribe this phase's variables and constraints into a shared NLP.
+    /// @brief Transcribe this phase's variables and constraints into a shared declaration.
     /// @param vo    Decision-variable offset of this phase.
     /// @param eqo   Equality-constraint-row offset.
     /// @param iqo   Inequality-constraint-row offset.
-    /// @param np    The shared NLP the declaration will be laid on.
     /// @param declaration The declaration this phase declares its pieces into.
     /// @param pnum  The phase index, for diagnostics.
     /// @endinternal
-    void transcribe_phase(int vo, int eqo, int iqo, std::shared_ptr<NonLinearProgram> np,
+    void transcribe_phase(int vo, int eqo, int iqo,
                           tycho::solvers::TranscriptionDeclaration &declaration, int pnum);
 
     /// @internal
@@ -1919,6 +1923,28 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     }
 
     /// @internal
+    /// @brief Store post-optimization constraint values and optional multipliers.
+    /// @param EC  Equality-constraint residuals.
+    /// @param IC  Inequality-constraint residuals.
+    /// @param EM  Equality-constraint multipliers, or null when none were reported.
+    /// @param IM  Inequality-constraint multipliers, or null when none were reported.
+    /// @endinternal
+    void set_post_opt_info(const VectorXd &EC, const VectorXd &IC, const VectorXd *EM,
+                           const VectorXd *IM) {
+        this->post_opt_info_valid_ = true;
+        this->multipliers_loaded_ = EM != nullptr && IM != nullptr;
+        this->active_eq_cons_ = EC;
+        this->active_iq_cons_ = IC;
+        if (this->multipliers_loaded_) {
+            this->active_eq_lmults_ = *EM;
+            this->active_iq_lmults_ = *IM;
+        } else {
+            this->active_eq_lmults_.resize(0);
+            this->active_iq_lmults_.resize(0);
+        }
+    }
+
+    /// @internal
     /// @brief Store post-optimization constraint values and multipliers.
     /// @param EC  Equality-constraint residuals.
     /// @param EM  Equality-constraint multipliers.
@@ -1927,14 +1953,16 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     /// @endinternal
     void collect_post_opt_info(const VectorXd &EC, const VectorXd &EM, const VectorXd &IC,
                                const VectorXd &IM) {
+        this->set_post_opt_info(EC, IC, &EM, &IM);
+    }
 
-        this->post_opt_info_valid_ = true;
-        this->multipliers_loaded_ = true;
-
-        this->active_eq_cons_ = EC;
-        this->active_iq_cons_ = IC;
-        this->active_eq_lmults_ = EM;
-        this->active_iq_lmults_ = IM;
+    /// @internal
+    /// @brief Store post-optimization constraint values with no multipliers.
+    /// @param EC  Equality-constraint residuals.
+    /// @param IC  Inequality-constraint residuals.
+    /// @endinternal
+    void collect_post_opt_constraints(const VectorXd &EC, const VectorXd &IC) {
+        this->set_post_opt_info(EC, IC, nullptr, nullptr);
     }
 
     // -------------------------------------------------------------------
@@ -1942,47 +1970,39 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     // BackendProblemBase::solve() dispatches through.
     // -------------------------------------------------------------------
 
-    /// @brief solve() hook: transcribe if needed.
+    /// @brief solve() hook: transcribe if needed. The phase's own problem is
+    ///        also out of date when the indexer describes another one: an
+    ///        optimal control problem has transcribed this phase as one of its
+    ///        phases, or a transcription was refused part-way.
     void prepare_solve() override {
-        if (this->do_transcription_)
+        if (this->do_transcription_ || this->problem_ == nullptr ||
+            this->indexer_.problem_ != this->problem_)
             this->transcribe();
     }
-
-    /// @brief solve() hook: mark this phase as needing transcription again.
-    void invalidate_transcription() override { this->reset_transcription(); }
 
     /// @brief solve() hook: the packed decision-variable vector
     ///        (make_solver_input(), same input interior_point_call_impl seeds
     ///        the engine with).
     Eigen::VectorXd initial_primal() const override { return this->make_solver_input(); }
 
-    /// @brief solve() hook: write a stage's output back the same way
-    ///        interior_point_call_impl does -- full post-opt residuals when
-    ///        the engine reported them (StageOutput::eq_cons_/iq_cons_
-    ///        non-empty; today only the interior-point engine does), else
-    ///        multipliers only.
+    /// @brief solve() hook: write a stage's output back -- constraint values
+    ///        whenever the engine measured them, with multipliers when it
+    ///        reported prices and without them otherwise.
     void accept_stage(const StageOutput &out) override {
         this->collect_solver_output(out.primal_);
 
-        // A stage can end with no prices at all -- the SQP engine leaves its
-        // multiplier vectors empty on an infeasible or numerical-error exit,
-        // and an Ipopt run aborted before finalize_solution can hand back
-        // short ones. Storing an empty vector as though it were this phase's
-        // multipliers would leave every costate/multiplier reader looking at
-        // a size it cannot use; record "no prices from this stage" instead.
-        // The comparison is `>=` because the interior-point engine's
-        // MakeConstraint fixed-variable treatment appends internal equality
-        // rows behind the declared ones.
         const int eq_rows = this->indexer_.num_phase_eq_cons_;
         const int iq_rows = this->indexer_.num_phase_iq_cons_;
         const bool have_multipliers =
-            out.eq_lmults_.size() >= eq_rows && out.iq_lmults_.size() >= iq_rows;
-        const bool have_residuals = (out.eq_cons_.size() > 0 || out.iq_cons_.size() > 0) &&
-                                    out.eq_cons_.size() >= eq_rows &&
-                                    out.iq_cons_.size() >= iq_rows;
+            tycho::solvers::stage_has_multipliers(out, eq_rows, iq_rows);
+        const bool have_residuals = tycho::solvers::stage_has_residuals(out, eq_rows, iq_rows);
 
         if (have_multipliers && have_residuals) {
             this->collect_post_opt_info(out.eq_cons_, out.eq_lmults_, out.iq_cons_, out.iq_lmults_);
+            return;
+        }
+        if (have_residuals) {
+            this->collect_post_opt_constraints(out.eq_cons_, out.iq_cons_);
             return;
         }
         if (have_multipliers) {
@@ -1997,15 +2017,15 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     ///        this appends exactly one @ref PhaseResult (index 0), spanning
     ///        the full declared space. Ranges come from this phase's own
     ///        `indexer_` (the declared-space counts `transcribe_phase` hands
-    ///        to `declaration.lay()`), never from `r.warm_`'s block sizes --
-    ///        those describe whatever the deciding engine happened to
-    ///        export, not the declaration. The multiplier slices are then
-    ///        copied out of `r.warm_` when it is big enough to hold them, so
-    ///        every field is a value snapshot, never a view into this
-    ///        phase's own post-solve state; when the deciding stage's engine
-    ///        exported no warm payload (or a short one -- run_engine_stage
-    ///        documents this as possible), the corresponding slice is left
-    ///        empty rather than reading past the export's own size.
+    ///        to `declaration.lay()`), never from the deciding stage's
+    ///        multiplier sizes -- those describe whatever the engine reported,
+    ///        not the declaration. The multiplier slices are then copied out
+    ///        of `r.eq_lmults_`, `r.iq_lmults_` and `r.bound_lmults_` when
+    ///        they are big enough to hold them, so every field is a value
+    ///        snapshot, never a view into this phase's own post-solve state;
+    ///        when the deciding stage reported no multipliers (or a short
+    ///        vector), the corresponding slice is left empty rather than
+    ///        reading past its end.
     void fill_phase_results(SolveResult &r) const override {
         PhaseResult pr;
         pr.index_ = 0;
@@ -2015,14 +2035,14 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
         pr.eq_count_ = this->indexer_.num_phase_eq_cons_;
         pr.iq_start_ = 0;
         pr.iq_count_ = this->indexer_.num_phase_iq_cons_;
-        if (r.warm_.eq_lmults_.size() >= pr.eq_start_ + pr.eq_count_) {
-            pr.eq_lmults_ = r.warm_.eq_lmults_.segment(pr.eq_start_, pr.eq_count_);
+        if (r.eq_lmults_.size() >= pr.eq_start_ + pr.eq_count_) {
+            pr.eq_lmults_ = r.eq_lmults_.segment(pr.eq_start_, pr.eq_count_);
         }
-        if (r.warm_.iq_lmults_.size() >= pr.iq_start_ + pr.iq_count_) {
-            pr.iq_lmults_ = r.warm_.iq_lmults_.segment(pr.iq_start_, pr.iq_count_);
+        if (r.iq_lmults_.size() >= pr.iq_start_ + pr.iq_count_) {
+            pr.iq_lmults_ = r.iq_lmults_.segment(pr.iq_start_, pr.iq_count_);
         }
-        if (r.warm_.bound_lmults_.size() >= pr.var_start_ + pr.var_count_) {
-            pr.bound_lmults_ = r.warm_.bound_lmults_.segment(pr.var_start_, pr.var_count_);
+        if (r.bound_lmults_.size() >= pr.var_start_ + pr.var_count_) {
+            pr.bound_lmults_ = r.bound_lmults_.segment(pr.var_start_, pr.var_count_);
         }
         r.phases_.push_back(std::move(pr));
     }
@@ -2033,7 +2053,7 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     /// @brief solve() hook: the adaptive-mesh loop, reshaped from
     ///        phase_call_impl/interior_point_call_impl onto run_engine_stage.
     ///        Defined in ode_phase_base.cpp.
-    tycho::ConvergenceFlags run_adaptive_mesh(EngineRef engine, Mode mode, SolveResult &r) override;
+    AmrLoopOutcome run_adaptive_mesh(EngineRef engine, Mode mode, SolveResult &r) override;
 
   public:
     /// @brief Transcribe the phase into its NLP, optionally printing diagnostics.
@@ -2043,14 +2063,6 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
 
     /// @brief Transcribe the phase into its NLP with diagnostics suppressed.
     void transcribe() { this->transcribe(false, false); }
-
-    /// @internal
-    /// @brief Test the threaded function partitioning over a range of partition counts.
-    /// @param i  First partition count to test.
-    /// @param j  Last partition count to test.
-    /// @param n  Number of repetitions per count.
-    /// @endinternal
-    void test_partitions(int i, int j, int n);
 
     /// @internal
     /// @brief Prepare the phase for a "jet" (batched) solve.
@@ -2073,8 +2085,7 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
         this->indexer_ = PhaseIndexer();
         this->init_partitions();
         this->print_mesh_info_ = true;
-        this->nlp_ = std::shared_ptr<NonLinearProgram>();
-        this->provider_ = std::shared_ptr<tycho::solvers::TranscribedAggregate>();
+        this->problem_.reset();
         this->reset_transcription();
         this->invalidate_post_opt_info();
     }

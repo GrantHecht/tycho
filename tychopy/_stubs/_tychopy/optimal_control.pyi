@@ -594,7 +594,7 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
     -----
     :meth:`solve` is inherited from the shared optimization-problem base. The
     solver is not owned by the phase: construct one (e.g.
-    ``ipm = tychopy.solvers.IPM(print_level=0)``) and pass it to
+    ``ipm = tychopy.solvers.IPM({"common.verbosity": "kSilent"})``) and pass it to
     ``phase.solve(ipm)``, optionally with ``mode=``, ``presolve=``, ``polish=``
     and ``warm=``.
 
@@ -1183,24 +1183,6 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
         numpy.ndarray
             The active static-parameter values. After a successful
             :meth:`solve` this reflects the optimized values.
-        """
-
-    def test_partitions(self, arg0: int, arg1: int, arg2: int, /) -> None:
-        """
-        Benchmark threaded function partitioning over a range of thread counts.
-
-        .. note::
-           Internal diagnostic / benchmarking helper. Not part of the normal
-           problem-solving workflow; most users never need to call it.
-
-        Parameters
-        ----------
-        i : int
-            First partition count to test.
-        j : int
-            Last partition count to test.
-        n : int
-            Number of timing repetitions per count.
         """
 
     def remove_equal_con(self, arg: int, /) -> None:
@@ -2550,13 +2532,13 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
     def abs_switch_tol(self, arg: float, /) -> None: ...
 
     @property
-    def mesh_abort_flag(self) -> _tychopy.solvers.ConvergenceFlags:
+    def mesh_abort_status(self) -> _tychopy.solvers.SolveStatus:
         """
-        Solver convergence flag that aborts the mesh-refinement loop early (ConvergenceFlags, default ``DIVERGING``).
+        The mesh loop stops when a solve ends with a status at least this severe (SolveStatus, default kDiverging). The order is kOptimal, kAcceptable, kInterrupted, kIterationLimit, kWorkLimit, kTimeLimit, kStalled, kInfeasible, kDiverging, kNumericalError. An interrupted solve always stops the loop.
         """
 
-    @mesh_abort_flag.setter
-    def mesh_abort_flag(self, arg: _tychopy.solvers.ConvergenceFlags, /) -> None: ...
+    @mesh_abort_status.setter
+    def mesh_abort_status(self, arg: _tychopy.solvers.SolveStatus, /) -> None: ...
 
     @property
     def num_extra_segs(self) -> int:
@@ -3246,20 +3228,16 @@ class OptimalControlProblem(_tychopy.solvers.OptimizationProblemBase):
     def solve_only_first(self, arg: bool, /) -> None: ...
 
     @property
-    def mesh_abort_flag(self) -> _tychopy.solvers.ConvergenceFlags:
+    def mesh_abort_status(self) -> _tychopy.solvers.SolveStatus:
         """
-        Severity threshold at which the adaptive mesh-refinement loop aborts early.
-
-        The loop aborts as soon as the solver's convergence flag is at or above this
-        severity (the check is ``flag >= mesh_abort_flag``). The flag ordering is
-        ``CONVERGED < ACCEPTABLE < NOTCONVERGED < DIVERGING < SINGULAR_KKT``. Default
-        is ``DIVERGING`` (divergence or a persistently singular KKT system aborts);
-        set it to ``NOTCONVERGED`` to also abort when a mesh iteration fails to
-        converge.
+        The mesh loop stops when a solve ends with a status at least this severe
+        (SolveStatus, default kDiverging). The order is kOptimal, kAcceptable,
+        kInterrupted, kIterationLimit, kWorkLimit, kTimeLimit, kStalled, kInfeasible,
+        kDiverging, kNumericalError. An interrupted solve always stops the loop.
         """
 
-    @mesh_abort_flag.setter
-    def mesh_abort_flag(self, arg: _tychopy.solvers.ConvergenceFlags, /) -> None: ...
+    @mesh_abort_status.setter
+    def mesh_abort_status(self, arg: _tychopy.solvers.SolveStatus, /) -> None: ...
 
     def set_adaptive_mesh(self, adaptive_mesh: bool = True, apply_to_phases: bool = True) -> None:
         """
@@ -3785,7 +3763,7 @@ class InterpFunction:
         """
         Whether this VectorFunction is known to be linear.
 
-        A linear function has a constant Jacobian and zero Hessian.  InteriorPointSolver uses
+        A linear function has a constant Jacobian and zero Hessian.  The solvers use
         this flag to skip second-derivative computations for linear expressions.
         For type-erased ``GenericFunction`` objects this value is determined at
         construction time and cached; for concrete (statically-typed) functions
@@ -4003,7 +3981,7 @@ class InterpFunction:
 
         All four quantities are computed together, sharing internal buffers, which is
         more efficient than invoking them separately.  This is the entry point used
-        by InteriorPointSolver during second-order optimization.
+        by the solvers during second-order optimization.
 
         Parameters
         ----------
@@ -4144,7 +4122,7 @@ class InterpFunction_1:
         """
         Whether this VectorFunction is known to be linear.
 
-        A linear function has a constant Jacobian and zero Hessian.  InteriorPointSolver uses
+        A linear function has a constant Jacobian and zero Hessian.  The solvers use
         this flag to skip second-derivative computations for linear expressions.
         For type-erased ``GenericFunction`` objects this value is determined at
         construction time and cached; for concrete (statically-typed) functions
@@ -4362,7 +4340,7 @@ class InterpFunction_1:
 
         All four quantities are computed together, sharing internal buffers, which is
         more efficient than invoking them separately.  This is the entry point used
-        by InteriorPointSolver during second-order optimization.
+        by the solvers during second-order optimization.
 
         Parameters
         ----------
@@ -4517,7 +4495,7 @@ class InterpFunction_3:
         """
         Whether this VectorFunction is known to be linear.
 
-        A linear function has a constant Jacobian and zero Hessian.  InteriorPointSolver uses
+        A linear function has a constant Jacobian and zero Hessian.  The solvers use
         this flag to skip second-derivative computations for linear expressions.
         For type-erased ``GenericFunction`` objects this value is determined at
         construction time and cached; for concrete (statically-typed) functions
@@ -4735,7 +4713,7 @@ class InterpFunction_3:
 
         All four quantities are computed together, sharing internal buffers, which is
         more efficient than invoking them separately.  This is the entry point used
-        by InteriorPointSolver during second-order optimization.
+        by the solvers during second-order optimization.
 
         Parameters
         ----------
@@ -4876,7 +4854,7 @@ class InterpFunction_6:
         """
         Whether this VectorFunction is known to be linear.
 
-        A linear function has a constant Jacobian and zero Hessian.  InteriorPointSolver uses
+        A linear function has a constant Jacobian and zero Hessian.  The solvers use
         this flag to skip second-derivative computations for linear expressions.
         For type-erased ``GenericFunction`` objects this value is determined at
         construction time and cached; for concrete (statically-typed) functions
@@ -5094,7 +5072,7 @@ class InterpFunction_6:
 
         All four quantities are computed together, sharing internal buffers, which is
         more efficient than invoking them separately.  This is the entry point used
-        by InteriorPointSolver during second-order optimization.
+        by the solvers during second-order optimization.
 
         Parameters
         ----------
@@ -5322,7 +5300,7 @@ class ODEArguments(_tychopy.vector_functions.Arguments):
         """
         Whether this VectorFunction is known to be linear.
 
-        A linear function has a constant Jacobian and zero Hessian.  InteriorPointSolver uses
+        A linear function has a constant Jacobian and zero Hessian.  The solvers use
         this flag to skip second-derivative computations for linear expressions.
         For type-erased ``GenericFunction`` objects this value is determined at
         construction time and cached; for concrete (statically-typed) functions
@@ -5520,7 +5498,7 @@ class ODEArguments(_tychopy.vector_functions.Arguments):
 
         All four quantities are computed together, sharing internal buffers, which is
         more efficient than invoking them separately.  This is the entry point used
-        by InteriorPointSolver during second-order optimization.
+        by the solvers during second-order optimization.
 
         Parameters
         ----------

@@ -71,12 +71,12 @@ ABS_ALLOWLIST=(
     # packs — hven's copy (this is where the definition now lives; the
     # psiopt/ copy of the same overload is on the frozen tree this script no
     # longer scans).
-    "dep/hven/include/hven/detail/interior/typedefs/super_scalar_traits.h:131"
+    "dep/hven/include/hven/detail/core/super_scalar_traits.h:120"
     # VectorFunction `abs(f)` expression-operator definition (builds a CwiseAbs node).
     "include/tycho/detail/vf/operators/math_overloads.h:199"
     # nanobind docstring raw string literal ("...(``abs(self)``)."), not code;
     # not caught by the `//`-comment filter above since it isn't `//`-prefixed.
-    "src/bindings/vf/dense_function_base_bind.h:913"
+    "src/bindings/vf/dense_function_base_bind.h:915"
 )
 
 # pow() — no expression-operator `pow(...)` *definition* exists in

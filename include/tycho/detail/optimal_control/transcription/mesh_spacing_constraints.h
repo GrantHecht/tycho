@@ -17,7 +17,7 @@
 #include "tycho/detail/optimal_control/transcription/lgl_coeffs.h"
 #include "tycho/detail/vf/core/vector_function.h"
 #include "tycho/detail/vf/type_erasure/gf_type_erasure.h"
-#include <hven/solver_interface_adapter.h>
+#include <hven/model/solver_interface_adapter.h>
 
 namespace tycho::oc {
 
@@ -311,10 +311,11 @@ template <int CSC> struct LGLMeshSpacing : VectorFunction<LGLMeshSpacing<CSC>, C
 
 // Both mesh-spacing constraints are plain function objects, so a conversion to
 // a solver constraint stores the constraint itself — one erasure, one virtual
-// dispatch per solver call. The registrations sit beside the definitions
-// because that is the only placement no translation unit can miss; see
-// hven/solver_interface_adapter.h for the contract.
-namespace hven::solvers {
+// dispatch per solver call. The registrations sit beside the definitions so
+// that every translation unit that names the types sees them, and they run
+// DirectVFAdapter's two compile-time checks; see
+// hven/model/solver_interface_adapter.h for the contract.
+namespace hven {
 
 template <>
 struct SolverInterfaceAdapter<tycho::oc::SingleMeshSpacing>
@@ -324,4 +325,4 @@ template <int CSC>
 struct SolverInterfaceAdapter<tycho::oc::LGLMeshSpacing<CSC>>
     : ::tycho::solvers::DirectVFAdapter<tycho::oc::LGLMeshSpacing<CSC>> {};
 
-} // namespace hven::solvers
+} // namespace hven

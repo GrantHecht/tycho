@@ -223,7 +223,7 @@ The most commonly overridden CMake variables:
 | `BUILD_CPP_EXAMPLES`          | `ON` to build C++ examples under `examples/cpp_examples/`.                |
 | `BUILD_CPP_TESTS`             | `ON` to build C++ unit tests (Google Test via FetchContent).              |
 | `BUILD_CPP_BENCHMARKS`        | `ON` to build benchmarks (Google Benchmark via FetchContent).             |
-| `TYCHO_FP_MODE`               | Floating-point mode: `STRICT`, `SAFER_FAST` (default), or `FAST`.         |
+| `TYCHO_FP_MODE`               | Floating-point mode: `STRICT` or `SAFER_FAST` (default).                  |
 | `TYCHO_HEAVY_COMPILE_JOBS`    | Override the auto-detected heavy-TU job-pool depth (default: 1 per 10 GB).|
 
 Pass with `-D`, e.g.

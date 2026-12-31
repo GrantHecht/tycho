@@ -1,5 +1,5 @@
 ///////////////////////////////////////////////////////////////////////////////
-// InteriorPointSolver solver benchmarks — end-to-end convergence
+// IpmSolver solver benchmarks — end-to-end convergence
 ///////////////////////////////////////////////////////////////////////////////
 
 #include "../bench_phases.h"
@@ -7,7 +7,7 @@
 #include <tycho/solvers.h>
 
 ///////////////////////////////////////////////////////////////////////////////
-// InteriorPointSolver solve_optimize benchmarks
+// IpmSolver solve_optimize benchmarks
 // Each iteration constructs a fresh phase (solver modifies internal state)
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -15,13 +15,15 @@ static void BM_InteriorPointSolver_Brach_16seg(benchmark::State &state) {
     bool first = true;
     for (auto _ : state) {
         auto phase = make_brach_phase(16);
-        tycho::solvers::InteriorPointSolver ipm;
-        ipm.set_print_level(3);
-        auto status = phase->solve(&ipm, {.presolve = true}).flag_;
+        tycho::solvers::IpmSolver ipm;
+        ipm.options().common.verbosity = hven::Verbosity::kSilent;
+        auto result = phase->solve(&ipm, {.presolve = true});
+        auto status = result.status_;
+        state.counters["iterations"] = result.iterations();
         benchmark::DoNotOptimize(status);
         if (first) {
-            if (status > tycho::ConvergenceFlags::ACCEPTABLE) {
-                state.SkipWithError("InteriorPointSolver did not converge (16seg)");
+            if (!tycho::solvers::stage_succeeded(status)) {
+                state.SkipWithError("IpmSolver did not converge (16seg)");
             }
             first = false;
         }
@@ -33,13 +35,15 @@ static void BM_InteriorPointSolver_Brach_32seg(benchmark::State &state) {
     bool first = true;
     for (auto _ : state) {
         auto phase = make_brach_phase(32);
-        tycho::solvers::InteriorPointSolver ipm;
-        ipm.set_print_level(3);
-        auto status = phase->solve(&ipm, {.presolve = true}).flag_;
+        tycho::solvers::IpmSolver ipm;
+        ipm.options().common.verbosity = hven::Verbosity::kSilent;
+        auto result = phase->solve(&ipm, {.presolve = true});
+        auto status = result.status_;
+        state.counters["iterations"] = result.iterations();
         benchmark::DoNotOptimize(status);
         if (first) {
-            if (status > tycho::ConvergenceFlags::ACCEPTABLE) {
-                state.SkipWithError("InteriorPointSolver did not converge (32seg)");
+            if (!tycho::solvers::stage_succeeded(status)) {
+                state.SkipWithError("IpmSolver did not converge (32seg)");
             }
             first = false;
         }
@@ -48,7 +52,7 @@ static void BM_InteriorPointSolver_Brach_32seg(benchmark::State &state) {
 BENCHMARK(BM_InteriorPointSolver_Brach_32seg)->Unit(benchmark::kMillisecond);
 
 ///////////////////////////////////////////////////////////////////////////////
-// Larger-scale InteriorPointSolver benchmarks (PolarLT — 4 states, 2 controls)
+// Larger-scale IpmSolver benchmarks (PolarLT — 4 states, 2 controls)
 // These exercise the solver at a more realistic scale where fixed overheads
 // (MT-METIS init, Accelerate cold-start) are amortized.
 ///////////////////////////////////////////////////////////////////////////////
@@ -57,13 +61,15 @@ static void BM_InteriorPointSolver_PolarLT_128seg(benchmark::State &state) {
     bool first = true;
     for (auto _ : state) {
         auto phase = make_polar_lt_phase(128);
-        tycho::solvers::InteriorPointSolver ipm;
-        ipm.set_print_level(3);
-        auto status = phase->solve(&ipm, {.presolve = true}).flag_;
+        tycho::solvers::IpmSolver ipm;
+        ipm.options().common.verbosity = hven::Verbosity::kSilent;
+        auto result = phase->solve(&ipm, {.presolve = true});
+        auto status = result.status_;
+        state.counters["iterations"] = result.iterations();
         benchmark::DoNotOptimize(status);
         if (first) {
-            if (status > tycho::ConvergenceFlags::ACCEPTABLE) {
-                state.SkipWithError("InteriorPointSolver did not converge (PolarLT 128seg)");
+            if (!tycho::solvers::stage_succeeded(status)) {
+                state.SkipWithError("IpmSolver did not converge (PolarLT 128seg)");
             }
             first = false;
         }
@@ -75,13 +81,15 @@ static void BM_InteriorPointSolver_PolarLT_256seg(benchmark::State &state) {
     bool first = true;
     for (auto _ : state) {
         auto phase = make_polar_lt_phase(256);
-        tycho::solvers::InteriorPointSolver ipm;
-        ipm.set_print_level(3);
-        auto status = phase->solve(&ipm, {.presolve = true}).flag_;
+        tycho::solvers::IpmSolver ipm;
+        ipm.options().common.verbosity = hven::Verbosity::kSilent;
+        auto result = phase->solve(&ipm, {.presolve = true});
+        auto status = result.status_;
+        state.counters["iterations"] = result.iterations();
         benchmark::DoNotOptimize(status);
         if (first) {
-            if (status > tycho::ConvergenceFlags::ACCEPTABLE) {
-                state.SkipWithError("InteriorPointSolver did not converge (PolarLT 256seg)");
+            if (!tycho::solvers::stage_succeeded(status)) {
+                state.SkipWithError("IpmSolver did not converge (PolarLT 256seg)");
             }
             first = false;
         }
@@ -99,14 +107,16 @@ static void BM_InteriorPointSolver_Brach_32seg_MTMetis(benchmark::State &state) 
     bool first = true;
     for (auto _ : state) {
         auto phase = make_brach_phase(32);
-        tycho::solvers::InteriorPointSolver ipm;
-        ipm.set_print_level(3);
-        ipm.set_qp_ordering_mode(InteriorPointSolver::QPOrderingModes::PARMETIS);
-        auto status = phase->solve(&ipm, {.presolve = true}).flag_;
+        tycho::solvers::IpmSolver ipm;
+        ipm.options().common.verbosity = hven::Verbosity::kSilent;
+        ipm.options().linear.ordering = hven::IpmOrdering::kParallelNestedDissection;
+        auto result = phase->solve(&ipm, {.presolve = true});
+        auto status = result.status_;
+        state.counters["iterations"] = result.iterations();
         benchmark::DoNotOptimize(status);
         if (first) {
-            if (status > tycho::ConvergenceFlags::ACCEPTABLE) {
-                state.SkipWithError("InteriorPointSolver did not converge (32seg MTMetis)");
+            if (!tycho::solvers::stage_succeeded(status)) {
+                state.SkipWithError("IpmSolver did not converge (32seg MTMetis)");
             }
             first = false;
         }
@@ -118,15 +128,16 @@ static void BM_InteriorPointSolver_PolarLT_128seg_MTMetis(benchmark::State &stat
     bool first = true;
     for (auto _ : state) {
         auto phase = make_polar_lt_phase(128);
-        tycho::solvers::InteriorPointSolver ipm;
-        ipm.set_print_level(3);
-        ipm.set_qp_ordering_mode(InteriorPointSolver::QPOrderingModes::PARMETIS);
-        auto status = phase->solve(&ipm, {.presolve = true}).flag_;
+        tycho::solvers::IpmSolver ipm;
+        ipm.options().common.verbosity = hven::Verbosity::kSilent;
+        ipm.options().linear.ordering = hven::IpmOrdering::kParallelNestedDissection;
+        auto result = phase->solve(&ipm, {.presolve = true});
+        auto status = result.status_;
+        state.counters["iterations"] = result.iterations();
         benchmark::DoNotOptimize(status);
         if (first) {
-            if (status > tycho::ConvergenceFlags::ACCEPTABLE) {
-                state.SkipWithError(
-                    "InteriorPointSolver did not converge (PolarLT 128seg MTMetis)");
+            if (!tycho::solvers::stage_succeeded(status)) {
+                state.SkipWithError("IpmSolver did not converge (PolarLT 128seg MTMetis)");
             }
             first = false;
         }
@@ -145,13 +156,15 @@ static void BM_InteriorPointSolver_BettsLT_32seg(benchmark::State &state) {
     bool first = true;
     for (auto _ : state) {
         auto phase = make_betts_lt_phase(32, TranscriptionModes::LGL3, false);
-        tycho::solvers::InteriorPointSolver ipm;
-        ipm.set_print_level(3);
-        auto status = phase->solve(&ipm, {.presolve = true}).flag_;
+        tycho::solvers::IpmSolver ipm;
+        ipm.options().common.verbosity = hven::Verbosity::kSilent;
+        auto result = phase->solve(&ipm, {.presolve = true});
+        auto status = result.status_;
+        state.counters["iterations"] = result.iterations();
         benchmark::DoNotOptimize(status);
         if (first) {
-            if (status > tycho::ConvergenceFlags::ACCEPTABLE) {
-                state.SkipWithError("InteriorPointSolver did not converge (BettsLT 32seg)");
+            if (!tycho::solvers::stage_succeeded(status)) {
+                state.SkipWithError("IpmSolver did not converge (BettsLT 32seg)");
             }
             first = false;
         }
@@ -163,13 +176,15 @@ static void BM_InteriorPointSolver_BettsLT_64seg(benchmark::State &state) {
     bool first = true;
     for (auto _ : state) {
         auto phase = make_betts_lt_phase(64, TranscriptionModes::LGL3, false);
-        tycho::solvers::InteriorPointSolver ipm;
-        ipm.set_print_level(3);
-        auto status = phase->solve(&ipm, {.presolve = true}).flag_;
+        tycho::solvers::IpmSolver ipm;
+        ipm.options().common.verbosity = hven::Verbosity::kSilent;
+        auto result = phase->solve(&ipm, {.presolve = true});
+        auto status = result.status_;
+        state.counters["iterations"] = result.iterations();
         benchmark::DoNotOptimize(status);
         if (first) {
-            if (status > tycho::ConvergenceFlags::ACCEPTABLE) {
-                state.SkipWithError("InteriorPointSolver did not converge (BettsLT 64seg)");
+            if (!tycho::solvers::stage_succeeded(status)) {
+                state.SkipWithError("IpmSolver did not converge (BettsLT 64seg)");
             }
             first = false;
         }
@@ -181,13 +196,15 @@ static void BM_InteriorPointSolver_BettsLT_MeshRefine(benchmark::State &state) {
     bool first = true;
     for (auto _ : state) {
         auto phase = make_betts_lt_phase(16, TranscriptionModes::LGL5, true);
-        tycho::solvers::InteriorPointSolver ipm;
-        ipm.set_print_level(3);
-        auto status = phase->solve(&ipm, {.presolve = true}).flag_;
+        tycho::solvers::IpmSolver ipm;
+        ipm.options().common.verbosity = hven::Verbosity::kSilent;
+        auto result = phase->solve(&ipm, {.presolve = true});
+        auto status = result.status_;
+        state.counters["iterations"] = result.iterations();
         benchmark::DoNotOptimize(status);
         if (first) {
-            if (status > tycho::ConvergenceFlags::ACCEPTABLE) {
-                state.SkipWithError("InteriorPointSolver did not converge (BettsLT MeshRefine)");
+            if (!tycho::solvers::stage_succeeded(status)) {
+                state.SkipWithError("IpmSolver did not converge (BettsLT MeshRefine)");
             }
             first = false;
         }

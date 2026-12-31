@@ -193,15 +193,15 @@ resources and are set independently. Set the latter on the engine you pass to
 from tychopy import solvers as slv
 
 phase.set_num_partitions(4)
-ipm = slv.IPM(qp_threads=2)
+ipm = slv.IPM({"common.threads": 2})
 phase.solve(ipm)
 ```
 :::
 :::{tab-item} C++
 ```cpp
 phase.set_num_partitions(4);
-InteriorPointSolver ipm;
-ipm.set_qp_threads(2);
+IpmSolver ipm;
+ipm.options().common.threads = 2;
 phase.solve(ipm);
 ```
 :::
@@ -270,7 +270,7 @@ auto trajs = integ.integrate_dense_parallel(x0s, tfs, utils::get_num_threads());
 // Build and solve the phase — the engine uses the same global pool
 auto phase = ode.phase(TranscriptionModes::LGL3, trajs[best_idx], 50);
 phase.set_num_partitions(utils::get_num_threads());
-InteriorPointSolver ipm;
+IpmSolver ipm;
 phase.solve(ipm);
 ```
 :::

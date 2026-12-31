@@ -91,12 +91,16 @@ int main() {
 
     phase.add_delta_time_objective(1.0);
 
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_tols(1.0e-9, 1.0e-9, 1.0e-9, 1.0e-9);
+    tycho::solvers::IpmSolver ipm;
+    // Tycho's tight limit on constraint violations makes this problem slow with the
+    // usual starting barrier of 0.1; a smaller one avoids that.
+    ipm.options().barrier_initial = 1.0e-3;
+    ipm.options().common.optimality_tol = 1.0e-9;
+    ipm.options().common.feasibility_tol = 1.0e-9;
 
-    const auto flag = phase.solve(ipm).flag_;
+    const auto flag = phase.solve(ipm).status_;
 
-    if (flag > tycho::ConvergenceFlags::ACCEPTABLE) {
+    if (!tycho::solvers::stage_succeeded(flag)) {
         std::cerr << "BikeObstacle (builder): FAILED (status " << static_cast<int>(flag) << ")\n";
         return EXIT_FAILURE;
     }

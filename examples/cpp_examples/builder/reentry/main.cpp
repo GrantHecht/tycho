@@ -152,22 +152,21 @@ int main() {
     phase.add_delta_var_objective("theta", -1.0);
 
     phase.set_num_partitions(8);
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_soe_ls_mode("L1");
-    ipm.set_opt_ls_mode("L1");
-    ipm.set_print_level(1);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().advanced.solve_line_search_mode = hven::IpmLineSearchMode::kL1;
+    ipm.options().common.verbosity = hven::Verbosity::kSummary;
 
     std::cout << "Reentry: solve (unconstrained)...\n" << std::flush;
-    auto flag1 = phase.solve(ipm, {.presolve = true}).flag_;
-    if (flag1 > tycho::ConvergenceFlags::ACCEPTABLE) {
+    auto flag1 = phase.solve(ipm, {.presolve = true}).status_;
+    if (!tycho::solvers::stage_succeeded(flag1)) {
         std::cerr << "Reentry (builder): initial solve FAILED\n";
         return EXIT_FAILURE;
     }
 
     std::cout << "Reentry: refining to 300 segments...\n" << std::flush;
     phase.refine_traj_manual(300);
-    auto flag2 = phase.solve(ipm).flag_;
-    if (flag2 > tycho::ConvergenceFlags::ACCEPTABLE) {
+    auto flag2 = phase.solve(ipm).status_;
+    if (!tycho::solvers::stage_succeeded(flag2)) {
         std::cerr << "Reentry (builder): refined optimize FAILED\n";
         return EXIT_FAILURE;
     }
@@ -177,7 +176,7 @@ int main() {
     std::cout << "Reentry: re-solving with heating rate constraint...\n" << std::flush;
     phase.add_upper_func_bound(PhaseRegionFlags::Path, GenericFunction<-1, 1>(qfunc()),
                                {"h", "v", "alpha"}, Qlimit, 1.0 / Qlimit);
-    auto flag3 = phase.solve(ipm).flag_;
+    auto flag3 = phase.solve(ipm).status_;
 
     auto traj2 = phase.return_traj();
     const double crossrange1 = traj1.back()[1] * 180.0 / M_PI;
@@ -191,7 +190,7 @@ int main() {
     std::cout << "Reentry (builder): cross-range (Q limited)  = " << crossrange2
               << " deg, tf = " << final_time2 << " s\n";
 
-    if (flag3 > tycho::ConvergenceFlags::ACCEPTABLE || crossrange2 <= 0.0) {
+    if (!tycho::solvers::stage_succeeded(flag3) || crossrange2 <= 0.0) {
         std::cerr << "Reentry (builder): FAILED\n";
         return EXIT_FAILURE;
     }

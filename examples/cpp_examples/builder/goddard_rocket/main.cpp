@@ -138,7 +138,7 @@ int main() {
     phase3.add_value_objective(PhaseRegionFlags::Back, "h", -1.0);
 
     // Mirror the Python example: enable auto-scaling per phase + at the OCP
-    // level so InteriorPointSolver runs with conditioned KKT regardless of how the
+    // level so IpmSolver runs with conditioned KKT regardless of how the
     // problem was non-dimensionalized. Without this the unscaled solve is
     // sensitive to multi-threaded floating-point ordering and can flake.
     auto units = ode.make_units({{"h", 1.0}, {"v", 1.0}, {"m", 1.0}, {"t", 1.0}});
@@ -164,9 +164,8 @@ int main() {
 
     std::cout << "Solving multi-phase Goddard rocket ...\n" << std::flush;
 
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_opt_ls_mode("L1");
-    ipm.set_print_level(1);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSummary;
 
     // This multi-phase formulation confines the throttle to a bang-bang /
     // singular arc via phase2's path constraint, so an SQP polish stage
@@ -174,13 +173,13 @@ int main() {
     tycho::solvers::SqpSolver sqp;
     // Pinned tighter than the main stage's achieved residual, so the polish
     // must actually improve it.
-    sqp.options().kkt_tol = 1.0e-9;
+    sqp.options().common.optimality_tol = 1.0e-9;
     tycho::solvers::EngineRef polish_ref = &sqp;
     const auto result = ocp.solve(ipm, {.polish = &polish_ref});
     const auto status =
-        result.stages_.front().flag_; // the IPM main stage; polish is reporting-only
+        result.stages_.front().status_; // the IPM main stage; polish is reporting-only
 
-    if (status > tycho::ConvergenceFlags::ACCEPTABLE) {
+    if (!tycho::solvers::stage_succeeded(status)) {
         std::cerr << "GoddardRocket (builder): FAILED (status " << static_cast<int>(status)
                   << ")\n";
         return 1;

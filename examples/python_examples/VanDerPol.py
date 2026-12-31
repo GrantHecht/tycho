@@ -63,11 +63,15 @@ if __name__ == "__main__":
 
     phase.add_integral_objective(Args(3).squared_norm(), [0, 1, 3])
     phase.add_boundary_value("Back", [0, 1, 2], [0.0, 0.0, tf])
-    ipm = solvs.IPM()
-    ipm.print_level = 0
+    ipm = solvs.IPM(
+        {
+            "common.optimality_tol": 1.0e-8,
+            "termination.complementarity_tol": 1.0e-6,
+            "common.feasibility_tol": 1.0e-8,
+            "common.threads": 8,
+        }
+    )
     phase.set_num_partitions(8)
-    ipm.qp_threads = 8
-    ipm.set_tols(1.0e-8, 1.0e-8, 1.0e-8)
 
     phase.solve(ipm)
     Traj = phase.return_traj()

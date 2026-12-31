@@ -63,9 +63,11 @@ TEST_F(BuilderAPITest, BrachistochroneConverges) {
     phase.add_delta_time_objective(1.0);
 
     // Solve
-    tycho::solvers::InteriorPointSolver ipm;
-    auto status = phase.solve(&ipm, {.presolve = true}).flag_;
-    EXPECT_LE(status, tycho::ConvergenceFlags::ACCEPTABLE);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSilent;
+    ipm.options().common.threads = 1;
+    auto status = phase.solve(&ipm, {.presolve = true}).status_;
+    EXPECT_TRUE(tycho::solvers::stage_succeeded(status));
 
     // Check optimal time
     auto result = phase.return_traj();
@@ -159,9 +161,11 @@ TEST_F(BuilderAPITest, BrachistochroneMixedAPI) {
     // Minimize final time
     phase.add_delta_time_objective(1.0);
 
-    tycho::solvers::InteriorPointSolver ipm;
-    auto status = phase.solve(&ipm, {.presolve = true}).flag_;
-    EXPECT_LE(status, tycho::ConvergenceFlags::ACCEPTABLE);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSilent;
+    ipm.options().common.threads = 1;
+    auto status = phase.solve(&ipm, {.presolve = true}).status_;
+    EXPECT_TRUE(tycho::solvers::stage_succeeded(status));
 
     auto result = phase.return_traj();
     double tf = result.back()[3];
@@ -294,7 +298,9 @@ TEST_F(BuilderAPITest, OCPIndexBasedLinkConstraint) {
 
 TEST_F(BuilderAPITest, OCPSolveThrowsWithNoPhases) {
     OptimalControlProblem ocp;
-    tycho::solvers::InteriorPointSolver ipm;
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSilent;
+    ipm.options().common.threads = 1;
     EXPECT_THROW(ocp.solve(&ipm), std::invalid_argument);
     EXPECT_THROW(ocp.solve(&ipm, {.mode = tycho::solvers::Mode::Feasible}), std::invalid_argument);
     EXPECT_THROW(ocp.solve(&ipm, {.presolve = true}), std::invalid_argument);

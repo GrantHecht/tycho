@@ -89,11 +89,12 @@ TEST_F(SubVariablesPhaseTest, AddValueLockPinsInitialState) {
     phase.add_integral_objective(GenericFunction<-1, 1>(Arguments<2>().squared_norm()),
                                  {"u1", "u2"});
 
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_print_level(3);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSilent;
+    ipm.options().common.threads = 1;
 
-    auto status = phase.solve(&ipm, {.presolve = true}).flag_;
-    ASSERT_LE(status, tycho::ConvergenceFlags::ACCEPTABLE)
+    auto status = phase.solve(&ipm, {.presolve = true}).status_;
+    ASSERT_TRUE(tycho::solvers::stage_succeeded(status))
         << "Phase with add_value_lock did not converge";
 
     auto result = phase.return_traj();
@@ -137,10 +138,11 @@ TEST_F(SubVariablesPhaseTest, NamedOverloadLocksFrontState) {
     phase.add_integral_objective(GenericFunction<-1, 1>(Arguments<2>().squared_norm()),
                                  {"u1", "u2"});
 
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_print_level(3);
-    auto status = phase.solve(&ipm, {.presolve = true}).flag_;
-    ASSERT_LE(status, tycho::ConvergenceFlags::ACCEPTABLE);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSilent;
+    ipm.options().common.threads = 1;
+    auto status = phase.solve(&ipm, {.presolve = true}).status_;
+    ASSERT_TRUE(tycho::solvers::stage_succeeded(status));
 
     auto result = phase.return_traj();
     EXPECT_NEAR(result.front()[0], locked_x0, 1e-8);

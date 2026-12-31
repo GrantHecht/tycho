@@ -18,37 +18,26 @@ import inspect
 import _tychopy as _tychopy
 from _tychopy.solvers import *
 
-AlgorithmModes = _tychopy.solvers.AlgorithmModes
-BarrierModes = _tychopy.solvers.BarrierModes
-ConvergenceFlags = _tychopy.solvers.ConvergenceFlags
-InteriorPointSolver = _tychopy.solvers.InteriorPointSolver
-Jet = _tychopy.solvers.Jet
-LineSearchModes = _tychopy.solvers.LineSearchModes
-OptimizationProblem = _tychopy.solvers.OptimizationProblem
-OptimizationProblemBase = _tychopy.solvers.OptimizationProblemBase
-PDStepStrategies = _tychopy.solvers.PDStepStrategies
-QPOrderingModes = _tychopy.solvers.QPOrderingModes
-QPPivotModes = _tychopy.solvers.QPPivotModes
-
-# The solve() surface: Mode, the warm-start currency and its result types,
-# and the engine handle classes.
+IpmSolver = _tychopy.solvers.IpmSolver
+SqpSolver = _tychopy.solvers.SqpSolver
+IpoptSolver = _tychopy.solvers.IpoptSolver
+EngineOptions = _tychopy.solvers.EngineOptions
+SolveStatus = _tychopy.solvers.SolveStatus
+StopReason = _tychopy.solvers.StopReason
 Mode = _tychopy.solvers.Mode
-DeclarationKey = _tychopy.solvers.DeclarationKey
+WarmStart = _tychopy.solvers.WarmStart
 WarmExtension = _tychopy.solvers.WarmExtension
-WarmStartData = _tychopy.solvers.WarmStartData
+DeclarationKey = _tychopy.solvers.DeclarationKey
 StageResult = _tychopy.solvers.StageResult
 PhaseResult = _tychopy.solvers.PhaseResult
 SolveResult = _tychopy.solvers.SolveResult
-SqpSolver = _tychopy.solvers.SqpSolver
-IpoptSolver = _tychopy.solvers.IpoptSolver
-StartLevel = _tychopy.solvers.StartLevel
-QpMode = _tychopy.solvers.QpMode
-SsnSigmaRule = _tychopy.solvers.SsnSigmaRule
-SsnHintRule = _tychopy.solvers.SsnHintRule
-SsnInfeasibilityRule = _tychopy.solvers.SsnInfeasibilityRule
+Jet = _tychopy.solvers.Jet
+OptimizationProblem = _tychopy.solvers.OptimizationProblem
+OptimizationProblemBase = _tychopy.solvers.OptimizationProblemBase
+ipopt_available = _tychopy.solvers.ipopt_available
 
 # Short aliases.
-IPM = InteriorPointSolver
+IPM = IpmSolver
 SQP = SqpSolver
 
 if __name__ == "__main__":

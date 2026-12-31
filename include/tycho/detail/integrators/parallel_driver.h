@@ -23,6 +23,8 @@
 #include <variant>
 #include <vector>
 
+#include <hven/core/errors.h>
+
 namespace tycho::integrators {
 
 /// SIMD batch integration driver.
@@ -357,7 +359,7 @@ template <IVPAlg Alg, class DODE> class ParallelDriver {
             for (int i = 0; i < ntrajs; ++i) {
                 if (continueloops[i] &&
                     static_cast<long long>(nacc[i]) + nrej[i] >= cfg.max_steps) {
-                    throw std::runtime_error(
+                    throw hven::EvaluationError(
                         "ParallelDriver: trajectory " + std::to_string(i) +
                         " exceeded max_steps (" + std::to_string(cfg.max_steps) +
                         ") before reaching tf; the adaptive controller for this lane may "
@@ -401,7 +403,7 @@ template <IVPAlg Alg, class DODE> class ParallelDriver {
                 // underflow (the final clamped step above sets continueloops[i] =
                 // false).
                 if (continueloops[i] && tnext == xis[i][ode.t_var()]) {
-                    throw std::runtime_error(
+                    throw hven::EvaluationError(
                         "ParallelDriver: step size underflowed to zero on trajectory " +
                         std::to_string(i) +
                         " (tnext rounds back to t — no progress possible). Either |t| is too large "
@@ -513,7 +515,7 @@ template <IVPAlg Alg, class DODE> class ParallelDriver {
                             // OrdinaryDiffEq (EEst == NaN fails EEst <= 1 -> reject)
                             // and the scalar AdaptiveDriver: an over-large step
                             // into a stiff/near-singular region can resolve at
-                            // smaller h, so a multiple-shooting / InteriorPointSolver iterate
+                            // smaller h, so a multiple-shooting iterate of the solver
                             // recovers instead of aborting the whole batch. The
                             // controller cannot derive a growth factor from a
                             // non-finite EEst, so shrink by kNonfiniteStepShrink;

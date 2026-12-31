@@ -5,6 +5,9 @@
 #include "tycho/detail/solvers_vf/transcription_declaration.h"
 
 #include <cstdint>
+#include <iostream>
+
+#include "tycho/detail/solvers_vf/transcribed_problem.h"
 
 namespace tycho::solvers {
 
@@ -17,8 +20,8 @@ namespace {
 /// that product before this function ever sees the result.
 /// @throws std::invalid_argument if either dimension is negative.
 std::int64_t claimed_rows(const ConstraintFunction &piece) {
-    const std::int64_t output_rows = piece.function_.output_rows();
-    const std::int64_t applications = piece.index_data_.num_appl();
+    const std::int64_t output_rows = piece.function.output_rows();
+    const std::int64_t applications = piece.index_data.num_appl();
     if (output_rows < 0 || applications < 0) {
         throw std::invalid_argument(fmt::format(
             "TranscriptionDeclaration: an equality piece reports {0} output rows over {1} "
@@ -28,11 +31,31 @@ std::int64_t claimed_rows(const ConstraintFunction &piece) {
     return output_rows * applications;
 }
 
+/// Prints one piece in the form the transcription's statistics report reads.
+template <class Piece> void print_piece_impl(const Piece &piece) {
+    using std::cout;
+    using std::endl;
+
+    cout << "Name: " << piece.function.name() << endl << endl;
+    cout << "Input  Rows:" << piece.function.input_rows() << endl << endl;
+    cout << "Output Rows:" << piece.function.output_rows() << endl << endl;
+    cout << "Thread Policy:" << static_cast<int>(piece.get_thread_mode()) << endl << endl;
+
+    cout << "v_index_: " << endl << piece.index_data.get_v_index() << endl << endl;
+    if (piece.index_data.cindex_init) {
+        cout << "c_index_: " << endl << piece.index_data.get_c_index() << endl << endl;
+    }
+}
+
 } // namespace
+
+void print_piece(const ObjectiveFunction &piece) { print_piece_impl(piece); }
+
+void print_piece(const ConstraintFunction &piece) { print_piece_impl(piece); }
 
 int TranscriptionDeclaration::equality_piece_rows() const {
     std::int64_t rows = 0;
-    for (const auto &piece : this->declaration_.equality_constraints_) {
+    for (const auto &piece : this->declaration_.equality_constraints) {
         rows += claimed_rows(piece);
     }
     if (rows < 0 || rows > static_cast<std::int64_t>(std::numeric_limits<int>::max())) {
@@ -44,19 +67,19 @@ int TranscriptionDeclaration::equality_piece_rows() const {
     return static_cast<int>(rows);
 }
 
-void TranscriptionDeclaration::lay(NonLinearProgram &host, int primal_vars, int equality_rows,
-                                   int inequality_rows) {
-    this->declaration_.primal_vars_ = primal_vars;
-    this->declaration_.equality_rows_ = equality_rows;
-    this->declaration_.inequality_rows_ = inequality_rows;
+std::shared_ptr<TranscribedProblem>
+TranscriptionDeclaration::lay(int primal_vars, int equality_rows, int inequality_rows) {
+    this->declaration_.primal_vars = primal_vars;
+    this->declaration_.equality_rows = equality_rows;
+    this->declaration_.inequality_rows = inequality_rows;
 
     // No internal fixing row exists yet at transcription time. The fixed-variable
     // treatment derives those from the bounds declared here, after the layout the
     // declaration asks for has run.
-    this->declaration_.fixing_rows_ = 0;
+    this->declaration_.fixing_rows = 0;
 
     // An accumulating integrand marks its pieces as sharing rows (see
-    // PhaseIndexer::add_accumulation, which clears unique_constraints_ on both
+    // PhaseIndexer::add_accumulation, which clears unique_constraints on both
     // the accumulator piece and the integrand piece it feeds), and only those
     // pieces' claimed row total can run past the declared equality-row count.
     // A transcription that declares no such piece has an equality piece sum
@@ -66,8 +89,8 @@ void TranscriptionDeclaration::lay(NonLinearProgram &host, int primal_vars, int 
     // against a drifting piece list for every transcription but the
     // accumulating-integrand one, instead of a tautology for all of them.
     bool shares_rows = false;
-    for (const auto &piece : this->declaration_.equality_constraints_) {
-        shares_rows = shares_rows || !piece.index_data_.unique_constraints_;
+    for (const auto &piece : this->declaration_.equality_constraints) {
+        shares_rows = shares_rows || !piece.index_data.unique_constraints;
     }
 
     if (shares_rows) {
@@ -82,12 +105,13 @@ void TranscriptionDeclaration::lay(NonLinearProgram &host, int primal_vars, int 
                 "what a declaration can state",
                 claimed, equality_rows));
         }
-        this->declaration_.equality_shared_row_overcount_ = static_cast<int>(overcount);
+        this->declaration_.equality_shared_row_overcount = static_cast<int>(overcount);
     } else {
-        this->declaration_.equality_shared_row_overcount_ = 0;
+        this->declaration_.equality_shared_row_overcount = 0;
     }
 
-    host.adopt_declaration(std::move(this->declaration_));
+    this->declaration_.validate();
+    return std::make_shared<TranscribedProblem>(std::move(this->declaration_));
 }
 
 } // namespace tycho::solvers

@@ -28,10 +28,10 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     target_compile_options(pch_bindings PRIVATE -Xclang -fno-pch-timestamp)
 endif()
 target_link_libraries(pch_bindings PRIVATE nanobind-static)
-# hven publishes HVEN_DEFAULT_QP_THREADS as a PUBLIC compile definition because
-# two of its public headers read it, so a target that compiles hven headers has
-# to LINK hven, not merely receive its include directory. Build-tree only, like
-# every other link to hven here.
+# hven publishes HVEN_DEFAULT_IPM_THREADS as a PUBLIC compile definition because
+# its public header ipm_options.h reads it, so a target that compiles hven
+# headers has to LINK hven, not merely receive its include directory. Build-tree
+# only, like every other link to hven here.
 target_link_libraries(pch_bindings PRIVATE $<BUILD_INTERFACE:hven::hven>)
 
 #-------------------------------------------------------------------------------
@@ -94,7 +94,7 @@ nanobind_add_module(_tychopy
     # Solvers bindings
     solvers/tycho_solvers.cpp
     solvers/optimization_problem_base.cpp
-    solvers/interior_point_solver_bind.cpp
+    solvers/hven_options_bind.cpp
     solvers/optimization_problem_bind.cpp
     solvers/jet_bind.cpp
     solvers/solve_types_bind.cpp

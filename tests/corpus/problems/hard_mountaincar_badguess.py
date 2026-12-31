@@ -13,8 +13,12 @@ defaults per the corpus brief: ~124-131 iterations observed across runs on
 this toolchain -- see the determinism note below, this range itself
 reflects order-sensitivity, not measurement error). Solver setup (LGL3,
 128 segments, boundary values, path bounds with their scale factors,
-delta-time objective, ``opt_ls_mode="L1"``) is copied verbatim from the
-parent.
+delta-time objective) is copied verbatim from the parent; the parent's
+line-search setting (``opt_ls_mode``) is left out. The solver has
+``advanced.optimize_line_search_mode``,
+``advanced.max_line_search_backtracks`` and
+``advanced.inertia_correction_initial``, which the default configuration
+does not use.
 
 Perturbation: the brief calls for "a zero-control, stationary initial
 guess." The most literal reading -- park the car at its true initial
@@ -57,8 +61,8 @@ both stages), but the objective value at that point is NOT guaranteed
 byte-identical run to run. This is documented here rather than fought, per
 the brief's guidance for the (separately) noisy SimpleLowThrust parent.
 
-Deviation from parent: ``phase.optimizer.set_print_level(1)`` omitted
-(cosmetic; harness iteration instrument unaffected at print_level<2).
+Deviation from parent: the parent's ``common.verbosity`` setting is omitted
+(cosmetic).
 """
 
 import numpy as np
@@ -117,10 +121,3 @@ def build():
     phase.add_delta_time_objective(0.01)
 
     return phase
-
-
-def configure(engine):
-    """Problem-owned engine tuning (was baked into ``build()``'s
-    ``phase.optimizer`` before the engine was detached from the problem --
-    see tests/corpus/README.md for the contract)."""
-    engine.set_opt_ls_mode("L1")

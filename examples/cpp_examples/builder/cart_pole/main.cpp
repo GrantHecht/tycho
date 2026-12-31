@@ -78,12 +78,12 @@ int main() {
     }
 
     phase.set_num_partitions(8);
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_print_level(1);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSummary;
 
-    const auto flag = phase.solve(ipm).flag_;
+    const auto flag = phase.solve(ipm).status_;
 
-    if (flag > tycho::ConvergenceFlags::ACCEPTABLE) {
+    if (!tycho::solvers::stage_succeeded(flag)) {
         std::cerr << "CartPole (builder): FAILED (status " << static_cast<int>(flag) << ")\n";
         return EXIT_FAILURE;
     }

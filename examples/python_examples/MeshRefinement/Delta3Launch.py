@@ -451,11 +451,12 @@ if __name__ == "__main__":
         phase1, phase4, [0, 1, 2, 3, 4, 5, 7, 8, 9, 10], auto_scale="auto"
     )
 
-    ipm = solvs.IPM()
-    ipm.set_opt_ls_mode("L1")
-    ipm.set_soe_ls_mode("L1")
-    ipm.set_max_ls_iters(2)
-    ipm.set_print_level(2)
+    ipm = solvs.IPM(
+        {
+            "common.verbosity": "kWarnings",
+            "advanced.solve_line_search_mode": "kL1",
+        }
+    )
 
     ocp.solve(ipm, presolve=True)
 

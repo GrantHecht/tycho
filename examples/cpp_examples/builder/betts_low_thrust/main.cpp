@@ -205,10 +205,10 @@ int main() {
     phase.add_value_objective(PhaseRegionFlags::Back, "w", -1.0);
 
     phase.set_num_partitions(8);
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_qp_threads(8);
-    ipm.set_print_level(1);
-    ipm.set_econ_tol(1.0e-9);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.threads = 8;
+    ipm.options().common.verbosity = hven::Verbosity::kSummary;
+    ipm.options().common.feasibility_tol = 1.0e-9;
 
     phase.set_adaptive_mesh(true);
     phase.set_mesh_error_estimator(MeshErrorEstimators::INTEGRATOR);
@@ -218,11 +218,11 @@ int main() {
 
     // Optimal-mode solve; if it doesn't fully converge, fall back to a
     // Feasible-mode solve.
-    auto flag = phase.solve(ipm).flag_;
-    if (flag != tycho::ConvergenceFlags::CONVERGED) {
-        flag = phase.solve(ipm, {.mode = tycho::solvers::Mode::Feasible}).flag_;
+    auto flag = phase.solve(ipm).status_;
+    if (flag != hven::SolveStatus::kOptimal) {
+        flag = phase.solve(ipm, {.mode = tycho::solvers::Mode::Feasible}).status_;
     }
-    if (flag > tycho::ConvergenceFlags::ACCEPTABLE) {
+    if (!tycho::solvers::stage_succeeded(flag)) {
         std::cerr << "BettsLowThrust: FAILED (status " << static_cast<int>(flag) << ")\n";
         return EXIT_FAILURE;
     }

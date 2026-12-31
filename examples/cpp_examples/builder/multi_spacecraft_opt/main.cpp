@@ -203,27 +203,27 @@ static bool run_multi_spacecraft(const std::vector<std::vector<Eigen::VectorXd>>
                                             ScaleModes::AUTO);
     }
 
-    tycho::solvers::InteriorPointSolver ipm;
+    tycho::solvers::IpmSolver ipm;
+    // With the default search this problem needs far more iterations.
+    ipm.options() = hven::ipm_preset("classic");
     if (deterministic) {
         // One partition and one QP thread: with nothing reducing across
         // threads, the arithmetic is the same on every run.
         ocp.base().set_num_partitions(1);
-        ipm.set_qp_threads(1);
+        ipm.options().common.threads = 1;
     }
 
-    ipm.set_opt_ls_mode("L1");
-    ipm.set_delta_h(5.0e-8);
-    ipm.set_kkt_tol(1.0e-9);
-    ipm.set_bound_fraction(0.997);
-    ipm.set_print_level(1);
-    ipm.set_max_ls_iters(1);
+    ipm.options().common.optimality_tol = 1.0e-9;
+    ipm.options().termination.complementarity_tol = 1.0e-6;
+    ipm.options().fraction_to_boundary = 0.997;
+    ipm.options().common.verbosity = hven::Verbosity::kSummary;
 
     // For each angular spread, substitute new front states, re-transcribe
     // every 8 iterates to keep the problem well conditioned, then run a
     // Feasible-mode solve (first iterate only) followed by an Optimal-mode
     // solve, falling back to a Feasible presolve + Optimal pair if it
-    // reports NOTCONVERGED.
-    tycho::ConvergenceFlags flag = tycho::ConvergenceFlags::CONVERGED;
+    // fails.
+    hven::SolveStatus flag = hven::SolveStatus::kOptimal;
     Eigen::VectorXi front_idx = Eigen::VectorXi::LinSpaced(7, 0, 6);
     for (size_t j = 0; j < all_istates.size(); ++j) {
         const auto &istates = all_istates[j];
@@ -236,16 +236,16 @@ static bool run_multi_spacecraft(const std::vector<std::vector<Eigen::VectorXd>>
         }
 
         if (j == 0) {
-            auto solve_flag = ocp.solve(ipm, {.mode = tycho::solvers::Mode::Feasible}).flag_;
-            if (solve_flag > tycho::ConvergenceFlags::ACCEPTABLE) {
+            auto solve_flag = ocp.solve(ipm, {.mode = tycho::solvers::Mode::Feasible}).status_;
+            if (!tycho::solvers::stage_succeeded(solve_flag)) {
                 std::cerr << "  MultiSpacecraftOpt: initial solve FAILED at j=0\n";
                 return false;
             }
         }
 
-        flag = ocp.solve(ipm).flag_;
-        if (flag == tycho::ConvergenceFlags::NOTCONVERGED) {
-            flag = ocp.solve(ipm, {.presolve = true}).flag_;
+        flag = ocp.solve(ipm).status_;
+        if (!tycho::solvers::stage_succeeded(flag)) {
+            flag = ocp.solve(ipm, {.presolve = true}).status_;
         }
 
         auto link_params = ocp.base().return_link_params();
@@ -254,7 +254,7 @@ static bool run_multi_spacecraft(const std::vector<std::vector<Eigen::VectorXd>>
                   << rendezvous_time << " periods\n";
     }
 
-    if (flag > tycho::ConvergenceFlags::ACCEPTABLE) {
+    if (!tycho::solvers::stage_succeeded(flag)) {
         std::cerr << "  MultiSpacecraftOpt: final optimize status " << static_cast<int>(flag)
                   << "\n";
         return false;

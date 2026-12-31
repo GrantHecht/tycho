@@ -75,23 +75,22 @@ set(CLANG_MAX_INLINE_DEPTH 225)
 # Floating-point optimization policy.
 # STRICT: no fast-math relaxations
 # SAFER_FAST: all fast-math optimizations except finite-math-only
-# FAST: full fast-math
 set(_TYCHO_FP_MODE_DEFAULT "SAFER_FAST")
 
 set(TYCHO_FP_MODE "${_TYCHO_FP_MODE_DEFAULT}" CACHE STRING
-    "Floating-point optimization mode. Valid values: STRICT, SAFER_FAST, FAST."
+    "Floating-point optimization mode. Valid values: STRICT, SAFER_FAST."
 )
-set_property(CACHE TYCHO_FP_MODE PROPERTY STRINGS STRICT SAFER_FAST FAST)
+set_property(CACHE TYCHO_FP_MODE PROPERTY STRINGS STRICT SAFER_FAST)
 
 # Normalize to uppercase for comparison without FORCE-writing back to the cache,
 # so that ccmake / cmake-gui edits are not silently overwritten on re-configure.
 string(TOUPPER "${TYCHO_FP_MODE}" TYCHO_FP_MODE)
 
-set(_TYCHO_VALID_FP_MODES STRICT SAFER_FAST FAST)
+set(_TYCHO_VALID_FP_MODES STRICT SAFER_FAST)
 list(FIND _TYCHO_VALID_FP_MODES "${TYCHO_FP_MODE}" _TYCHO_FP_MODE_INDEX)
 if(_TYCHO_FP_MODE_INDEX EQUAL -1)
     message(FATAL_ERROR
-        "Invalid TYCHO_FP_MODE='${TYCHO_FP_MODE}'. Valid values: STRICT, SAFER_FAST, FAST."
+        "Invalid TYCHO_FP_MODE='${TYCHO_FP_MODE}'. Valid values: STRICT, SAFER_FAST."
     )
 endif()
 
@@ -290,8 +289,6 @@ add_definitions(-DEIGEN_INITIALIZE_MATRICES_BY_ZERO) ##NEVER EVER GET RID OF THI
 add_definitions(-DEIGEN_DONT_PARALLELIZE) ##NEVER EVER GET RID OF THIS EVER
 
 
-add_definitions(-DTYCHO_DEFAULT_QP_THREADS=8) ## no spaces between = !!!! otherwise it is set to one
-
 ###  initial size of asset arena memory allocator in number of doubles/superscalars
 add_definitions(-DTYCHO_DEFAULT_ARENA_SIZE=256) ## no spaces between = !!!! otherwise it is set to one
 
@@ -356,12 +353,13 @@ if(TYCHO_USE_SYSTEM_EIGEN)
         "time. Build with the bundled Eigen (-DTYCHO_USE_SYSTEM_EIGEN=OFF).")
 endif()
 
-# hven's own defaults for these match tycho's, but the floating-point mode is a
-# numerics setting and the two halves of one binary must not disagree about it,
-# so tycho's choice is the one that reaches hven. Set as a cache entry before
-# add_subdirectory so hven's own `set(... CACHE ...)` finds it already defined.
+# Both halves of the binary get the same floating-point mode, tycho's, because
+# they share Eigen's inline functions and the linker keeps one copy of each.
+# hven's own default is STRICT. Its few files that need strict floating point
+# stay strict in either mode. FORCE, so that a changed TYCHO_FP_MODE also
+# reaches hven in an existing build folder.
 set(HVEN_FP_MODE "${TYCHO_FP_MODE}" CACHE STRING
-    "Floating-point optimization mode for the hven subproject (follows TYCHO_FP_MODE).")
+    "Floating-point optimization mode for the hven subproject (follows TYCHO_FP_MODE)." FORCE)
 # hven's test suite is verified by hven's own CI; building it here would add a
 # second GoogleTest to this build for no coverage tycho's gate reads.
 set(HVEN_BUILD_TESTS OFF)
@@ -568,10 +566,8 @@ endif()
 message(STATUS "Floating-point mode: ${TYCHO_FP_MODE}")
 if(TYCHO_FP_MODE STREQUAL "STRICT")
     message(STATUS "IEEE 754 compliance: STRICT (no fast-math relaxations)")
-elseif(TYCHO_FP_MODE STREQUAL "SAFER_FAST")
-    message(STATUS "IEEE 754 compliance: SAFER_FAST (fast-math except finite-math-only)")
 else()
-    message(STATUS "IEEE 754 compliance: FAST (full fast-math)")
+    message(STATUS "IEEE 754 compliance: SAFER_FAST (fast-math except finite-math-only)")
 endif()
 
 ################################################################################

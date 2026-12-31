@@ -71,27 +71,30 @@ class test_FreeFlyingRobot(unittest.TestCase):
         phase.add_boundary_value("Back", range(0, 7), XF)
         phase.add_lu_var_bounds("Path", range(7, 11), 0.0, 1.0)
         phase.add_integral_objective(Args(4).sum(), range(7, 11))
-        ipm = sol.InteriorPointSolver()
-        ipm.print_level = 3
-        ipm.opt_ls_mode = sol.LineSearchModes.L1
-        ipm.max_ls_iters = 1
-        ipm.set_tols(1.0e-9, 1.0e-9, 1.0e-9)
+        ipm = sol.IpmSolver(
+            {
+                "common.optimality_tol": 1.0e-9,
+                "termination.complementarity_tol": 1.0e-6,
+                "common.feasibility_tol": 1.0e-9,
+                "common.verbosity": "kSilent",
+            }
+        )
         Result = phase.solve(ipm)
 
-        Obj = ipm.last_obj_val
+        Obj = Result.objective()
         ObjError = abs(Obj - self.FinalObj)
 
         self.assertIn(
-            Result.flag,
+            Result.status,
             (
-                ast.solvers.ConvergenceFlags.CONVERGED,
-                ast.solvers.ConvergenceFlags.ACCEPTABLE,
+                ast.solvers.SolveStatus.kOptimal,
+                ast.solvers.SolveStatus.kAcceptable,
             ),
             "Problem did not converge",
         )
 
         self.assertLess(
-            ipm.last_iter_num,
+            Result.iterations(),
             self.MaximumIters,
             "Optimizer iterations exceeded expected maximum",
         )

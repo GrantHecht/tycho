@@ -6,7 +6,7 @@ an optimal-control problem Tycho can solve. Where
 {doc}`your first VectorFunction </tutorials/basics/your_first_vectorfunction>`
 covered *defining* dynamics, this tutorial builds on that foundation: you will
 wrap a VectorFunction in an ODE, build a `Phase`, pin its boundary conditions, add
-an objective, and **solve it with InteriorPointSolver** — Tycho's interior-point optimizer.
+an objective, and **solve it with hven's interior-point solver** — Tycho's interior-point optimizer.
 
 The worked problem is the **brachistochrone**: find the shape of the wire
 down which a bead slides, under gravity, from one point to another in the least
@@ -218,30 +218,30 @@ control angle, and a minimum-arrival-time objective.
 
 ## 5. Solve
 
-InteriorPointSolver prints a detailed iteration log by default. For a clean run we construct
+The interior-point solver prints a detailed iteration log by default. For a clean run we construct
 an engine and turn its console output down, then hand it to `solve()`. The
-call returns a {py:class}`~tychopy.solvers.SolveResult`; its `flag` tells us
+call returns a {py:class}`~tychopy.solvers.SolveResult`; its `status` tells us
 whether the solve succeeded.
 
 ::::{tab-set}
 :::{tab-item} Python
 ```{doctest}
->>> ipm = slv.IPM(print_level=3)
+>>> ipm = slv.IPM({"common.verbosity": "kSilent"})
 >>> result = phase.solve(ipm)
->>> str(result.flag)
-'ConvergenceFlags.CONVERGED'
+>>> str(result.status)
+'SolveStatus.kOptimal'
 ```
 :::
 :::{tab-item} C++
 ```cpp
-tycho::solvers::InteriorPointSolver ipm;
-ipm.set_print_level(3);
+tycho::solvers::IpmSolver ipm;
+ipm.options().common.verbosity = hven::Verbosity::kSilent;
 auto result = phase.solve(ipm);   // pass {.presolve = true} for a rough-guess presolve stage
 ```
 :::
 ::::
 
-`CONVERGED` means InteriorPointSolver satisfied its KKT and feasibility tolerances — the
+`kOptimal` means the interior-point solver satisfied its KKT and feasibility tolerances — the
 trajectory in the phase is now the optimized one.
 
 ## 6. Read the result
@@ -329,7 +329,7 @@ plt.show()
    phase.add_lu_var_bound("Path", 4, -0.1, 2.0)
    phase.add_boundary_value("Back", [0, 1], [10.0, 5.0])
    phase.add_delta_time_objective(1.0)
-   ipm = slv.IPM(print_level=3)
+   ipm = slv.IPM({"common.verbosity": "kSilent"})
    phase.solve(ipm)
    T = np.array(phase.return_traj())
 
@@ -361,8 +361,8 @@ cleanly converged collocation solution.
   collocation mesh seeded from an initial guess.
 - `add_boundary_value`, `add_lu_var_bound`, and `add_delta_time_objective` pin
   the start and end, bound the control, and set the cost.
-- `phase.solve(ipm)` solves with the `InteriorPointSolver` engine you pass in and returns a
-  `SolveResult` (`result.flag` is the convergence flag); `return_traj()`
+- `phase.solve(ipm)` solves with the `IpmSolver` engine you pass in and returns a
+  `SolveResult` (`result.status` is the convergence status); `return_traj()`
   returns the optimized trajectory as a list of state-and-control rows.
 
 ## Next steps

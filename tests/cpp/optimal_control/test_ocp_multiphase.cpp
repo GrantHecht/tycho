@@ -21,12 +21,12 @@ TEST_F(OptimalControlTest, TwoPhaseOCPConstruct) {
 
 TEST_F(OptimalControlTest, BrachistochroneSolveOptimize) {
     auto phase = make_brach_phase(100, 32);
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_print_level(3);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSilent;
+    ipm.options().common.threads = 1;
 
-    auto status = phase->solve(&ipm, {.presolve = true}).flag_;
-    EXPECT_EQ(status, tycho::ConvergenceFlags::CONVERGED)
-        << "Brachistochrone should converge to optimal";
+    auto status = phase->solve(&ipm, {.presolve = true}).status_;
+    EXPECT_EQ(status, hven::SolveStatus::kOptimal) << "Brachistochrone should converge to optimal";
 
     auto result = phase->return_traj();
     double tf = result.back()[3];
@@ -36,11 +36,12 @@ TEST_F(OptimalControlTest, BrachistochroneSolveOptimize) {
 
 TEST_F(OptimalControlTest, BrachistochroneFinalBoundary) {
     auto phase = make_brach_phase(100, 32);
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_print_level(3);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSilent;
+    ipm.options().common.threads = 1;
 
-    auto status = phase->solve(&ipm, {.presolve = true}).flag_;
-    ASSERT_EQ(status, tycho::ConvergenceFlags::CONVERGED);
+    auto status = phase->solve(&ipm, {.presolve = true}).status_;
+    ASSERT_EQ(status, hven::SolveStatus::kOptimal);
 
     auto result = phase->return_traj();
     // Check final boundary conditions: x(tf)=10, y(tf)=5

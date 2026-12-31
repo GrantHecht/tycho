@@ -26,6 +26,8 @@
 #include <fmt/core.h>
 #include <fmt/format.h>
 
+#include <hven/core/solver_status.h>
+
 #include "tycho/detail/hven_namespaces.h"
 #include "tycho/detail/utils/thread_pool.h"
 #include "tycho/detail/utils/timer.h"
@@ -155,7 +157,7 @@ struct Jet {
 
     /// @brief Runs genfuncs[genfidxes[i]](args[i]) for every i -- on the
     /// shared thread pool when enabled, sequentially otherwise -- collecting
-    /// each job's ConvergenceFlags and printing progress when verbose.
+    /// each job's hven::SolveStatus and printing progress when verbose.
     ///
     /// A nested call, made from a pool worker (from a generator function, for
     /// example), runs its jobs inline on that worker, in order: a worker that
@@ -196,9 +198,9 @@ struct Jet {
             // Per-thread single-threaded mode (BLASSetThreading is
             // thread-local on macOS 15+; env-var fallback on older systems
             // is inert after the first BLAS call). Like the MKL pin, this
-            // would leak into reused solves on this thread — InteriorPointSolver
-            // re-applies its qp_threads_ setting at every solve entry
-            // (run_phase_sequence) to heal any leftover pin.
+            // would leak into reused solves on this thread — the solver
+            // applies its own thread setting at every solve to heal any
+            // leftover pin.
             jet_detail::pin_accelerate_single_threaded();
 #else
             jet_detail::MklLocalPinGuard mkl_pin;
@@ -216,24 +218,39 @@ struct Jet {
             print_beginning();
         t.start();
 
-        auto track = [&](tycho::ConvergenceFlags flag, int i) {
+        auto track = [&](hven::SolveStatus status, int i) {
             if (!verbose)
                 return;
-            switch (flag) {
-            case tycho::ConvergenceFlags::CONVERGED:
+            switch (status) {
+            case hven::SolveStatus::kOptimal:
                 NumConv++;
                 break;
-            case tycho::ConvergenceFlags::ACCEPTABLE:
+            case hven::SolveStatus::kAcceptable:
                 NumAcc++;
                 break;
-            case tycho::ConvergenceFlags::NOTCONVERGED:
+            case hven::SolveStatus::kIterationLimit:
                 NumNoConv++;
                 break;
-            case tycho::ConvergenceFlags::DIVERGING:
+            case hven::SolveStatus::kInfeasible:
+                NumNoConv++;
+                break;
+            case hven::SolveStatus::kStalled:
+                NumNoConv++;
+                break;
+            case hven::SolveStatus::kDiverging:
                 NumDiv++;
                 break;
-            case tycho::ConvergenceFlags::SINGULAR_KKT:
-                NumDiv++; // counted with divergence in the jet progress line
+            case hven::SolveStatus::kNumericalError:
+                NumDiv++;
+                break;
+            case hven::SolveStatus::kInterrupted:
+                NumNoConv++;
+                break;
+            case hven::SolveStatus::kWorkLimit:
+                NumNoConv++;
+                break;
+            case hven::SolveStatus::kTimeLimit:
+                NumNoConv++;
                 break;
             }
             double tsec = double(t.count<std::chrono::microseconds>()) / 1000000.0;
@@ -241,7 +258,7 @@ struct Jet {
         };
 
         if (tycho::utils::use_thread_pool() && !on_pool_worker) {
-            std::vector<std::future<tycho::ConvergenceFlags>> results;
+            std::vector<std::future<hven::SolveStatus>> results;
             results.reserve(NumJobs);
             try {
                 for (int i = 0; i < NumJobs; i++)

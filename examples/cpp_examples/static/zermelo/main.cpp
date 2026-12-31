@@ -32,7 +32,7 @@ using namespace tycho::solvers;
 namespace {
 
 // Non-template navigator — takes an already-erased ODE factory output and
-// drives InteriorPointSolver. All four wind models share this single instantiation.
+// drives IpmSolver. All four wind models share this single instantiation.
 std::vector<Eigen::VectorXd> navigate(tycho::vf::GenericFunction<-1, -1> erased_ode,
                                       const Eigen::VectorXd &A, const Eigen::VectorXd &B,
                                       double vMax) {
@@ -77,12 +77,13 @@ std::vector<Eigen::VectorXd> navigate(tycho::vf::GenericFunction<-1, -1> erased_
     phase.add_delta_time_objective(1.0, ScaleModes::AUTO);
 
     // Solver settings (match Python: only tolerances)
-    InteriorPointSolver ipm;
-    ipm.set_econ_tol(tol);
-    ipm.set_kkt_tol(tol);
+    IpmSolver ipm;
+    ipm.options().common.feasibility_tol = tol;
+    ipm.options().common.optimality_tol = tol;
+    ipm.options().termination.complementarity_tol = 1.0e-6;
 
-    const auto status = phase.solve(ipm, {.presolve = true}).flag_;
-    if (status > tycho::ConvergenceFlags::ACCEPTABLE) {
+    const auto status = phase.solve(ipm, {.presolve = true}).status_;
+    if (!tycho::solvers::stage_succeeded(status)) {
         std::cerr << "  FAILED: navigation did not converge (status " << static_cast<int>(status)
                   << ")\n";
         return {};

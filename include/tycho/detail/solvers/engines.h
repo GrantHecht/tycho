@@ -3,66 +3,95 @@
 // =============================================================================
 //
 // The engine handle layer: thin tycho-side handles for the three solve
-// engines a `solve()` call can dispatch to (the built-in interior-point
-// solver, the SQP engine, and Ipopt as a peer engine), the non-owning
-// `EngineRef` the pipeline dispatches on, and `run_engine_stage` -- the one
-// seam that runs a single solver stage against a transcribed NLP, whichever
-// engine it names, and reports back in the pipeline's own internal currency
-// (`StageOutput`).
+// engines a `solve()` call can dispatch to -- IpmSolver, SqpSolver and
+// IpoptSolver -- the non-owning `EngineRef` the pipeline dispatches on, and
+// `run_engine_stage` -- the one seam that runs a single solver stage against a
+// transcribed problem, whichever engine it names, and reports back in the
+// pipeline's own internal currency (`StageOutput`).
 //
-// `InteriorPointSolver` is not wrapped here: it is already a tycho-visible
-// hven type (bridged in unchanged by hven_namespaces.h) with its own settings/
-// result surface, so `EngineRef` names it directly. `SqpSolver` and
-// `IpoptSolver` exist because neither the SQP driver nor Ipopt carries a
-// tycho-shaped settings/result pair of its own -- SqpDriver is stateless per
-// solve (a driver is constructed fresh from its options for every call) and
-// Ipopt's whole surface today is a string/string option map plus an
-// availability guard.
+// All three engines are handles that tycho owns: IpmSolver owns the options a
+// stage runs under and a live hven::IpmSolver, SqpSolver owns its options, and
+// IpoptSolver owns its string/string option map.
 
 #pragma once
 
+#include <functional>
 #include <map>
-#include <memory>
 #include <string>
+#include <utility>
 #include <variant>
 
 #include <Eigen/Core>
 
-#include <hven/drivers/interior_point_solver.h>
-#include <hven/drivers/sqp_driver.h>
-#include <hven/drivers/sqp_types.h>
-#include <hven/model/non_linear_program.h>
-#include <hven/warmstart/warm_start_data.h>
+#include <hven/ipm/ipm_options.h>
+#include <hven/ipm/ipm_solver.h>
+#include <hven/sqp/sqp_options.h>
+#include <hven/warmstart/warm_start.h>
 
-#include "tycho/detail/hven_namespaces.h"
 #include "tycho/detail/solvers/solve_types.h"
 
-// Deliberately NOT including nlp_backend.h: BackendProblemBase's new solve()
-// pipeline needs EngineRef/StageOutput from THIS header, so the
-// dependency runs nlp_backend.h -> engines.h. Including it back here would
-// make the pair circular; nothing declared in this header actually needs
-// BackendProblemBase (a stray include from before that pipeline existed), so
-// dropping it here is what breaks the cycle. Translation units that need both
-// (e.g. engines.cpp's IpoptShimProblem) include nlp_backend.h directly.
+// Deliberately NOT including nlp_backend.h: nlp_backend.h needs
+// EngineRef/StageOutput from THIS header, so the dependency runs
+// nlp_backend.h -> engines.h. Translation units that need both include
+// nlp_backend.h directly.
 
 namespace tycho::solvers {
 
-/// Thin tycho-side handle owning SQP options; the hven driver is constructed
-/// per solve from these options (hot reuse stays engine-internal, later).
-class SqpSolver {
+class TranscribedProblem;
+
+/// The interior-point engine handle: the options a stage runs under, and a
+/// live hven::IpmSolver that keeps its matrix analysis from one solve to the
+/// next. Movable, not copyable.
+class IpmSolver {
   public:
-    SqpSolver() = default;
-    explicit SqpSolver(const hven::solvers::SqpOptions &opts) : options_(opts) {}
-    hven::solvers::SqpOptions &options() { return options_; }
-    const hven::solvers::SqpOptions &options() const { return options_; }
-    static const char *name() { return "SqpSolver"; }
+    IpmSolver() : IpmSolver(default_options()) {}
+    explicit IpmSolver(hven::IpmOptions options) : options_(std::move(options)) {}
+    /// `phases` is set by the stage's Mode, so a value written there has no effect.
+    hven::IpmOptions &options() { return options_; }
+    const hven::IpmOptions &options() const { return options_; }
+    /// The live engine. run_engine_stage() hands it the options before every solve.
+    /// At the start of an interior-point solve Tycho gives hven the value 1.1 for
+    /// experimental.ipm.violation_limit_factor where it is unset and the search
+    /// is not the classic one.
+    hven::IpmSolver &engine() { return engine_; }
+    static const char *name() { return "IpmSolver"; }
+    /// hven's defaults, except that every iteration is printed.
+    static hven::IpmOptions default_options();
 
   private:
-    hven::solvers::SqpOptions options_{};
+    hven::IpmOptions options_;
+    hven::IpmSolver engine_;
 };
 
-/// Ipopt as a peer engine handle (replaces the problem-owned NLPSolvers enum +
-/// ipopt_options_ map). Constructible only when the backend is compiled in.
+inline hven::IpmOptions IpmSolver::default_options() {
+    hven::IpmOptions options;
+    options.common.verbosity = hven::Verbosity::kIterations;
+    return options;
+}
+
+/// Thin tycho-side handle owning SQP options.
+class SqpSolver {
+  public:
+    SqpSolver() : SqpSolver(default_options()) {}
+    explicit SqpSolver(const hven::SqpOptions &opts) : options_(opts) {}
+    hven::SqpOptions &options() { return options_; }
+    const hven::SqpOptions &options() const { return options_; }
+    static const char *name() { return "SqpSolver"; }
+    /// hven's defaults, except that every iteration is printed.
+    static hven::SqpOptions default_options();
+
+  private:
+    hven::SqpOptions options_{};
+};
+
+inline hven::SqpOptions SqpSolver::default_options() {
+    hven::SqpOptions options;
+    options.common.verbosity = hven::Verbosity::kIterations;
+    return options;
+}
+
+/// Ipopt as a peer engine handle. Constructible only when the backend is
+/// compiled in.
 class IpoptSolver {
   public:
     /// @throws std::runtime_error naming ENABLE_IPOPT when
@@ -77,59 +106,64 @@ class IpoptSolver {
 };
 
 /// Non-owning engine reference the pipeline dispatches on.
-using EngineRef = std::variant<InteriorPointSolver *, SqpSolver *, IpoptSolver *>;
+using EngineRef = std::variant<IpmSolver *, SqpSolver *, IpoptSolver *>;
 
-/// @brief The engine's display name -- "InteriorPointSolver" / "SqpSolver" /
-///        "Ipopt" -- read from `SqpSolver::name()`/`IpoptSolver::name()`
-///        (both static; the pointer held is never dereferenced for this) and
-///        hardcoded for InteriorPointSolver, which carries no such method of
-///        its own.
+/// @brief The engine's display name -- "IpmSolver" / "SqpSolver" / "Ipopt" --
+///        read from the static name() of the class.
 const char *engine_name(EngineRef e);
+
+/// @brief Runs `change` on the engine object at `engine`, unless a solve is running on it. No
+///        solve can start on any engine before `change` returns, so keep it short.
+/// @param[in] engine  Address of the engine object; null when no engine is involved.
+/// @param[in] change  What to do, such as assigning the engine's options.
+/// @throws std::invalid_argument when a solve is running on that engine.
+void change_idle_engine(const void *engine, const std::function<void()> &change);
 
 /// What one stage hands back to the pipeline (internal currency).
 struct StageOutput {
-    tycho::ConvergenceFlags flag_ = tycho::ConvergenceFlags::NOTCONVERGED;
     Eigen::VectorXd primal_;                               ///< caller's full space
     Eigen::VectorXd eq_lmults_, iq_lmults_, bound_lmults_; ///< declared space
     Eigen::VectorXd eq_cons_, iq_cons_; ///< residuals (adaptive mesh consumes these)
-    StageResult report_;                ///< engine_name, flag, iterations, objective,
+    StageResult report_;                ///< engine_name, status, iterations, objective,
                                         ///< kkt/eq/iq residuals, wall_time, annex
-    hven::solvers::WarmStartData warm_; ///< engine export after the stage
+    hven::WarmStart warm_;              ///< engine export after the stage
 };
 
-/// Run one stage. `mode` maps: Optimal -> the engine's optimality run
-/// (IPM: optimize(x)); Feasible -> the feasibility run (IPM: solve(x)).
-/// `warm` (may be null) is staged into the engine before the run; staging is
-/// non-consuming, and the engine applies it to that one run only.
+/// @internal
+/// @brief Whether a stage output carries multipliers for the declared row counts.
+/// @endinternal
+inline bool stage_has_multipliers(const StageOutput &out, int eq_rows, int iq_rows) {
+    return out.eq_lmults_.size() >= eq_rows && out.iq_lmults_.size() >= iq_rows;
+}
+
+/// @internal
+/// @brief Whether a stage output carries constraint values for the declared row counts.
+/// @endinternal
+inline bool stage_has_residuals(const StageOutput &out, int eq_rows, int iq_rows) {
+    return (out.eq_cons_.size() > 0 || out.iq_cons_.size() > 0) &&
+           out.eq_cons_.size() >= eq_rows && out.iq_cons_.size() >= iq_rows;
+}
+
+/// Run one stage. `mode` maps: Optimal -> the engine's optimality run; Feasible
+/// -> the feasibility run.
+///
+/// `warm` may be null; an engine whose model cannot evaluate the start point
+/// ends the stage kNumericalError with stop reason kNonFiniteStart; every other
+/// exception reaches the caller unchanged.
 ///
 /// SQP + Feasible refuses: the SQP engine has no feasibility-only mode; the
-/// refusal is checked first, before `nlp` or `x0` is touched.
+/// refusal is checked first, before `problem` or `x0` is touched.
 ///
 /// @throws std::invalid_argument if `engine` holds a SqpSolver and `mode ==
 ///         Mode::Feasible`, naming exactly why (see engines.cpp); whatever
-///         the bound engine itself throws for a malformed problem, a stale
-///         reduced-space NLP, a stamp/size mismatch on `warm`, or an
-///         unavailable Ipopt build.
-StageOutput run_engine_stage(EngineRef engine, Mode mode,
-                             const std::shared_ptr<NonLinearProgram> &nlp,
-                             const Eigen::VectorXd &x0, const hven::solvers::WarmStartData *warm);
+///         the bound engine itself throws for a malformed problem, a stamp/size
+///         mismatch on `warm`, or an unavailable Ipopt build.
+StageOutput run_engine_stage(EngineRef engine, Mode mode, TranscribedProblem &problem,
+                             const Eigen::VectorXd &x0, const hven::WarmStart *warm);
 
-/// @brief Prototype clone for jets: options copied, no runtime state.
-///
-/// InteriorPointSolver's overload returns by unique_ptr rather than by value
-/// (a deliberate, documented departure from an earlier by-value draft of
-/// this signature): InteriorPointSolver deletes all four of its copy/move
-/// special members (kkt_sol_'s factorization and the globalization
-/// components have no defined transfer semantics), and returning it by
-/// value from a function that must apply settings() after construction is
-/// not just slow but ill-formed -- named return value optimization does not
-/// exempt a function from needing an accessible move (or copy) constructor
-/// for the "as-if" call the standard requires, elided or not. heap
-/// allocation is already how every long-lived owner in this codebase holds
-/// one (e.g. a `shared_ptr<InteriorPointSolver>` engine handle a caller
-/// keeps around across solve() calls), so this keeps the same ownership
-/// shape rather than fighting it.
-std::unique_ptr<InteriorPointSolver> clone_prototype(const InteriorPointSolver &e);
+/// @brief Prototype clone for jets: a new handle with the same options and a
+///        cold engine.
+IpmSolver clone_prototype(const IpmSolver &e);
 SqpSolver clone_prototype(const SqpSolver &e);
 IpoptSolver clone_prototype(const IpoptSolver &e);
 

@@ -71,7 +71,7 @@ int tycho::oc::PhaseIndexer::add_accumulation(ConstraintInterface eqfun, PhaseRe
                                                accfun.output_rows(), this->next_phase_eq_con_);
     int index = this->declaration_->add_equality(
         ConstraintFunction(accfun, vincin_acc[0], vincin_acc[1]), Tmode);
-    this->declaration_->equality(index).index_data_.unique_constraints_ = false;
+    this->declaration_->equality(index).index_data.unique_constraints = false;
 
     int dummy = 0;
     auto vincin =
@@ -82,7 +82,7 @@ int tycho::oc::PhaseIndexer::add_accumulation(ConstraintInterface eqfun, PhaseRe
 
     int integrand_index =
         this->declaration_->add_equality(ConstraintFunction(eqfun, vincin[0], vincin[1]), Tmode);
-    this->declaration_->equality(integrand_index).index_data_.unique_constraints_ = false;
+    this->declaration_->equality(integrand_index).index_data.unique_constraints = false;
 
     this->num_phase_eq_cons_ += this->next_phase_eq_con_ - temp;
     this->num_eq_funs_ += 2;
@@ -510,7 +510,12 @@ std::vector<Eigen::VectorXd>
 tycho::oc::PhaseIndexer::get_func_eq_multipliers(int Gindex,
                                                  const Eigen::VectorXd &EMultphase) const {
 
-    Eigen::MatrixXi CDX = this->nlp_->equality_constraints_[Gindex].index_data_.c_index_;
+    if (this->problem_ == nullptr) {
+        throw std::logic_error(
+            "PhaseIndexer: multipliers were asked for before a transcription finished");
+    }
+    const Eigen::MatrixXi &CDX =
+        this->problem_->declaration().equality_constraints[Gindex].index_data.c_index;
     std::vector<Eigen::VectorXd> mults;
     for (int i = 0; i < CDX.cols(); i++) {
         Eigen::VectorXd lmi(CDX.rows());
@@ -526,7 +531,12 @@ tycho::oc::PhaseIndexer::get_func_eq_multipliers(int Gindex,
 std::vector<Eigen::VectorXd>
 tycho::oc::PhaseIndexer::get_func_iq_multipliers(int Gindex,
                                                  const Eigen::VectorXd &IMultphase) const {
-    Eigen::MatrixXi CDX = this->nlp_->inequality_constraints_[Gindex].index_data_.c_index_;
+    if (this->problem_ == nullptr) {
+        throw std::logic_error(
+            "PhaseIndexer: multipliers were asked for before a transcription finished");
+    }
+    const Eigen::MatrixXi &CDX =
+        this->problem_->declaration().inequality_constraints[Gindex].index_data.c_index;
     std::vector<Eigen::VectorXd> mults;
     for (int i = 0; i < CDX.cols(); i++) {
         Eigen::VectorXd lmi(CDX.rows());
@@ -555,9 +565,8 @@ void tycho::oc::PhaseIndexer::print_stats(bool showfuns) const {
 
     if (showfuns) {
         // Wherever the pieces are right now. During a transcription they are in
-        // the declaration, which has not been laid yet; afterwards they are on
-        // the program the declaration was laid on, which is where this printed
-        // from before the declaration existed.
+        // the declaration, which has not been laid yet; afterwards they are in
+        // the laid declaration the problem owns.
         cout << "Objective Functions" << endl << endl;
         cout << "____________________________________________________________" << endl << endl;
         for (int i = 0; i < this->num_obj_funs_; i++) {
@@ -565,9 +574,10 @@ void tycho::oc::PhaseIndexer::print_stats(bool showfuns) const {
 
             const int index = this->start_obj_ + i;
             if (this->declaration_ != nullptr) {
-                this->declaration_->objective(index).print_data();
-            } else if (this->nlp_ != nullptr && index < int(this->nlp_->objectives_.size())) {
-                this->nlp_->objectives_[index].print_data();
+                tycho::solvers::print_piece(this->declaration_->objective(index));
+            } else if (this->problem_ != nullptr &&
+                       index < int(this->problem_->declaration().objectives.size())) {
+                tycho::solvers::print_piece(this->problem_->declaration().objectives[index]);
             }
         }
         cout << "Equality Constraints" << endl << endl;
@@ -577,10 +587,11 @@ void tycho::oc::PhaseIndexer::print_stats(bool showfuns) const {
 
             const int index = this->start_eq_ + i;
             if (this->declaration_ != nullptr) {
-                this->declaration_->equality(index).print_data();
-            } else if (this->nlp_ != nullptr &&
-                       index < int(this->nlp_->equality_constraints_.size())) {
-                this->nlp_->equality_constraints_[index].print_data();
+                tycho::solvers::print_piece(this->declaration_->equality(index));
+            } else if (this->problem_ != nullptr &&
+                       index < int(this->problem_->declaration().equality_constraints.size())) {
+                tycho::solvers::print_piece(
+                    this->problem_->declaration().equality_constraints[index]);
             }
         }
         cout << "Inequality Constraints" << endl << endl;
@@ -590,10 +601,11 @@ void tycho::oc::PhaseIndexer::print_stats(bool showfuns) const {
 
             const int index = this->start_iq_ + i;
             if (this->declaration_ != nullptr) {
-                this->declaration_->inequality(index).print_data();
-            } else if (this->nlp_ != nullptr &&
-                       index < int(this->nlp_->inequality_constraints_.size())) {
-                this->nlp_->inequality_constraints_[index].print_data();
+                tycho::solvers::print_piece(this->declaration_->inequality(index));
+            } else if (this->problem_ != nullptr &&
+                       index < int(this->problem_->declaration().inequality_constraints.size())) {
+                tycho::solvers::print_piece(
+                    this->problem_->declaration().inequality_constraints[index]);
             }
         }
     }

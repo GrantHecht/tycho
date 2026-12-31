@@ -316,10 +316,13 @@ if __name__ == "__main__":
     phase.add_value_objective("Back", 6, -1.0)
 
     phase.set_num_partitions(8)
-    ipm = solvs.IPM()
-    ipm.qp_threads = 8
-    ipm.print_level = 1
-    ipm.set_eq_con_tol(1.0e-9)
+    ipm = solvs.IPM(
+        {
+            "common.feasibility_tol": 1.0e-9,
+            "common.verbosity": "kSummary",
+            "common.threads": 8,
+        }
+    )
 
     # NOTE: no `set_adaptive_mesh(True)` — mesh refinement targets collocation
     # transcriptions; CentralShooting resolves accuracy via the embedded RK
@@ -337,7 +340,7 @@ if __name__ == "__main__":
     FinalTime = Traj[-1][7] * Tstar
     ThrottleParam = Traj[-1][-1]
 
-    print(f"CentralShooting solve flag : {result.flag}")
+    print(f"CentralShooting solve flag : {result.status}")
     print(f"Wall-clock                  : {elapsed:.2f} s")
     print(f"Final Weight                : {FinalWeight:.6f} lb")
     print(f"Final Time                  : {FinalTime:.6f} s")

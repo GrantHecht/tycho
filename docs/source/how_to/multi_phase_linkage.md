@@ -172,7 +172,7 @@ ocp.solve(ipm)               # or ocp.solve(ipm, presolve=True) for a rough-gues
 :::
 :::{tab-item} C++
 ```cpp
-InteriorPointSolver ipm;
+IpmSolver ipm;
 ocp.solve(ipm);              // or {.presolve = true} for a rough-guess presolve stage
 ```
 :::

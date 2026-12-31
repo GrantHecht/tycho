@@ -15,20 +15,19 @@
 #pragma once
 
 #include "tycho/detail/hven_namespaces.h"
-#include <hven/detail/interior/parsed_io_flags.h>
-#include <hven/detail/interior/threading_flags.h>
+#include <hven/model/parsed_io_flags.h>
+#include <hven/model/threading_flags.h>
 
 namespace tycho::vf {
 
 // Two of the three flag enums this header used to define now live in the solver
 // layer, which owns the state they describe: SolverIndexingData tags its index
-// maps with ParsedIOFlags, and SolverFunctionBase stores a ThreadingFlags per
+// maps with ParsedIoFlags, and SolverFunctionBase stores a ThreadingFlags per
 // function. Keeping the definitions here made the solver headers reach into the
-// VectorFunction tree for them. They are re-exported under their original names
-// so that tycho::vf::ParsedIOFlags and tycho::vf::ThreadingFlags -- and every
-// unqualified use inside this namespace -- name exactly the same types they
-// always did.
-using tycho::solvers::ParsedIOFlags;
+// VectorFunction tree for them. They are re-exported here so that
+// tycho::vf::ParsedIoFlags and tycho::vf::ThreadingFlags -- and every
+// unqualified use inside this namespace -- name the same types.
+using tycho::solvers::ParsedIoFlags;
 using tycho::solvers::ThreadingFlags;
 
 /// @brief Classifies how a variable enters a function (used by the NLP layer).

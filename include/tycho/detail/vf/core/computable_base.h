@@ -24,7 +24,7 @@
 // derived class.
 //
 // Also defines implements the constraints function in terms of the compute function. The
-// constraints functions is part of a vector functions interface to the non-linear optimizer InteriorPointSolver.
+// constraints functions is part of a vector functions interface to the solver.
 //
 // Modifications in Tycho (Copyright 2026-present Grant R. Hecht,
 //   Apache 2.0 — see LICENSE.txt):
@@ -36,7 +36,6 @@
 #include <concepts>
 
 #include "tycho/detail/hven_namespaces.h"
-#include <hven/detail/interior/indexing_data.h>
 #include "tycho/detail/vf/core/eigen_ref_aliases.h"
 #include "tycho/detail/vf/core/functional_flags.h"
 #include "tycho/detail/vf/core/input_output_size.h"
@@ -44,6 +43,7 @@
 #include <algorithm>
 #include <array>
 #include <functional>
+#include <hven/model/solver_indexing_data.h>
 #include <iostream>
 #include <numeric>
 #include <stdexcept>
@@ -81,7 +81,7 @@ namespace tycho::vf {
 /// @ref is_vectorizable), and implements `compute` in terms of the derived
 /// class's `compute_impl` (the adjoint-gradient entry points route to the
 /// derived class's `compute_adjointgradient`). It also provides the `constraints`
-/// interface by which a VectorFunction is invoked by the InteriorPointSolver optimizer.
+/// interface by which a VectorFunction is invoked by the solver.
 ///
 /// @tparam Derived  CRTP derived (user) function type.
 /// @tparam IR       Input rows at compile time (`-1` for dynamic).
@@ -382,7 +382,7 @@ template <class Derived, int IR, int OR> struct ComputableBase : InputOutputSize
 
     //////////////////////////////////////////////////////////////////////////////
     //////////////////////////////////////////////////////////////////////////////
-    /// @brief InteriorPointSolver interface: evaluate this function as a problem constraint.
+    /// @brief The solver interface: evaluate this function as a problem constraint.
     ///
     /// Evaluates the function once per application listed in @p data, scattering
     /// the results into the global constraint vector @p FX. @p X is the full
@@ -409,7 +409,7 @@ template <class Derived, int IR, int OR> struct ComputableBase : InputOutputSize
                 for (int V = start; V < stop; V++) {
                     this->gather_input(X, x, V, data);
                     new (&fx) Eigen::Map<Output<double>>(
-                        FX.data() + data.inner_constraint_starts_[V], this->output_rows());
+                        FX.data() + data.inner_constraint_starts[V], this->output_rows());
                     fx.setZero();
                     this->derived().compute(x, fx);
                 }
@@ -442,7 +442,7 @@ template <class Derived, int IR, int OR> struct ComputableBase : InputOutputSize
                     for (int j = 0; j < vsize; j++) {
                         int V = i * vsize + j;
                         new (&fx) Eigen::Map<Output<double>>(
-                            FX.data() + data.inner_constraint_starts_[V], this->output_rows());
+                            FX.data() + data.inner_constraint_starts[V], this->output_rows());
                         for (int l = 0; l < ORR; l++) {
                             fx[l] = fx_vect[l][j];
                         }
@@ -467,7 +467,7 @@ template <class Derived, int IR, int OR> struct ComputableBase : InputOutputSize
             Impl, tycho::utils::TempSpec<Input<double>>(this->input_rows(), 1));
     }
 
-    /// @brief InteriorPointSolver interface: evaluate constraint values and their adjoint gradients.
+    /// @brief The solver interface: evaluate constraint values and their adjoint gradients.
     ///
     /// For each application in @p data, gathers the local input and multiplier
     /// vectors from @p X and @p L, evaluates `f(x)` and the adjoint gradient
@@ -490,9 +490,9 @@ template <class Derived, int IR, int OR> struct ComputableBase : InputOutputSize
             for (int V = 0; V < data.num_appl(); V++) {
                 this->gather_input(X, x, V, data);
                 this->gather_mult(L, l, V, data);
-                new (&fx) Eigen::Map<Output<double>>(FX.data() + data.inner_constraint_starts_[V],
+                new (&fx) Eigen::Map<Output<double>>(FX.data() + data.inner_constraint_starts[V],
                                                      this->output_rows());
-                new (&agx) Eigen::Map<Input<double>>(AGX.data() + data.inner_gradient_starts_[V],
+                new (&agx) Eigen::Map<Input<double>>(AGX.data() + data.inner_gradient_starts[V],
                                                      this->input_rows());
                 fx.setZero();
                 agx.setZero();
@@ -527,7 +527,7 @@ template <class Derived, int IR, int OR> struct ComputableBase : InputOutputSize
                                    Eigen::EigenBase<std::remove_cvref_t<XtType>>>
     inline void gather_input(ConstEigenRef<Eigen::VectorXd> X, XtType &xt, int V,
                              const tycho::solvers::SolverIndexingData &data) const {
-        if (data.v_index_continuity_[V] == ParsedIOFlags::Contiguous) {
+        if (data.v_index_continuity[V] == ParsedIoFlags::kContiguous) {
             xt = X.template segment<IR>(data.v_loc(0, V), this->input_rows());
         } else {
             for (int i = 0; i < this->input_rows(); i++)
@@ -552,7 +552,7 @@ template <class Derived, int IR, int OR> struct ComputableBase : InputOutputSize
                                    Eigen::EigenBase<std::remove_cvref_t<LType>>>
     inline void gather_mult(ConstEigenRef<Eigen::VectorXd> L, LType &l, int V,
                             const tycho::solvers::SolverIndexingData &data) const {
-        if (data.c_index_continuity_[V] == ParsedIOFlags::Contiguous) {
+        if (data.c_index_continuity[V] == ParsedIoFlags::kContiguous) {
             l = L.template segment<OR>(data.c_loc(0, V), this->output_rows());
         } else {
             for (int i = 0; i < this->output_rows(); i++)

@@ -140,13 +140,16 @@ def MultSpaceCraft(Trajs, IStates, SetPointIG, LTacc=0.01, NSegs=75):
 
     ocp.add_link_param_equal_con(Args(6).head3().dot(Args(6).tail3()), range(0, 6))
 
-    ipm = solvs.IPM()
-    ipm.set_opt_ls_mode("L1")
-    ipm.set_delta_h(5.0e-8)
-    ipm.set_kkt_tol(1.0e-9)
-    ipm.set_bound_fraction(0.997)
-    ipm.print_level = 1
-    ipm.set_max_ls_iters(1)
+    # With the default search this problem needs far more iterations.
+    ipm = solvs.IPM(
+        {
+            "common.optimality_tol": 1.0e-9,
+            "termination.complementarity_tol": 1.0e-6,
+            "common.verbosity": "kSummary",
+            "fraction_to_boundary": 0.997,
+        },
+        preset="classic",
+    )
 
     Data = []
 
@@ -177,7 +180,10 @@ def MultSpaceCraft(Trajs, IStates, SetPointIG, LTacc=0.01, NSegs=75):
         Flag = ocp.solve(ipm)
         tf = time.perf_counter()
         print((tf - t0) * 1000.0)
-        if Flag.flag == typy.solvers.ConvergenceFlags.NOTCONVERGED:
+        if Flag.status not in (
+            typy.solvers.SolveStatus.kOptimal,
+            typy.solvers.SolveStatus.kAcceptable,
+        ):
             ocp.solve(ipm, presolve=True)
 
         Data.append(

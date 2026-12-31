@@ -78,32 +78,33 @@ wrapped in `@internal ... @endinternal`.
 ### Example: public class
 
 ```cpp
-/// @brief Sparse interior-point optimizer for large-scale NLPs.
+/// @brief Interior-point engine handle for large-scale NLPs.
 ///
-/// InteriorPointSolver solves problems of the form
+/// IpmSolver owns the options a stage runs under and a live hven::IpmSolver
+/// that keeps its matrix analysis from one solve to the next. It solves
+/// problems of the form
 /// @f[
 ///   \min_{x} f(x) \quad \text{s.t.}\quad g(x) = 0,\; h(x) \le 0
 /// @f]
 /// using a Mehrotra-style predictor-corrector with Pardiso /
 /// Accelerate-Sparse linear solves.
 ///
-/// @note InteriorPointSolver is **not** thread-safe; one instance per solve.
+/// @note IpmSolver is **not** thread-safe; one instance per solve.
 /// @see  tycho::Phase, tycho::vf::VectorFunction
 /// @ingroup solvers
-class InteriorPointSolver {
+class IpmSolver {
  public:
-    /// @brief Set the maximum number of major iterations.
-    /// @param n  Iteration cap (must be > 0). Defaults to 500.
-    void set_max_iterations(int n);
+    /// @brief Access the options the next solve runs under.
+    /// @return Mutable reference to the hven IPM options.
+    hven::IpmOptions &options();
 
-    /// @brief Run the optimizer.
-    /// @param  x0  Initial decision vector, shape (n,).
-    /// @return     Exit code; tycho::ExitCode::ConvergedOptimal on success.
-    /// @throws std::runtime_error if the linear-solver factorization fails.
-    ExitCode solve(Eigen::Ref<const Eigen::VectorXd> x0);
+    /// @brief Report the engine's display name.
+    /// @return The engine class name, "IpmSolver".
+    static const char *name();
 
  private:
-    int max_iter_ = 500;   ///< @brief Major-iteration cap.
+    hven::IpmOptions options_;  ///< @brief Options the stage runs under.
+    hven::IpmSolver engine_;    ///< @brief Live interior-point engine.
 };
 ```
 
@@ -188,37 +189,31 @@ problem — their NumPy-style docstring lives inline in the `.py` file.
 ### Example: nanobind binding
 
 ```cpp
-nb::class_<InteriorPointSolver>(m, "InteriorPointSolver",
-    R"doc(Sparse interior-point optimizer for large-scale NLPs.
+nb::class_<IpmSolver>(m, "IpmSolver",
+    R"doc(Interior-point engine handle for large-scale NLPs.
 
     Notes
     -----
-    InteriorPointSolver is **not** thread-safe; use one instance per solve.
+    IpmSolver is **not** thread-safe; use one instance per solve.
     )doc")
-    .def("solve", &InteriorPointSolver::solve, "x0"_a,
-         R"doc(Run the optimizer.
+    .def("__init__",
+         [](IpmSolver *self, nb::object options, std::optional<std::string> preset) {
+             /* apply options/preset, then construct */
+         },
+         nb::arg("options") = nb::none(), nb::arg("preset") = nb::none(),
+         R"doc(Construct an IpmSolver.
 
          Parameters
          ----------
-         x0 : numpy.ndarray, shape (n,), dtype=float64
-             Initial decision vector.
-
-         Returns
-         -------
-         ExitCode
-             ``ExitCode.ConvergedOptimal`` on success; see :class:`ExitCode`
-             for the full set.
-
-         Raises
-         ------
-         RuntimeError
-             If the linear-solver factorization fails.
+         options : dict | None, optional
+             Option overrides keyed by hven's names. Enum options take the
+             enumerator name as a string.
+         preset : str | None, optional
+             A preset name passed to hven::ipm_preset().
 
          Examples
          --------
-         >>> opt = InteriorPointSolver()
-         >>> opt.set_max_iterations(1000)
-         >>> code = opt.solve(x0)
+         >>> opt = IpmSolver({"common.verbosity": "kSilent"})
          )doc");
 ```
 

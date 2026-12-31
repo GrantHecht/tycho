@@ -12,7 +12,7 @@
 //      count increment), matching the old rubber_types performance model.
 //   3. Single virtual dispatch for solver calls — ConstraintInterface and
 //      ObjectiveInterface store T directly via pack_into, not the GFTE wrapper.
-//      PR 9: pack_into methods now call ci.storage_.emplace / oi.storage_.emplace
+//      The pack_into methods call ci.storage.emplace / oi.storage.emplace
 //      directly, bypassing any ConstraintInterface/ObjectiveInterface constructor
 //      overhead.
 // =============================================================================
@@ -23,9 +23,9 @@
 #include "tycho/detail/vf/core/dense_function_specs.h"
 #include "tycho/detail/vf/core/expression_fwd_declarations.h"
 #include "tycho/detail/vf/core/vector_function_concepts.h"
-#include <hven/detail/interior/sizing_specs.h>
-#include <hven/detail/solvers/solver_interface_specs.h>
-#include <hven/solver_interface_adapter.h>
+#include <hven/model/piece_interfaces.h>
+#include <hven/model/sizable_spec.h>
+#include <hven/model/solver_interface_adapter.h>
 
 #include <concepts>
 #include <memory>
@@ -362,7 +362,7 @@ struct GFModelCommon : GFHolder<T>, GFConcept<IR, OR> {
         this->data_.right_jacobian_product(target_, left, right, assign, aliased);
     }
 
-    // ---- SizableSpec overrides (see SizingSpecs.h) ----
+    // ---- SizableSpec overrides (see hven/model/sizable_spec.h) ----
 
     /// @internal @brief Forward name() to the stored function. @return Name. @endinternal
     std::string name() const override { return this->data_.name(); }
@@ -376,7 +376,7 @@ struct GFModelCommon : GFHolder<T>, GFConcept<IR, OR> {
     /// @endinternal
     bool thread_safe() const override { return this->data_.thread_safe(); }
 
-    // ---- SolverConstraintSpec overrides (see SolverInterfaceSpecs.h) ----
+    // ---- SolverConstraintSpec overrides (see hven/model/piece_interfaces.h) ----
 
     /// @internal
     /// @brief Forward constraint evaluation to the stored function.
@@ -480,7 +480,7 @@ struct GFModelCommon : GFHolder<T>, GFConcept<IR, OR> {
     /// @internal @brief Store the function directly into a solver constraint interface. @param ci
     /// Interface. @endinternal
     void pack_into_constraint_interface(ConstraintInterface &ci) const override {
-        ci.storage_.emplace<ConstraintModel<T>>(this->data_);
+        ci.storage.emplace<ConstraintModel<T>>(this->data_);
     }
 };
 
@@ -516,7 +516,7 @@ template <int IR, int OR, GFStorable<IR, OR> T> struct GFModel final : GFModelCo
 template <int IR, GFStorable<IR, 1> T> struct GFModel<IR, 1, T> final : GFModelCommon<IR, 1, T> {
     using GFModelCommon<IR, 1, T>::GFModelCommon;
 
-    // ---- SolverObjectiveSpec overrides (see SolverInterfaceSpecs.h) ----
+    // ---- SolverObjectiveSpec overrides (see hven/model/piece_interfaces.h) ----
 
     /// @internal
     /// @brief Forward objective value evaluation to the stored function.
@@ -563,7 +563,7 @@ template <int IR, GFStorable<IR, 1> T> struct GFModel<IR, 1, T> final : GFModelC
     /// @internal @brief Store the function directly into a solver objective interface. @param oi
     /// Interface. @endinternal
     void pack_into_objective_interface(ObjectiveInterface &oi) const override {
-        oi.storage_.emplace<ObjectiveModel<T>>(this->data_);
+        oi.storage.emplace<ObjectiveModel<T>>(this->data_);
     }
 };
 
@@ -661,12 +661,14 @@ void GFModelCommon<IR, OR, T>::clone_into_dynamic(GFStorage<-1, -1> &s) const {
 // ==========================================================================
 // Section 7: how tycho's functions enter the solver interfaces
 //
-// hven does not infer what to store when a function converts to
-// ConstraintInterface / ObjectiveInterface. It asks
-// hven::solvers::SolverInterfaceAdapter<T>, which the owner of T specializes
-// in the file that defines T (see hven/solver_interface_adapter.h for the
-// contract). Two registrations live here, because both are about the erasure
-// machinery this file owns:
+// hven's primary SolverInterfaceAdapter template stores an unregistered type as
+// itself. tycho registers its families through hven::SolverInterfaceAdapter<T>,
+// specialized in the file that defines T (see hven/model/solver_interface_adapter.h
+// for the contract): DirectVFAdapter checks at compile time that a registered type
+// is a dense VectorFunction and not an erased handle. A type that is not
+// registered is accepted without that check.
+// Two registrations live here, because both are about the erasure machinery
+// this file owns:
 //
 //   * DirectVFAdapter — the policy every concrete VectorFunction family
 //     registers through, one erasure and one virtual dispatch per solver call.
@@ -685,7 +687,7 @@ namespace tycho::solvers {
 ///
 /// ```cpp
 /// template <class DODE, class Integ>
-/// struct hven::solvers::SolverInterfaceAdapter<tycho::oc::CentralShootingDefect<DODE, Integ>>
+/// struct hven::SolverInterfaceAdapter<tycho::oc::CentralShootingDefect<DODE, Integ>>
 ///     : tycho::solvers::DirectVFAdapter<tycho::oc::CentralShootingDefect<DODE, Integ>> {};
 /// ```
 ///
@@ -695,7 +697,7 @@ namespace tycho::solvers {
 /// direct storage would be erased twice.
 /// @tparam T  The concrete function type being registered.
 /// @endinternal
-template <class T> struct DirectVFAdapter : hven::solvers::DirectFunctionModel<T> {
+template <class T> struct DirectVFAdapter : hven::DirectFunctionModel<T> {
     static_assert(tycho::vf::DenseVectorFunction<T>,
                   "DirectVFAdapter: T is not a dense VectorFunction. Only a dense "
                   "VectorFunction carries the constraint/objective surface the solver "
@@ -708,7 +710,7 @@ template <class T> struct DirectVFAdapter : hven::solvers::DirectFunctionModel<T
 
 } // namespace tycho::solvers
 
-namespace hven::solvers {
+namespace hven {
 
 /// @internal
 /// @brief Adapter that hands GenericFunction's wrapped function to the solver
@@ -750,4 +752,4 @@ template <int IR, int OR> struct SolverInterfaceAdapter<tycho::vf::GenericFuncti
     }
 };
 
-} // namespace hven::solvers
+} // namespace hven

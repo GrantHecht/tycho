@@ -446,11 +446,11 @@ if __name__ == "__main__":
         phase1, phase4, ["R", "V", "t", "U"], auto_scale="auto"
     )
 
-    ipm = solvs.IPM()
-    ipm.set_opt_ls_mode("L1")
-    ipm.set_soe_ls_mode("L1")
-    ipm.set_max_ls_iters(2)
-    ipm.set_print_level(0)
+    ipm = solvs.IPM(
+        {
+            "advanced.solve_line_search_mode": "kL1",
+        }
+    )
     ocp.solve(ipm, presolve=True)
 
     Phase1Traj = phase1.return_traj()  # or ocp.phase(i).return_traj()

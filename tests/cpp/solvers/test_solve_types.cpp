@@ -17,15 +17,14 @@
 
 using tycho::solvers::Mode;
 using tycho::solvers::mode_from_string;
-using tycho::solvers::PhaseResult;
 using tycho::solvers::SolveResult;
 using tycho::solvers::StageResult;
 
 namespace {
 
-StageResult solve_types_make_stage(tycho::ConvergenceFlags flag, double objective, int iterations) {
+StageResult solve_types_make_stage(hven::SolveStatus status, double objective, int iterations) {
     StageResult stage;
-    stage.flag_ = flag;
+    stage.status_ = status;
     stage.objective_ = objective;
     stage.iterations_ = iterations;
     return stage;
@@ -55,10 +54,9 @@ TEST(SolveTypes, ModeToStringRoundTrips) {
 
 TEST(SolveTypes, ConveniencesForwardToFinalStage) {
     SolveResult result;
-    result.stages_.push_back(
-        solve_types_make_stage(tycho::ConvergenceFlags::NOTCONVERGED, 1.0, 10));
-    result.stages_.push_back(solve_types_make_stage(tycho::ConvergenceFlags::CONVERGED, 2.0, 20));
-    result.flag_ = result.stages_.back().flag_;
+    result.stages_.push_back(solve_types_make_stage(hven::SolveStatus::kIterationLimit, 1.0, 10));
+    result.stages_.push_back(solve_types_make_stage(hven::SolveStatus::kOptimal, 2.0, 20));
+    result.status_ = result.stages_.back().status_;
 
     EXPECT_DOUBLE_EQ(result.objective(), 2.0);
     EXPECT_EQ(result.iterations(), 20);
@@ -74,17 +72,34 @@ TEST(SolveTypes, EmptyResultRefusesConveniences) {
 
 TEST(SolveTypes, BoolCountsAcceptableAsConverged) {
     SolveResult converged_result;
-    converged_result.flag_ = tycho::ConvergenceFlags::CONVERGED;
+    converged_result.status_ = hven::SolveStatus::kOptimal;
     EXPECT_TRUE(converged_result.converged());
     EXPECT_TRUE(static_cast<bool>(converged_result));
 
     SolveResult acceptable_result;
-    acceptable_result.flag_ = tycho::ConvergenceFlags::ACCEPTABLE;
+    acceptable_result.status_ = hven::SolveStatus::kAcceptable;
     EXPECT_TRUE(acceptable_result.converged());
     EXPECT_TRUE(static_cast<bool>(acceptable_result));
 
     SolveResult not_converged_result;
-    not_converged_result.flag_ = tycho::ConvergenceFlags::NOTCONVERGED;
+    not_converged_result.status_ = hven::SolveStatus::kIterationLimit;
     EXPECT_FALSE(not_converged_result.converged());
     EXPECT_FALSE(static_cast<bool>(not_converged_result));
+}
+
+TEST(SolveTypes, InterruptedAndInfeasibleAreNotConverged) {
+    SolveResult interrupted_result;
+    interrupted_result.status_ = hven::SolveStatus::kInterrupted;
+    EXPECT_FALSE(interrupted_result.converged());
+    EXPECT_FALSE(static_cast<bool>(interrupted_result));
+
+    SolveResult infeasible_result;
+    infeasible_result.status_ = hven::SolveStatus::kInfeasible;
+    EXPECT_FALSE(infeasible_result.converged());
+    EXPECT_FALSE(static_cast<bool>(infeasible_result));
+}
+
+TEST(SolveTypes, DefaultStageResultIsNumericalError) {
+    StageResult stage;
+    EXPECT_EQ(stage.status_, hven::SolveStatus::kNumericalError);
 }

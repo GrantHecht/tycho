@@ -66,15 +66,17 @@ if __name__ == "__main__":
     # Some loose bounds on variables
     phase.add_lu_var_bound("Path", 0, -50, 50)
     phase.add_lu_var_bound("Path", 2, -50, 50)
-    # Enable line searches
-    ipm = solvs.IPM()
-    ipm.set_opt_ls_mode("L1")
-    ipm.set_soe_ls_mode("L1")
-    ## Neccessary for this problem
-    ipm.set_qp_ordering_mode("MINDEG")
-    ipm.print_level = 2
+    # Line searches for feasibility solves only
+    ipm = solvs.IPM(
+        {
+            "common.verbosity": "kWarnings",
+            "common.threads": 1,
+            "advanced.solve_line_search_mode": "kL1",
+            ## Neccessary for this problem
+            "linear.ordering": "kMinimumDegree",
+        }
+    )
     phase.set_num_partitions(1)
-    ipm.qp_threads = 1
 
     # Enable Adaptive Mesh
     phase.set_adaptive_mesh(True)
@@ -82,8 +84,8 @@ if __name__ == "__main__":
     phase.set_mesh_tol(1.0e-6)  # default = 1.0e-6
     ## Set Max number of mesh iterations:
     phase.set_max_mesh_iters(10)  # default = 10
-    ## Make sure to set optimizer Econtol to be the same as or smaller than MeshTol
-    ipm.set_eq_con_tol(1.0e-7)
+    ## Make sure optimizer feasibility_tol is no larger than MeshTol
+    ipm.options["common.feasibility_tol"] = 1.0e-7
 
     # Recommended to run with a feasible fallback enabled
     result = phase.solve(ipm)

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-run_corpus.py — interior-point solver robustness corpus scoring harness
+run_corpus.py — solver robustness corpus scoring harness
 
-Runs the problem modules registered in ``tests/corpus/registry.py`` and
-scores each against the interior-point solver's convergence flag, subprocess-isolated (one
-child process per problem, per the proven pattern in ``run_examples.py``)
-so a hang or crash in one problem cannot take down the rest of the corpus.
-Never gates: the corpus is *expected* to contain problems today's interior-point solver
-struggles with — this script only produces scorecards (JSONL).
+Runs the problem modules registered in ``tests/corpus/registry.py`` and scores
+each against the solver's solve status, subprocess-isolated (one child process
+per problem, per the proven pattern in ``run_examples.py``) so a hang or crash
+in one problem cannot take down the rest of the corpus. Never gates: the corpus
+is expected to contain problems the solver struggles with — this script only
+produces scorecards (JSONL).
 
 This file is also its own subprocess child entry point (``--_child``) —
 there is no separate child script.
@@ -18,28 +18,28 @@ Usage:
 Options:
     --out PATH            Output JSONL path (default: corpus_results.jsonl
                            in the current directory).
-    --backend {psiopt,ipopt}  NLP solver backend to drive every selected
-                           problem through (default: psiopt). ipopt requires
-                           a Tycho build configured with -DENABLE_IPOPT=ON
-                           (checked up front via tychopy.solvers.ipopt_available()
-                           before any child is spawned).
+    --backend {ipm,sqp,ipopt}  Solver backend to drive every selected problem
+                           through (default: ipm). ipm and sqp build the
+                           corresponding Tycho engine and apply module and
+                           --config options to its ``.options`` view. ipopt
+                           requires a Tycho build configured with
+                           -DENABLE_IPOPT=ON and takes its options as verbatim
+                           strings.
     --call-shape {module,optimize}  How to invoke each problem (default:
-                           module, today's behavior). 'optimize' always runs
-                           a single Optimal-mode solve() call, for
-                           cross-backend comparability with the ipopt
-                           backend's single-solve mapping.
-    --config KEY=VALUE...  Zero or more KEY=VALUE pairs. On the psiopt
-                           backend these are applied to the interior-point
-                           solver engine via setattr() inside the child
-                           subprocess, immediately before solve() (values are
-                           parsed as int, then float, then left as str, in
-                           that order). On the ipopt backend these instead
-                           populate the IpoptSolver engine's .options dict
-                           verbatim as strings (Ipopt's own option parser
-                           does its own type coercion).
-    --preset NAME          Reserved for a future named-configuration table.
-                           No presets are defined yet; passing this always
-                           errors with a clear message.
+                           module). 'module' runs the module's declared
+                           SOLVE_CALL; 'optimize' always runs a single
+                           Optimal-mode solve() call instead.
+    --config KEY=VALUE...  Zero or more KEY=VALUE pairs. On the ipm and sqp
+                           backends values are parsed as int, then float, then
+                           true/false (any case) as bool, then kept as text,
+                           and set with ``engine.options[key] = value``. On
+                           the ipopt backend they populate the IpoptSolver
+                           engine's .options dict verbatim as strings.
+    --preset NAME          Named engine configuration for the ipm backend
+                           only (e.g. classic, filter_l1, soc_recovery_l1,
+                           soc_proximal, merit_l1). Applied before the
+                           problem's options and --config; allowed only with
+                           --backend ipm.
     --filter SUBSTRING     Only run problems whose module name contains
                            SUBSTRING (default: run everything registered).
     --cbwr                 Set MKL_CBWR=AUTO,STRICT in the child environment
@@ -48,20 +48,20 @@ Options:
                            appending one JSONL record per run — used to
                            check repeat-to-repeat determinism.
     --diff A.jsonl B.jsonl  Instead of running anything, print a per-problem
-                           table of status/iteration changes between two
-                           previously recorded JSONL files, plus summary
-                           counts, and exit. Records from before the
-                           --backend column existed are treated as "psiopt".
+                           table of status, iteration, and objective changes
+                           between two previously recorded JSONL files, plus
+                           summary counts, and exit. Records from before the
+                           backend column existed are treated as "ipm".
 
-See tests/corpus/README.md for the full problem-module contract, the exact
-ConvergenceFlags -> status mapping, and the JSONL schema.
+See tests/corpus/README.md for the full problem-module contract and the JSONL
+schema.
 """
 
 import argparse
 import importlib
 import json
+import math
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -85,34 +85,49 @@ if str(CORPUS_DIR) not in sys.path:
 
 DEFAULT_OUT = "corpus_results.jsonl"
 
-# ANSI SGR sequences wrap the interior-point solver's colored console output; strip them before
-# hunting for the iteration count.
-_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
-# The bitwise-reproducibility (CBWR) work's proven instrument: the interior-point solver prints
-# " Iterations : N" once per solve when print_level < 2 (the library
-# default).
-_ITER_RE = re.compile(r"Iterations : *([0-9]+)")
-
-# Exhaustive ConvergenceFlags -> harness status mapping. Verified
-# against _tychopy.solvers.ConvergenceFlags (5 members) — see README.md.
-_FLAG_TO_STATUS = {
-    "CONVERGED": "converged",
-    "ACCEPTABLE": "acceptable",
-    "NOTCONVERGED": "failed",
-    "DIVERGING": "diverged",
-    "SINGULAR_KKT": "singular_kkt",
+# Exhaustive SolveStatus name -> harness status mapping.
+_STATUS_NAMES = {
+    "kOptimal": "converged",
+    "kAcceptable": "acceptable",
+    "kInfeasible": "infeasible",
+    "kStalled": "stalled",
+    "kIterationLimit": "iteration_limit",
+    "kWorkLimit": "work_limit",
+    "kTimeLimit": "time_limit",
+    "kInterrupted": "interrupted",
+    "kDiverging": "diverged",
+    "kNumericalError": "numerical_error",
 }
 
 # Relative ranking used by --diff to classify a status change as an
-# improvement or a regression (lower is better).
+# improvement or a regression (lower is better). "failed" and "singular_kkt"
+# are statuses of older recorded files. Every status from infeasible through
+# failed shares failed's rank; a change among them is reported as changed.
 _STATUS_RANK = {
     "converged": 0,
     "acceptable": 1,
-    "failed": 2,
-    "diverged": 3,
-    "singular_kkt": 4,
-    "timeout": 5,
-    "error": 6,
+    "feasible": 2,
+    "infeasible": 4,
+    "stalled": 4,
+    "iteration_limit": 4,
+    "work_limit": 4,
+    "time_limit": 4,
+    "failed": 4,
+    "interrupted": 5,
+    "diverged": 6,
+    "numerical_error": 7,
+    "singular_kkt": 7,
+    "timeout": 8,
+    "error": 9,
+}
+
+_FAILED_GROUP = {
+    "infeasible",
+    "stalled",
+    "iteration_limit",
+    "work_limit",
+    "time_limit",
+    "failed",
 }
 
 
@@ -133,6 +148,11 @@ def _parse_config_value(raw: str):
             return caster(raw)
         except ValueError:
             pass
+    lowered = raw.lower()
+    if lowered == "true":
+        return True
+    if lowered == "false":
+        return False
     return raw
 
 
@@ -140,11 +160,9 @@ def _parse_config_args(pairs, verbatim: bool = False) -> dict:
     """Parse --config KEY=VALUE pairs.
 
     ``verbatim`` selects the ipopt backend's semantics: every value stays a
-    plain string (Ipopt's own option parser does its own type coercion) and
-    populates the ``IpoptSolver`` engine's ``.options`` dict rather than
-    being setattr()'d onto the interior-point solver engine, where values
-    are cast int, then float, then left as str (see the psiopt-backend
-    docstring at the top of this file).
+    plain string (Ipopt's own option parser does its own type coercion).
+    Otherwise values are parsed as int, then float, then true/false (any
+    case) as bool, then kept as text.
     """
     config = {}
     for item in pairs or []:
@@ -160,19 +178,20 @@ def _parse_config_args(pairs, verbatim: bool = False) -> dict:
 # ---------------------------------------------------------------------------
 #
 # The result is written to a dedicated file rather than printed to stdout.
-# The interior-point solver's C++ console output goes through its own (fmt-buffered) stdio
+# The solver's C++ console output goes through its own (fmt-buffered) stdio
 # stream; when captured through a pipe, that buffer flushes on its own
 # schedule relative to Python's `sys.stdout`, and the two interleave at the
-# byte level rather than the line level (observed: a printed JSON result
-# line landing mid-way through a still-buffered interior-point solver output line). A
-# result *file*, read only after the child process has fully exited, sidesteps
-# that race entirely; the iteration count is still parsed from captured
-# stdout, which is unaffected (the parent only greps it for the regex, it
-# never needs a specific line to be intact).
+# byte level rather than the line level. A result *file*, read only after the
+# child process has fully exited, sidesteps that race entirely.
 
 
 def _run_child(
-    module_name: str, config: dict, result_file: str, backend: str, call_shape: str
+    module_name: str,
+    config: dict,
+    result_file: str,
+    backend: str,
+    call_shape: str,
+    preset: str = None,
 ) -> int:
     registry = _import_registry()
     if module_name not in registry.ALL_PROBLEMS:
@@ -185,25 +204,19 @@ def _run_child(
 
     def configure(engine):
         for key, value in config.items():
-            try:
-                setattr(engine, key, value)
-            except TypeError:
-                # Enum-typed properties reject raw ints/strings; coerce through
-                # the property's own enum type (by value for ints, by member
-                # name for strings) and let a genuine mismatch raise.
-                current = getattr(engine, key)
-                enum_type = type(current)
-                if isinstance(value, int):
-                    setattr(engine, key, enum_type(value))
-                else:
-                    setattr(engine, key, getattr(enum_type, str(value)))
+            engine.options[key] = value
 
     # config doubles as backend_options on the ipopt backend (see
     # _parse_config_args's verbatim mode, selected by the parent when
-    # --backend ipopt); the psiopt-only `configure` closure above is simply
-    # unused on that path (driver.run never calls it for backend="ipopt").
+    # --backend ipopt); the configure closure above is unused on that path
+    # (driver.run never calls it for backend="ipopt").
     result = driver.run(
-        mod, configure, backend=backend, backend_options=config, call_shape=call_shape
+        mod,
+        configure,
+        backend=backend,
+        backend_options=config,
+        call_shape=call_shape,
+        preset=preset,
     )
     with open(result_file, "w", encoding="utf-8") as f:
         json.dump(result, f)
@@ -215,6 +228,83 @@ def _run_child(
 # ---------------------------------------------------------------------------
 
 
+def _record_from_result(
+    name: str,
+    tier: str,
+    child_result,
+    wall_s: float,
+    returncode,
+    backend: str,
+    call_shape: str,
+    feasible_mode: bool = False,
+    preset: str = None,
+    config: dict = None,
+) -> dict:
+    def error_record(note: str) -> dict:
+        return {
+            "problem": name,
+            "tier": tier,
+            "status": "error",
+            "solve_status": None,
+            "fallback_status": None,
+            "stop_reason": None,
+            "message": None,
+            "iterations": -1,
+            "wall_s": wall_s,
+            "objective": None,
+            "returncode": returncode,
+            "notes": note,
+            "backend": backend,
+            "call_shape": call_shape,
+            "preset": preset,
+            "config": config or {},
+        }
+
+    if not isinstance(child_result, dict):
+        return error_record(
+            "malformed result file: expected a JSON object, got "
+            f"{type(child_result).__name__}"
+        )
+    solve_status = child_result.get("solve_status")
+    if not isinstance(solve_status, str):
+        return error_record(
+            "malformed result file: solve_status must be a string, got "
+            f"{type(solve_status).__name__}"
+        )
+
+    notes = child_result.get("notes") or ""
+    status = _STATUS_NAMES.get(solve_status)
+    if status is None:
+        status = "error"
+        notes = f"{notes}; unknown solve status {solve_status!r}".strip("; ")
+    elif feasible_mode and status in ("converged", "acceptable"):
+        status = "feasible"
+
+    iterations = child_result.get("iterations")
+    if not isinstance(iterations, int):
+        iterations = -1
+        notes = f"{notes}; iterations unavailable from child".strip("; ")
+
+    return {
+        "problem": name,
+        "tier": tier,
+        "status": status,
+        "solve_status": solve_status,
+        "fallback_status": child_result.get("fallback_status"),
+        "stop_reason": child_result.get("stop_reason"),
+        "message": child_result.get("message"),
+        "iterations": iterations,
+        "wall_s": wall_s,
+        "objective": child_result.get("objective"),
+        "returncode": returncode,
+        "notes": notes,
+        "backend": backend,
+        "call_shape": call_shape,
+        "preset": preset,
+        "config": config or {},
+    }
+
+
 def _score_one(
     name: str,
     tier: str,
@@ -223,7 +313,20 @@ def _score_one(
     env: dict,
     backend: str,
     call_shape: str,
+    feasible_mode=None,
+    preset: str = None,
 ) -> dict:
+    if feasible_mode is None:
+        try:
+            module = importlib.import_module(f"problems.{name}")
+            mode = getattr(module, "SOLVE_CALL", {}).get("mode", "optimal")
+            feasible_mode = (
+                call_shape == "module"
+                and backend != "ipopt"
+                and str(mode).lower() == "feasible"
+            )
+        except Exception:
+            feasible_mode = False
     fd, result_path = tempfile.mkstemp(prefix="corpus_result_", suffix=".json")
     os.close(fd)
     os.remove(result_path)  # only reserve the name; the child creates the file
@@ -242,6 +345,8 @@ def _score_one(
             "--_call-shape",
             call_shape,
         ]
+        if preset is not None:
+            cmd += ["--_preset", preset]
         t0 = time.monotonic()
         try:
             proc = subprocess.run(
@@ -260,7 +365,10 @@ def _score_one(
                 "problem": name,
                 "tier": tier,
                 "status": "timeout",
-                "flag": None,
+                "solve_status": None,
+                "fallback_status": None,
+                "stop_reason": None,
+                "message": None,
                 "iterations": -1,
                 "wall_s": wall_s,
                 "objective": None,
@@ -268,13 +376,11 @@ def _score_one(
                 "notes": f"killed after {timeout}s timeout",
                 "backend": backend,
                 "call_shape": call_shape,
+                "preset": preset,
+                "config": config or {},
             }
 
         wall_s = time.monotonic() - t0
-        stdout = proc.stdout or ""
-        stripped = _ANSI_RE.sub("", stdout)
-        iter_matches = [int(m) for m in _ITER_RE.findall(stripped)]
-        iterations = sum(iter_matches) if iter_matches else -1
 
         result_text = None
         if os.path.exists(result_path):
@@ -295,14 +401,19 @@ def _score_one(
                 "problem": name,
                 "tier": tier,
                 "status": "error",
-                "flag": None,
-                "iterations": iterations,
+                "solve_status": None,
+                "fallback_status": None,
+                "stop_reason": None,
+                "message": None,
+                "iterations": -1,
                 "wall_s": wall_s,
                 "objective": None,
                 "returncode": proc.returncode,
                 "notes": note,
                 "backend": backend,
                 "call_shape": call_shape,
+                "preset": preset,
+                "config": config or {},
             }
 
         try:
@@ -312,52 +423,36 @@ def _score_one(
                 "problem": name,
                 "tier": tier,
                 "status": "error",
-                "flag": None,
-                "iterations": iterations,
+                "solve_status": None,
+                "fallback_status": None,
+                "stop_reason": None,
+                "message": None,
+                "iterations": -1,
                 "wall_s": wall_s,
                 "objective": None,
                 "returncode": proc.returncode,
                 "notes": f"malformed result file: {exc}",
                 "backend": backend,
                 "call_shape": call_shape,
+                "preset": preset,
+                "config": config or {},
             }
     finally:
         if os.path.exists(result_path):
             os.remove(result_path)
 
-    flag_name = child_result.get("flag")
-    notes = child_result.get("notes") or ""
-    status = _FLAG_TO_STATUS.get(flag_name)
-    if status is None:
-        status = "error"
-        notes = f"{notes}; unknown convergence flag {flag_name!r}".strip("; ")
-
-    if backend == "ipopt":
-        # The interior-point solver's own console printer never runs a solve under this
-        # backend, so the "Iterations : N" instrument the psiopt path
-        # relies on (see the module docstring's "Iteration counting"
-        # description in tests/corpus/README.md) has nothing to match;
-        # trust the child's own count (driver.py's ipopt branch reads it
-        # straight from IpoptRunInfo.iterations) instead.
-        child_iterations = child_result.get("iterations")
-        if isinstance(child_iterations, int):
-            iterations = child_iterations
-        else:
-            notes = f"{notes}; iterations unavailable from instrument".strip("; ")
-
-    return {
-        "problem": name,
-        "tier": tier,
-        "status": status,
-        "flag": flag_name,
-        "iterations": iterations,
-        "wall_s": wall_s,
-        "objective": child_result.get("objective"),
-        "returncode": proc.returncode,
-        "notes": notes,
-        "backend": backend,
-        "call_shape": call_shape,
-    }
+    return _record_from_result(
+        name,
+        tier,
+        child_result,
+        wall_s,
+        proc.returncode,
+        backend,
+        call_shape,
+        feasible_mode=feasible_mode,
+        preset=preset,
+        config=config,
+    )
 
 
 def _build_env(cbwr: bool) -> dict:
@@ -374,15 +469,18 @@ def _print_table(records: list, out_path: Path) -> None:
         return
 
     col = max(len(r["problem"]) for r in records) + 2
+    status_col = max([len("status")] + [len(r["status"]) for r in records]) + 2
     print(f"Ran {len(records)} corpus record(s)  ->  {out_path}\n" + "=" * 78)
     print(
-        f"  {'problem'.ljust(col)}{'tier':<12}{'backend':<9}{'status':<10}"
+        f"  {'problem'.ljust(col)}{'tier':<12}{'backend':<9}"
+        f"{'status'.ljust(status_col)}"
         f"{'iters':>7}{'wall_s':>9}{'objective':>16}"
     )
     for r in records:
         obj = "None" if r["objective"] is None else f"{r['objective']:.6g}"
         print(
-            f"  {r['problem'].ljust(col)}{r['tier']:<12}{r['backend']:<9}{r['status']:<10}"
+            f"  {r['problem'].ljust(col)}{r['tier']:<12}{r['backend']:<9}"
+            f"{r['status'].ljust(status_col)}"
             f"{r['iterations']:>7}{r['wall_s']:>9.2f}{obj:>16}"
         )
 
@@ -405,9 +503,11 @@ def _load_jsonl(path: str) -> list:
             line = line.strip()
             if line:
                 record = json.loads(line)
-                # Records recorded before the backend column existed are
-                # implicitly psiopt runs (that was the only backend then).
-                record.setdefault("backend", "psiopt")
+                # Recorded files use the old backend name "psiopt"; a missing
+                # backend means the same thing.
+                if record.get("backend") in (None, "psiopt"):
+                    record["backend"] = "ipm"
+                    record["_old_backend"] = True
                 records.append(record)
     return records
 
@@ -419,6 +519,44 @@ def _group_last_per_problem(records: list) -> dict:
     for r in records:
         grouped[r["problem"]] = r
     return grouped
+
+
+_RETRY_CACHE: dict = {}
+
+
+def _problem_has_feasibility_retry(name: str) -> bool:
+    if name in _RETRY_CACHE:
+        return _RETRY_CACHE[name]
+    try:
+        module = importlib.import_module(f"problems.{name}")
+        has_retry = bool(getattr(module, "SOLVE_CALL", {}).get("feasible_fallback"))
+    except Exception:
+        has_retry = False
+    _RETRY_CACHE[name] = has_retry
+    return has_retry
+
+
+def _old_record_may_be_retry(record: dict, name: str) -> bool:
+    return (
+        record.get("_old_backend", False)
+        and "fallback_status" not in record
+        and _problem_has_feasibility_retry(name)
+    )
+
+
+def _objective_changed(ra: dict, rb: dict) -> bool:
+    oa, ob = ra.get("objective"), rb.get("objective")
+    if not (
+        isinstance(oa, (int, float))
+        and isinstance(ob, (int, float))
+        and math.isfinite(oa)
+        and math.isfinite(ob)
+    ):
+        return False
+    diff = abs(ob - oa)
+    if abs(oa) < 1:
+        return diff > 1e-4
+    return diff / abs(oa) > 1e-4
 
 
 def _print_diff(path_a: str, path_b: str) -> None:
@@ -433,16 +571,25 @@ def _print_diff(path_a: str, path_b: str) -> None:
         f"{'status (a -> b)':<28}{'iterations (a -> b)'}"
     )
 
-    unchanged = improved = regressed = only_a = only_b = 0
+    unchanged = changed = changed_objective = 0
+    improved = regressed = only_a = only_b = not_comparable = 0
     for name in names:
         ra, rb = a.get(name), b.get(name)
         if ra is None:
             only_b += 1
-            print(f"  {name.ljust(col)}{'':<20}{'(missing) -> ' + rb['status']}")
+            annotations = []
+            if _old_record_may_be_retry(rb, name):
+                annotations.append("new status may be the retry's")
+            extra = "  " + "; ".join(annotations) if annotations else ""
+            print(f"  {name.ljust(col)}{'':<20}{'(missing) -> ' + rb['status']}{extra}")
             continue
         if rb is None:
             only_a += 1
-            print(f"  {name.ljust(col)}{'':<20}{ra['status'] + ' -> (missing)'}")
+            annotations = []
+            if _old_record_may_be_retry(ra, name):
+                annotations.append("old status may be the retry's")
+            extra = "  " + "; ".join(annotations) if annotations else ""
+            print(f"  {name.ljust(col)}{'':<20}{ra['status'] + ' -> (missing)'}{extra}")
             continue
 
         ba, bb = ra["backend"], rb["backend"]
@@ -454,24 +601,47 @@ def _print_diff(path_a: str, path_b: str) -> None:
         if ia >= 0 and ib >= 0:
             delta_str += f" ({ib - ia:+d})"
 
-        status_str = f"{sa} -> {sb}" if sa != sb else sa
-        print(f"  {name.ljust(col)}{backend_str:<20}{status_str:<28}{delta_str}")
-
-        if sa == sb:
-            unchanged += 1
+        annotations = []
+        old_may_be_retry = _old_record_may_be_retry(ra, name)
+        new_may_be_retry = _old_record_may_be_retry(rb, name)
+        if old_may_be_retry or new_may_be_retry:
+            not_comparable += 1
+            annotations.append("not comparable")
         else:
             rank_a = _STATUS_RANK.get(sa, 99)
             rank_b = _STATUS_RANK.get(sb, 99)
-            if rank_b < rank_a:
+            if sa == sb:
+                unchanged += 1
+                if sa == "converged" and _objective_changed(ra, rb):
+                    changed_objective += 1
+                    annotations.append("changed objective")
+            elif rank_a == rank_b:
+                if sa in _FAILED_GROUP and sb in _FAILED_GROUP:
+                    changed += 1
+                    annotations.append("changed")
+                else:
+                    unchanged += 1
+            elif rank_b < rank_a:
                 improved += 1
             else:
                 regressed += 1
 
+        if old_may_be_retry:
+            annotations.append("old status may be the retry's")
+        if new_may_be_retry:
+            annotations.append("new status may be the retry's")
+
+        status_str = f"{sa} -> {sb}" if sa != sb else sa
+        extra = "  " + "; ".join(annotations) if annotations else ""
+        print(f"  {name.ljust(col)}{backend_str:<20}{status_str:<28}{delta_str}{extra}")
+
     print("\n" + "=" * 78)
     print(
-        f"Summary: {len(names)} problem(s); {unchanged} unchanged, {improved} improved, "
+        f"Summary: {len(names)} problem(s); {unchanged} unchanged, {changed} changed, "
+        f"{changed_objective} changed objective, {improved} improved, "
         f"{regressed} regressed, {only_a} only-in-a, {only_b} only-in-b"
     )
+    print(f"not comparable: {not_comparable}")
 
 
 # ---------------------------------------------------------------------------
@@ -486,20 +656,20 @@ def _parse_args():
     parser.add_argument("--out", default=DEFAULT_OUT, help="Output JSONL path.")
     parser.add_argument(
         "--backend",
-        choices=("psiopt", "ipopt"),
-        default="psiopt",
-        help="NLP solver backend to drive every selected problem through "
-        "(default: psiopt). ipopt requires a Tycho build configured with "
-        "-DENABLE_IPOPT=ON.",
+        choices=("ipm", "sqp", "ipopt"),
+        default="ipm",
+        help="Solver backend to drive every selected problem through "
+        "(default: ipm). ipm and sqp build the corresponding engine and set "
+        "its options; ipopt requires a Tycho build configured with "
+        "-DENABLE_IPOPT=ON and takes string options.",
     )
     parser.add_argument(
         "--call-shape",
         choices=("module", "optimize"),
         default="module",
         help="How to invoke each problem: 'module' runs the module's declared "
-        "SOLVE_CALL (default, today's behavior); 'optimize' runs a single "
-        "Optimal-mode solve() call regardless, for cross-backend "
-        "comparability with the ipopt backend's single-solve mapping.",
+        "SOLVE_CALL (default); 'optimize' always runs a single Optimal-mode "
+        "solve() call instead.",
     )
     parser.add_argument(
         "--config",
@@ -507,15 +677,17 @@ def _parse_args():
         action="extend",
         default=[],
         metavar="KEY=VALUE",
-        help="KEY=VALUE pairs: setattr onto the engine in the child "
-        "(--backend psiopt) or populate the IpoptSolver engine's .options "
-        "dict verbatim as strings (--backend ipopt).",
+        help="KEY=VALUE pairs: on ipm and sqp parsed as int, float, bool "
+        "('true'/'false'), or text and set with engine.options[key] = value "
+        "in the child; on ipopt populate the IpoptSolver engine's .options "
+        "dict verbatim as strings.",
     )
     parser.add_argument(
         "--preset",
         default=None,
         metavar="NAME",
-        help="Reserved for a future named-configuration table (not yet implemented).",
+        help="Named engine configuration for the ipm backend only. Applied "
+        "before the problem's options and --config.",
     )
     parser.add_argument(
         "--filter",
@@ -539,14 +711,18 @@ def _parse_args():
         nargs=2,
         default=None,
         metavar=("A.jsonl", "B.jsonl"),
-        help="Print a status/iteration diff between two recorded JSONL files and exit.",
+        help=(
+            "Print a status/iteration/objective diff between two recorded JSONL "
+            "files and exit."
+        ),
     )
     # Private child-mode flags: this file is its own subprocess entry point.
     parser.add_argument("--_child", default=None, help=argparse.SUPPRESS)
     parser.add_argument("--_config", default=None, help=argparse.SUPPRESS)
     parser.add_argument("--_result-file", default=None, help=argparse.SUPPRESS)
-    parser.add_argument("--_backend", default="psiopt", help=argparse.SUPPRESS)
+    parser.add_argument("--_backend", default="ipm", help=argparse.SUPPRESS)
     parser.add_argument("--_call-shape", default="module", help=argparse.SUPPRESS)
+    parser.add_argument("--_preset", default=None, help=argparse.SUPPRESS)
     return parser.parse_args()
 
 
@@ -574,6 +750,7 @@ def main() -> None:
                 args._result_file,
                 args._backend,
                 args._call_shape,
+                args._preset,
             )
         )
 
@@ -581,11 +758,8 @@ def main() -> None:
         _print_diff(args.diff[0], args.diff[1])
         return
 
-    if args.preset is not None:
-        raise SystemExit(
-            "--preset is reserved for a future named-configuration table; no "
-            "presets are defined yet. Use --config KEY=VALUE instead."
-        )
+    if args.preset is not None and args.backend != "ipm":
+        raise SystemExit("--preset is only allowed with --backend ipm.")
 
     if args.backend == "ipopt":
         _check_ipopt_available()
@@ -604,10 +778,23 @@ def main() -> None:
         mod = importlib.import_module(f"problems.{name}")
         tier = mod.TIER
         timeout = mod.TIMEOUT
+        feasible_mode = (
+            args.call_shape == "module"
+            and args.backend != "ipopt"
+            and str(mod.SOLVE_CALL.get("mode", "optimal")).lower() == "feasible"
+        )
         for _ in range(args.repeat):
             records.append(
                 _score_one(
-                    name, tier, timeout, config, env, args.backend, args.call_shape
+                    name,
+                    tier,
+                    timeout,
+                    config,
+                    env,
+                    args.backend,
+                    args.call_shape,
+                    feasible_mode=feasible_mode,
+                    preset=args.preset,
                 )
             )
 

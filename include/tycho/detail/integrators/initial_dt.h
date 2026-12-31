@@ -11,6 +11,8 @@
 #include <limits>
 #include <stdexcept>
 
+#include <hven/core/errors.h>
+
 namespace tycho::integrators {
 
 /// Hairer-Wanner initial-step estimate.
@@ -90,7 +92,7 @@ double estimate_initial_dt(const DODE &ode, const InputVec &x0, double tf, const
     // of the estimator itself, not of its callers. Matches OrdinaryDiffEq, whose
     // dt = NaN path aborts via ReturnCode.DtNaN.
     if (!std::isfinite(t0) || !std::isfinite(tf)) {
-        throw std::runtime_error(
+        throw hven::EvaluationError(
             "estimate_initial_dt (Hairer-Wanner initial-dt): non-finite integration "
             "endpoint (t0 or tf is NaN/Inf); cannot compute an initial step.");
     }
@@ -163,7 +165,7 @@ double estimate_initial_dt(const DODE &ode, const InputVec &x0, double tf, const
     // finite whenever every sk[i] > 0, so a non-finite dt0 uniquely signals the
     // degenerate 0/0 scaling. Matches OrdinaryDiffEq's dt = NaN -> DtNaN abort.
     if (!std::isfinite(dt0)) {
-        throw std::runtime_error(
+        throw hven::EvaluationError(
             "estimate_initial_dt (Hairer-Wanner initial-dt): non-finite trial step "
             "dt0 from degenerate error scaling (sk[i] = atol[i] + |x0[i]|*rtol[i] == 0 "
             "— check for atol[i] == 0 on a zero state component).");

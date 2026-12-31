@@ -77,14 +77,14 @@ def Job(a, b, n, L):
     phase.add_integral_objective(Energy(), [0, 2])
     phase.add_integral_param_function(Length(), [2], 0)
 
-    ipm = solvs.IPM()
-    ipm.set_opt_ls_mode("L1")
-    ipm.set_max_ls_iters(2)
-    # A batched Jet run only auto-silences an engine still at the class
-    # default print_level (0); an explicit non-default value here is
-    # honored and would flood the console across 100 jobs. Use a silent
-    # level explicitly.
-    ipm.print_level = 3
+    # The classic search takes far fewer iterations here.
+    # Jet runs every clone of this engine with one thread and no output.
+    ipm = solvs.IPM(
+        {
+            "common.verbosity": "kSilent",
+        },
+        preset="classic",
+    )
 
     # Stage the batched (Jet) solve: presolve=True runs a Feasible stage
     # first, then the Optimal main stage. phase.set_jet_job() keeps `ipm`

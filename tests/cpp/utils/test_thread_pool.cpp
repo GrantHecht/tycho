@@ -5,23 +5,25 @@
 // work stealing, thread counts, and shutdown behavior.
 ///////////////////////////////////////////////////////////////////////////////
 
+#include "test_utils.h"
 #include "tycho/detail/hven_namespaces.h"
 #include "tycho/detail/utils/thread_pool.h"
-#include "test_utils.h"
 #include <atomic>
 #include <chrono>
 #include <gtest/gtest.h>
+#include <hven/core/errors.h>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 using TychoTest::ScopedThreadCount;
 
 /// Test-only accessor for ThreadPool::reset() (now private).
-namespace hven::utils {
+namespace hven::detail {
 struct ThreadPoolTestAccess {
     static void reset(ThreadPool &pool, unsigned n) { pool.reset(n); }
 };
-} // namespace hven::utils
+} // namespace hven::detail
 using tycho::utils::ThreadPoolTestAccess;
 
 TEST(ThreadPoolTest, ConstructDefault) {
@@ -276,63 +278,62 @@ TEST(DispatchHelpers, NestedDispatch_MainThread_Succeeds) {
 }
 
 TEST(DispatchHelpers, NestedDispatch_PoolWorker_Throws) {
-    // Dispatch from a pool worker must be rejected. parallel_sequence runs
-    // i=0..2 on pool workers and i=3 inline; each attempts nested dispatch
-    // and throws. DispatchContext's aggregation wraps the 3 concurrent
-    // worker exceptions into a runtime_error whose message includes every
-    // "nested dispatch from pool worker" string — callers can no longer
-    // lose N-1 of the failures to stderr.
+    // A pool worker must not dispatch to the pool. Indices 0 to 2 run on
+    // workers and are refused; index 3 runs on the calling thread, where a
+    // nested dispatch is allowed. One worker's logic_error arrives unchanged.
     ScopedThreadCount guard(4);
     try {
         tycho::utils::parallel_sequence(
             4, [](int) { tycho::utils::parallel_blocks(4, [](int, int) {}, 2); });
         FAIL() << "Expected exception";
-    } catch (const std::runtime_error &e) {
-        std::string msg(e.what());
-        EXPECT_NE(msg.find("nested dispatch from pool worker"), std::string::npos)
-            << "Aggregated message must include the underlying logic_error: " << msg;
+    } catch (const std::logic_error &e) {
+        const std::string msg(e.what());
+        EXPECT_NE(msg.find("nested dispatch from pool worker"), std::string::npos) << msg;
     }
 }
 
-TEST(DispatchHelpers, DispatchContext_AggregatesUpToCapAndCountsSuppressed) {
-    // DispatchContext caps captured exceptions at kMaxCaptured=16; throws
-    // beyond that increment the suppressed counter and are reported in the
-    // aggregated message tail. parallel_sequence(N) dispatches N-1 to the
-    // pool and runs index N-1 inline; only pool throws flow through
-    // DispatchContext, so to fire 17 captured-via-pool throws we need
-    // n = 18 (indices 0..16 → pool, throwing; index 17 inline, also throwing
-    // but rethrown only if the pool path is silent).
+TEST(DispatchHelpers, ManyExceptions_OneArrivesUnchanged) {
+    // Every index throws, more of them than a dispatch keeps. The caller gets
+    // one worker's exception with its own type and its own message.
     ScopedThreadCount guard(4);
-    constexpr int kPoolThrows = 17;
-    constexpr int kSequenceN = kPoolThrows + 1;
+    constexpr int kCount = 18; // indices 0 to 16 run on workers, 17 on the calling thread
     try {
-        tycho::utils::parallel_sequence(kSequenceN, [](int i) {
-            throw std::runtime_error("lane " + std::to_string(i));
-        });
-        FAIL() << "Expected aggregated runtime_error from " << kPoolThrows << " throwing lanes";
-    } catch (const std::runtime_error &e) {
-        std::string msg(e.what());
-        // Header reports the total pool-captured count (stored + suppressed).
-        EXPECT_NE(msg.find(std::to_string(kPoolThrows) + " concurrent worker exception(s)"),
-                  std::string::npos)
-            << "Header must report total throw count: " << msg;
-        // Suppressed tail reports the count beyond the cap.
-        EXPECT_NE(msg.find("and 1 more suppressed"), std::string::npos)
-            << "Tail must report suppressed count: " << msg;
-        // Cap was hit — slot index 15 must appear (last distinct stored slot).
-        EXPECT_NE(msg.find("--- [15] ---"), std::string::npos)
-            << "Capped slot index 15 must be present in body: " << msg;
-        // Slot 16 must NOT appear — that one was suppressed, not stored.
-        EXPECT_EQ(msg.find("--- [16] ---"), std::string::npos)
-            << "Slot 16 must NOT be in body (suppressed by cap): " << msg;
+        tycho::utils::parallel_sequence(
+            kCount, [](int i) { throw std::invalid_argument("lane " + std::to_string(i)); });
+        FAIL() << "Expected exception";
+    } catch (const std::invalid_argument &e) {
+        const std::string msg(e.what());
+        bool from_a_worker = false;
+        for (int i = 0; i < kCount - 1; ++i) {
+            from_a_worker = from_a_worker || msg == "lane " + std::to_string(i);
+        }
+        EXPECT_TRUE(from_a_worker) << msg;
     }
 }
 
-TEST(DispatchHelpers, DispatchContext_PreservesSingleExceptionType) {
-    // The n==1 fast path rethrows the original exception unchanged so callers
-    // see the typed exception (e.g., invalid_argument) rather than the
-    // composed runtime_error. Verifies the typed-preservation contract that
-    // decorate_trajectory's typed-rethrow ladder relies on.
+TEST(DispatchHelpers, ManyExceptions_AnEvaluationErrorYieldsToAnyOther) {
+    // A solver answers hven::EvaluationError with a shorter step, so another
+    // error thrown beside it must not be lost: neither a worker's nor the
+    // calling thread's.
+    ScopedThreadCount guard(4);
+    constexpr int kCount = 8; // indices 0 to 6 run on workers, 7 on the calling thread
+    for (int other : {0, 3, kCount - 1}) {
+        SCOPED_TRACE(other);
+        EXPECT_THROW(tycho::utils::parallel_sequence(kCount,
+                                                     [other](int i) {
+                                                         if (i == other) {
+                                                             throw std::out_of_range("other");
+                                                         }
+                                                         throw hven::EvaluationError("point");
+                                                     }),
+                     std::out_of_range);
+    }
+    EXPECT_THROW(
+        tycho::utils::parallel_sequence(kCount, [](int) { throw hven::EvaluationError("point"); }),
+        hven::EvaluationError);
+}
+
+TEST(DispatchHelpers, SingleException_KeepsItsType) {
     ScopedThreadCount guard(4);
     EXPECT_THROW(tycho::utils::parallel_sequence(4,
                                                  [](int i) {

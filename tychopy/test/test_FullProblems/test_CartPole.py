@@ -73,21 +73,20 @@ class test_CartPole(unittest.TestCase):
         phase.add_lu_var_bound("Path", 5, -umax, umax)
         phase.add_lu_var_bound("Path", 0, -dmax, dmax)
         phase.add_integral_objective(Args(1)[0] ** 2, [5])
-        ipm = ast.solvers.InteriorPointSolver()
-        ipm.print_level = 3
+        ipm = ast.solvers.IpmSolver({"common.verbosity": "kSilent"})
         Result = phase.solve(ipm)
 
-        Obj = ipm.last_obj_val
+        Obj = Result.objective()
         ObjError = abs(Obj - self.FinalObj)
 
         self.assertLess(
-            ipm.last_iter_num,
+            Result.iterations(),
             self.MaximumIters,
             "Optimizer iterations exceeded expected maximum",
         )
         self.assertEqual(
-            Result.flag,
-            ast.solvers.ConvergenceFlags.CONVERGED,
+            Result.status,
+            ast.solvers.SolveStatus.kOptimal,
             "Problem did not converge",
         )
         self.assertLess(

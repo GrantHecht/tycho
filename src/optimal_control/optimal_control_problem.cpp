@@ -14,7 +14,7 @@
 
 #include "tycho/detail/optimal_control/phase/optimal_control_problem.h"
 
-#include "tycho/detail/solvers_vf/transcribed_aggregate.h"
+#include "tycho/detail/solvers_vf/transcribed_problem.h"
 
 #include "tycho/detail/vf/scaling/auto_scaling_utils.h"
 
@@ -120,7 +120,7 @@ std::vector<Eigen::VectorXd> tycho::oc::OptimalControlProblemBase::get_test_inpu
 }
 
 void tycho::oc::OptimalControlProblemBase::transcribe_phases(
-    std::shared_ptr<NonLinearProgram> nlp, tycho::solvers::TranscriptionDeclaration &declaration) {
+    tycho::solvers::TranscriptionDeclaration &declaration) {
 
     if (this->phases.size() > 0) {
 
@@ -134,7 +134,7 @@ void tycho::oc::OptimalControlProblemBase::transcribe_phases(
             this->num_phase_vars_[i] = this->phases[i]->indexer_.num_phase_vars_;
         }
 
-        this->phases[0]->transcribe_phase(0, 0, 0, nlp, declaration, 0);
+        this->phases[0]->transcribe_phase(0, 0, 0, declaration, 0);
         this->num_phase_eq_cons_[0] = this->phases[0]->indexer_.num_phase_eq_cons_;
         this->num_phase_iq_cons_[0] = this->phases[0]->indexer_.num_phase_iq_cons_;
 
@@ -143,7 +143,7 @@ void tycho::oc::OptimalControlProblemBase::transcribe_phases(
             int Estart = this->num_phase_eq_cons_.segment(0, i).sum();
             int Istart = this->num_phase_iq_cons_.segment(0, i).sum();
 
-            this->phases[i]->transcribe_phase(Vstart, Estart, Istart, nlp, declaration, i);
+            this->phases[i]->transcribe_phase(Vstart, Estart, Istart, declaration, i);
             this->num_phase_eq_cons_[i] = this->phases[i]->indexer_.num_phase_eq_cons_;
             this->num_phase_iq_cons_[i] = this->phases[i]->indexer_.num_phase_iq_cons_;
         }
@@ -287,7 +287,7 @@ void tycho::oc::OptimalControlProblemBase::transcribe_links(
         }
 
         Eq.global_index_ = declaration.add_equality(ConstraintFunction(Func, VC[0], VC[1]),
-                                                    ThreadingFlags::ByApplication);
+                                                    ThreadingFlags::kByApplication);
         this->num_eq_funs_++;
     }
     for (auto &[key, Iq] : this->link_inequalities_) {
@@ -307,7 +307,7 @@ void tycho::oc::OptimalControlProblemBase::transcribe_links(
         }
 
         Iq.global_index_ = declaration.add_inequality(ConstraintFunction(Func, VC[0], VC[1]),
-                                                      ThreadingFlags::ByApplication);
+                                                      ThreadingFlags::kByApplication);
         this->num_iq_funs_++;
     }
     for (auto &[key, Ob] : this->link_objectives_) {
@@ -328,7 +328,7 @@ void tycho::oc::OptimalControlProblemBase::transcribe_links(
         }
 
         Ob.global_index_ = declaration.add_objective(ObjectiveFunction(Func, VC[0]),
-                                                     ThreadingFlags::ByApplication);
+                                                     ThreadingFlags::kByApplication);
 
         this->num_obj_funs_++;
     }
@@ -394,11 +394,10 @@ void tycho::oc::OptimalControlProblemBase::update_objective_scales(double scale)
 
 void tycho::oc::OptimalControlProblemBase::transcribe(bool showstats, bool showfuns) {
 
-    // Built into locals and committed together at the end, so a transcription
-    // that refuses part-way leaves the problem on the program it already had,
-    // with its published provider still describing that same program.
-    auto nlp = std::make_shared<NonLinearProgram>(this->num_partitions_);
-
+    // The new problem is committed only after the whole transcription succeeds.
+    // Because transcribe_phases rewrites the per-phase row counts in place, the
+    // stored constraint values and multipliers are invalidated before it runs:
+    // a refusal part-way must not leave them readable under a new layout.
     check_functions();
     if (this->auto_scaling_) {
         this->calc_auto_scales();
@@ -428,7 +427,11 @@ void tycho::oc::OptimalControlProblemBase::transcribe(bool showstats, bool showf
         }
     } release{&this->phases};
 
-    this->transcribe_phases(nlp, declaration);
+    this->invalidate_post_opt_info();
+    for (auto &phase : this->phases) {
+        phase->invalidate_post_opt_info();
+    }
+    this->transcribe_phases(declaration);
     this->transcribe_links(declaration);
 
     this->num_prob_vars_ = this->num_phase_vars_.sum() + this->num_link_params_;
@@ -436,21 +439,23 @@ void tycho::oc::OptimalControlProblemBase::transcribe(bool showstats, bool showf
     this->num_prob_iq_cons_ = this->num_phase_iq_cons_.sum() + this->num_link_iq_cons_;
     if (showstats)
         this->print_stats(showfuns);
-    declaration.lay(*nlp, this->num_prob_vars_, this->num_prob_eq_cons_, this->num_prob_iq_cons_);
-    auto provider = std::make_shared<tycho::solvers::TranscribedAggregate>(nlp);
-
-    this->nlp_ = std::move(nlp);
-    this->provider_ = std::move(provider);
+    auto problem =
+        declaration.lay(this->num_prob_vars_, this->num_prob_eq_cons_, this->num_prob_iq_cons_);
+    for (auto &phase : this->phases) {
+        phase->indexer_.problem_ = problem;
+    }
+    this->problem_ = std::move(problem);
 
     //////DO NOT GET RID OF THIS!!!!!!//
     this->do_transcription_ = false;
 }
 
-tycho::ConvergenceFlags tycho::oc::OptimalControlProblemBase::run_adaptive_mesh(EngineRef engine,
-                                                                                Mode mode,
-                                                                                SolveResult &r) {
+tycho::solvers::AmrLoopOutcome
+tycho::oc::OptimalControlProblemBase::run_adaptive_mesh(EngineRef engine, Mode mode,
+                                                        SolveResult &r) {
+    this->init_meshs();
     // The mesh-loop mechanics (stage bookkeeping, the re-transcription gate,
-    // the residual-report check, warm seeding, the banner/timer) live once in
+    // warm seeding, the banner/timer) live once in
     // BackendProblemBase::run_amr_loop(); only the mesh-representation-
     // specific pieces are supplied here.
     BackendProblemBase::AmrLoopHooks hooks;
@@ -461,7 +466,7 @@ tycho::ConvergenceFlags tycho::oc::OptimalControlProblemBase::run_adaptive_mesh(
     hooks.converged_message = "All Meshes Converged";
     hooks.not_converged_message = "All Meshes Not Converged";
 
-    return this->run_amr_loop(engine, mode, r, this->mesh_abort_flag_, this->max_mesh_iters_,
+    return this->run_amr_loop(engine, mode, r, this->mesh_abort_status_, this->max_mesh_iters_,
                               this->solve_only_first_, this->print_mesh_info_, hooks);
 }
 
@@ -497,9 +502,10 @@ void tycho::oc::OptimalControlProblemBase::print_stats(bool showfuns) {
             cout << "************************************************************" << endl << endl;
             const int index = this->start_obj_ + i;
             if (this->declaration_ != nullptr) {
-                this->declaration_->objective(index).print_data();
-            } else if (this->nlp_ != nullptr && index < int(this->nlp_->objectives_.size())) {
-                this->nlp_->objectives_[index].print_data();
+                tycho::solvers::print_piece(this->declaration_->objective(index));
+            } else if (this->problem_ != nullptr &&
+                       index < int(this->problem_->declaration().objectives.size())) {
+                tycho::solvers::print_piece(this->problem_->declaration().objectives[index]);
             }
         }
         cout << "Equality Constraints" << endl << endl;
@@ -508,10 +514,11 @@ void tycho::oc::OptimalControlProblemBase::print_stats(bool showfuns) {
             cout << "************************************************************" << endl << endl;
             const int index = this->start_eq_ + i;
             if (this->declaration_ != nullptr) {
-                this->declaration_->equality(index).print_data();
-            } else if (this->nlp_ != nullptr &&
-                       index < int(this->nlp_->equality_constraints_.size())) {
-                this->nlp_->equality_constraints_[index].print_data();
+                tycho::solvers::print_piece(this->declaration_->equality(index));
+            } else if (this->problem_ != nullptr &&
+                       index < int(this->problem_->declaration().equality_constraints.size())) {
+                tycho::solvers::print_piece(
+                    this->problem_->declaration().equality_constraints[index]);
             }
         }
         cout << "Inequality Constraints" << endl << endl;
@@ -520,10 +527,11 @@ void tycho::oc::OptimalControlProblemBase::print_stats(bool showfuns) {
             cout << "************************************************************" << endl << endl;
             const int index = this->start_iq_ + i;
             if (this->declaration_ != nullptr) {
-                this->declaration_->inequality(index).print_data();
-            } else if (this->nlp_ != nullptr &&
-                       index < int(this->nlp_->inequality_constraints_.size())) {
-                this->nlp_->inequality_constraints_[index].print_data();
+                tycho::solvers::print_piece(this->declaration_->inequality(index));
+            } else if (this->problem_ != nullptr &&
+                       index < int(this->problem_->declaration().inequality_constraints.size())) {
+                tycho::solvers::print_piece(
+                    this->problem_->declaration().inequality_constraints[index]);
             }
         }
     }

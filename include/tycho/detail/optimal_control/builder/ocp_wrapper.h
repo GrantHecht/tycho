@@ -19,7 +19,7 @@ namespace tycho {
 
 using oc::OptimalControlProblemBase;
 // Solvers types
-using tycho::solvers::InteriorPointSolver;
+using tycho::solvers::IpmSolver;
 
 /// @ingroup optimal_control
 /// @brief Builder-API multi-phase optimal control problem over @ref Phase wrappers.
@@ -222,7 +222,7 @@ class OptimalControlProblem {
     }
 
     /// @brief Run the engine-driven staged solve on the wrapped problem.
-    /// @param engine The main-stage engine (InteriorPointSolver, SqpSolver, or IpoptSolver).
+    /// @param engine The main-stage engine (IpmSolver, SqpSolver, or IpoptSolver).
     /// @param opts   Mode/presolve/polish/warm options; see @ref
     ///               tycho::solvers::BackendProblemBase::solve.
     /// @return The staged solve's result.
@@ -236,8 +236,7 @@ class OptimalControlProblem {
     /// @brief Convenience overloads: the same call, taking a concrete engine
     ///        by lvalue reference so a caller can write `ocp.solve(ipm,
     ///        opts)` directly instead of forming an EngineRef.
-    tycho::solvers::SolveResult solve(InteriorPointSolver &e,
-                                      const tycho::solvers::SolveOptions &opts = {}) {
+    tycho::solvers::SolveResult solve(IpmSolver &e, const tycho::solvers::SolveOptions &opts = {}) {
         check_has_phases("solve");
         return ocp_.solve(e, opts);
     }
@@ -267,7 +266,7 @@ class OptimalControlProblem {
     /// @brief Convenience overloads: the same call, taking a concrete engine
     ///        by lvalue reference so a caller can write `ocp.set_jet_job(ipm,
     ///        opts)` directly instead of forming an EngineRef.
-    void set_jet_job(InteriorPointSolver &e, tycho::solvers::SolveOptions opts) {
+    void set_jet_job(IpmSolver &e, tycho::solvers::SolveOptions opts) {
         check_has_phases("set_jet_job");
         ocp_.set_jet_job(e, std::move(opts));
     }
@@ -299,7 +298,7 @@ class OptimalControlProblem {
     /// @param n  Number of partitions.
     ///
     /// The QP (linear-solver) thread count is a separate setting, set on
-    /// whichever InteriorPointSolver engine is passed to solve().
+    /// whichever IpmSolver is passed to solve().
     void set_num_partitions(int n) { ocp_.set_num_partitions(n); }
 
     /// @brief Access the wrapped base problem.

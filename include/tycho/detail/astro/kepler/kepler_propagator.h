@@ -8,6 +8,7 @@
 #include "tycho/detail/astro/kepler/kepler_primal.h"
 #include "tycho/detail/astro/kepler/kepler_propagator_ift.h"
 #include "tycho/detail/astro/kepler/kepler_residual.h"
+#include "tycho/detail/utils/evaluation_error.h"
 #include "tycho/vector_functions.h"
 
 #include <limits>
@@ -65,6 +66,7 @@ class KeplerPropagator
         VecRef<OutType> fx = fx_.const_cast_derived();
         Vector3<Scalar> R0 = x.template head<3>();
         Vector3<Scalar> V0 = x.template segment<3>(3);
+        require_usable_point(x, R0);
         Scalar dt = x[6];
         Vector6<Scalar> out;
         detail::kepler_propagate<Scalar>(R0, V0, dt, mu_, out);
@@ -80,6 +82,7 @@ class KeplerPropagator
         MatRef<JacType> jx = jx_.const_cast_derived();
         Vector3<Scalar> R0 = x.template head<3>();
         Vector3<Scalar> V0 = x.template segment<3>(3);
+        require_usable_point(x, R0);
         Scalar dt = x[6];
         Vector6<Scalar> out;
         Eigen::Matrix<Scalar, 6, 7> jac;
@@ -102,6 +105,7 @@ class KeplerPropagator
         MatRef<AdjHessType> ah = adjhess_.const_cast_derived();
         Vector3<Scalar> R0 = x.template head<3>();
         Vector3<Scalar> V0 = x.template segment<3>(3);
+        require_usable_point(x, R0);
         Scalar dt = x[6];
         Vector6<Scalar> out;
         Eigen::Matrix<Scalar, 6, 7> jac;
@@ -117,6 +121,23 @@ class KeplerPropagator
     }
 
   private:
+    /// @brief Throws hven::EvaluationError where the propagation is undefined: a non-finite
+    ///        input or a zero position. A solver steps back from such a point.
+    template <class InType, class Scalar>
+    static void require_usable_point(CVecRef<InType> x, const Vector3<Scalar> &R0) {
+        tycho::utils::require_finite_input(x, "KeplerPropagator");
+        const Scalar r2 = R0[0] * R0[0] + R0[1] * R0[1] + R0[2] * R0[2];
+        bool usable;
+        if constexpr (std::is_floating_point_v<Scalar>) {
+            usable = r2 > 0.0;
+        } else {
+            usable = (r2 > 0.0).all();
+        }
+        if (!usable) [[unlikely]] {
+            throw hven::EvaluationError("KeplerPropagator: the position is zero");
+        }
+    }
+
     double mu_ = std::numeric_limits<double>::quiet_NaN();
     detail::KeplerPrimal primal_;
     detail::KeplerResidual residual_;

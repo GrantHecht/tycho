@@ -244,8 +244,10 @@ index : int
 
 Returns
 -------
-list of numpy.ndarray
+    list of numpy.ndarray
     Per-application residual vectors (one entry per application of the constraint).
+    Available after any solve whose engine measured constraint values, including
+    an infeasible one.
 )doc");
     obj.def("return_link_equal_con_lmults",
             &OptimalControlProblemBase::return_link_equal_con_lmults,
@@ -274,7 +276,8 @@ index : int
 Returns
 -------
 list of numpy.ndarray
-    Per-application residual vectors.
+    Per-application residual vectors. Available after any solve whose engine
+    measured constraint values, including an infeasible one.
 )doc");
     obj.def(
         "return_link_inequal_con_lmults",
@@ -361,16 +364,11 @@ problem: when ``True`` the presolve stage runs once, before mesh iteration
 call without ``presolve=``.
 )doc");
 
-    obj.def_rw("mesh_abort_flag", &OptimalControlProblemBase::mesh_abort_flag_,
-               R"doc(Severity threshold at which the adaptive mesh-refinement loop aborts early.
-
-The loop aborts as soon as the solver's convergence flag is at or above this
-severity (the check is ``flag >= mesh_abort_flag``). The flag ordering is
-``CONVERGED < ACCEPTABLE < NOTCONVERGED < DIVERGING < SINGULAR_KKT``. Default
-is ``DIVERGING`` (divergence or a persistently singular KKT system aborts);
-set it to ``NOTCONVERGED`` to also abort when a mesh iteration fails to
-converge.
-)doc");
+    obj.def_rw("mesh_abort_status", &OptimalControlProblemBase::mesh_abort_status_,
+               R"doc(The mesh loop stops when a solve ends with a status at least this severe
+(SolveStatus, default kDiverging). The order is kOptimal, kAcceptable,
+kInterrupted, kIterationLimit, kWorkLimit, kTimeLimit, kStalled, kInfeasible,
+kDiverging, kNumericalError. An interrupted solve always stops the loop.)doc");
 
     obj.def("set_adaptive_mesh", &OptimalControlProblemBase::set_adaptive_mesh,
             nb::arg("adaptive_mesh") = true, nb::arg("apply_to_phases") = true,

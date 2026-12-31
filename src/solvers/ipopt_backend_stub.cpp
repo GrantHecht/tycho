@@ -14,10 +14,12 @@ namespace tycho::solvers::ipopt_backend {
 
 bool available() { return false; }
 
-IpoptSolveOutput solve(const std::shared_ptr<NonLinearProgram> &nlp, const Eigen::VectorXd &x0,
+IpoptSolveOutput solve(const std::shared_ptr<hven::Nlp> &nlp, int equality_rows,
+                       const Eigen::VectorXd &x0,
                        const std::map<std::string, std::string> &ipopt_options,
-                       const InteriorPointSolver::Settings &tolerance_baseline) {
+                       const hven::IpmOptions &tolerance_baseline) {
     (void)nlp;
+    (void)equality_rows;
     (void)x0;
     (void)ipopt_options;
     (void)tolerance_baseline;

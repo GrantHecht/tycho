@@ -58,7 +58,7 @@ Notes
 -----
 :meth:`solve` is inherited from the shared optimization-problem base. The
 solver is not owned by the phase: construct one (e.g.
-``ipm = tychopy.solvers.IPM(print_level=0)``) and pass it to
+``ipm = tychopy.solvers.IPM({"common.verbosity": "kSilent"})``) and pass it to
 ``phase.solve(ipm)``, optionally with ``mode=``, ``presolve=``, ``polish=``
 and ``warm=``.
 
@@ -450,8 +450,9 @@ list of numpy.ndarray
     One error vector per interior collocation point (``num_card_states - 1``
     per defect interval, so the count is the number of trajectory nodes minus
     one). Each vector has length ``x_vars + 1`` -- the ``x_vars`` per-state
-    error components plus a time entry. Only available after a successful
-    :meth:`solve` (raises ``RuntimeError`` otherwise).
+    error components plus a time entry. Available after any solve whose engine
+    measured constraint values, including an infeasible one (raises
+    ``RuntimeError`` otherwise).
 )doc");
 
     obj.def("return_u_spline_con_lmults", &ODEPhaseBase::return_u_spline_con_lmults,
@@ -471,8 +472,9 @@ Returns
 -------
 list of numpy.ndarray
     Per-node residual vectors for the control-spline continuity constraint,
-    or an empty list if no control-spline constraint is active. Only meaningful
-    after a successful :meth:`solve`.
+    or an empty list if no control-spline constraint is active. Available
+    after any solve whose engine measured constraint values, including an
+    infeasible one.
 )doc");
 
     obj.def("return_equal_con_lmults", &ODEPhaseBase::return_equal_con_lmults,
@@ -501,8 +503,8 @@ index : int
 Returns
 -------
 list of numpy.ndarray
-    Per-application residual vectors. Only meaningful after a successful
-    :meth:`solve`.
+    Per-application residual vectors. Available after any solve whose engine
+    measured constraint values, including an infeasible one.
 )doc");
     obj.def("return_equal_con_scales", &ODEPhaseBase::return_equal_con_scales,
             R"doc(Return the output scales of a registered equality constraint.
@@ -546,8 +548,8 @@ index : int
 Returns
 -------
 list of numpy.ndarray
-    Per-application residual vectors. Only meaningful after a successful
-    :meth:`solve`.
+    Per-application residual vectors. Available after any solve whose engine
+    measured constraint values, including an infeasible one.
 )doc");
     obj.def("return_inequal_con_scales", &ODEPhaseBase::return_inequal_con_scales,
             R"doc(Return the output scales of a registered inequality constraint.
@@ -622,23 +624,6 @@ Returns
 numpy.ndarray
     The active static-parameter values. After a successful
     :meth:`solve` this reflects the optimized values.
-)doc");
-
-    obj.def("test_partitions", &ODEPhaseBase::test_partitions,
-            R"doc(Benchmark threaded function partitioning over a range of thread counts.
-
-.. note::
-   Internal diagnostic / benchmarking helper. Not part of the normal
-   problem-solving workflow; most users never need to call it.
-
-Parameters
-----------
-i : int
-    First partition count to test.
-j : int
-    Last partition count to test.
-n : int
-    Number of timing repetitions per count.
 )doc");
 
     obj.def("remove_equal_con", &ODEPhaseBase::remove_equal_con,
@@ -2046,9 +2031,11 @@ without ``presolve=``.
                "Relative tolerance for control-switch detection (float, default 0.3).");
     obj.def_rw("abs_switch_tol", &ODEPhaseBase::abs_switch_tol_,
                "Absolute tolerance for control-switch detection (float, default 1e-6).");
-    obj.def_rw("mesh_abort_flag", &ODEPhaseBase::mesh_abort_flag_,
-               "Solver convergence flag that aborts the mesh-refinement loop early "
-               "(ConvergenceFlags, default ``DIVERGING``).");
+    obj.def_rw("mesh_abort_status", &ODEPhaseBase::mesh_abort_status_,
+               "The mesh loop stops when a solve ends with a status at least this severe "
+               "(SolveStatus, default kDiverging). The order is kOptimal, kAcceptable, "
+               "kInterrupted, kIterationLimit, kWorkLimit, kTimeLimit, kStalled, kInfeasible, "
+               "kDiverging, kNumericalError. An interrupted solve always stops the loop.");
 
     obj.def_rw("num_extra_segs", &ODEPhaseBase::num_extra_segs_,
                "Extra segments added when refining a mesh interval (int, default 4).");

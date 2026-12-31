@@ -112,9 +112,9 @@ class ParamScaling(unittest.TestCase):
         return phase
 
     def _make_engine(self):
-        ipm = solvs.InteriorPointSolver()
+        ipm = solvs.IpmSolver()
         if __name__ != "__main__":
-            ipm.print_level = 3
+            ipm.options["common.verbosity"] = "kSilent"
         return ipm
 
     def _check_solution(self, phase):

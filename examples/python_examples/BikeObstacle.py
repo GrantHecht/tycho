@@ -128,8 +128,16 @@ phase.add_lu_var_bound("Path", 6, -np.pi / 6, np.pi / 6)
 phase.add_inequal_con("Path", ObstacleConstraint(xobs, yobs, obsrad, m), [0, 1])
 phase.add_boundary_value("Back", [0, 1], [xf, yf])
 phase.add_delta_time_objective(1.0)
-ipm = solvs.IPM()
-ipm.set_tols(1.0e-9, 1.0e-9, 1.0e-9)
+# Tycho's tight limit on constraint violations makes this problem slow with the usual
+# starting barrier of 0.1; a smaller one avoids that.
+ipm = solvs.IPM(
+    {
+        "common.optimality_tol": 1.0e-9,
+        "termination.complementarity_tol": 1.0e-6,
+        "common.feasibility_tol": 1.0e-9,
+        "barrier_initial": 1e-3,
+    }
+)
 phase.solve(ipm)
 
 

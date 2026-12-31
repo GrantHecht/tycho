@@ -7,7 +7,7 @@ maps each one to its tool and scope.
 | Layer              | Tool                      | Scope                                                |
 | ------------------ | ------------------------- | ---------------------------------------------------- |
 | Python unit tests  | `pytest`                  | Python-API + bindings regression (`tychopy/test/`)   |
-| Python examples    | `scripts/run_examples.py` | 32 example scripts (incl. `MeshRefinement/` subdir)  |
+| Python examples    | `scripts/run_examples.py` | 34 example scripts (incl. `MeshRefinement/` subdir)  |
 | C++ unit tests     | Google Test + CTest       | Subsystem-level correctness (`tests/cpp/`)           |
 | C++ benchmarks     | `bench/bench_track.sh`    | Performance regressions on the core solve paths      |
 
@@ -47,11 +47,12 @@ Useful invocations:
 
 ## Python examples (integration suite)
 
-The 32 example scripts enumerated by `scripts/run_examples.py` (under
+The 34 example scripts enumerated by `scripts/run_examples.py` (under
 `examples/python_examples/`, including the `MeshRefinement/` subdirectory)
 double as Tycho's integration test suite. Each script is run by that
 runner, which captures stdout / stderr and treats a non-zero exit code as
-a failure.
+a failure; a solve that does not end optimal or acceptable is a failure
+too.
 
 ```bash
 conda run -n tycho bash -c "MPLBACKEND=Agg python scripts/run_examples.py"

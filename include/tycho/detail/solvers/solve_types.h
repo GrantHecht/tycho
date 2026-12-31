@@ -6,15 +6,13 @@
 // which engine ran it or how many stages it took.
 //
 // A SolveResult is engine-neutral by construction: it carries the declared-
-// space warm-start currency (hven::solvers::WarmStartData) and the
-// declaration-identity stamp that currency was taken under
-// (decltype(WarmStartData::structure_key_), i.e. hven's DeclarationKey --
-// spelled via decltype rather than named directly so this header tracks
-// whatever type that field actually is), plus one StageResult per solver
-// stage that ran (presolve?, main, polish?) and one PhaseResult per OCP phase
-// (empty for a bare VF problem). `flag_` mirrors the final -- i.e. last in
-// `stages_` -- stage's convergence flag: that stage is the one whose result
-// the caller actually gets.
+// space warm-start currency (hven::WarmStart) and the declaration-identity
+// stamp that currency was taken under (hven::DeclarationKey), the deciding
+// stage's multipliers, plus one StageResult per solver stage that ran
+// (presolve?, main, polish?) and one PhaseResult per OCP phase (empty for a
+// bare VF problem). `status_` mirrors the final -- i.e. last in
+// `stages_` -- stage's status: that stage is the one whose result the caller
+// actually gets.
 
 #pragma once
 
@@ -25,9 +23,9 @@
 
 #include <Eigen/Core>
 
-#include <hven/warmstart/warm_start_data.h>
-
-#include "tycho/detail/hven_namespaces.h"
+#include <hven/core/solver_status.h>
+#include <hven/model/structure_identity.h>
+#include <hven/warmstart/warm_start.h>
 
 namespace tycho::solvers {
 
@@ -47,6 +45,11 @@ const char *to_string(Mode m);
 ///         legal values, for anything else.
 Mode mode_from_string(const std::string &s);
 
+/// @brief Whether a stage ended with an answer a caller can use: kOptimal or kAcceptable.
+inline bool stage_succeeded(hven::SolveStatus status) {
+    return status == hven::SolveStatus::kOptimal || status == hven::SolveStatus::kAcceptable;
+}
+
 /// @brief One solver stage's outcome: which stage it was, which engine ran
 ///        it, and the numbers that describe how it finished.
 ///
@@ -62,7 +65,7 @@ Mode mode_from_string(const std::string &s);
 /// converged to machine precision.
 struct StageResult {
     std::string role_;        ///< "presolve" | "main" | "polish".
-    std::string engine_name_; ///< Engine class name, e.g. "InteriorPointSolver".
+    std::string engine_name_; ///< Engine class name, e.g. "IpmSolver".
     /// Which objective this stage pursued. A presolve stage always runs
     /// `Mode::Feasible`; a main stage runs whichever mode the call asked for;
     /// a polish stage always runs `Mode::Optimal`. Recorded per stage because
@@ -70,7 +73,10 @@ struct StageResult {
     /// are duals of the objective it is about to minimize -- see
     /// `SolveOptions::set_warm()`.
     Mode mode_ = Mode::Optimal;
-    tycho::ConvergenceFlags flag_ = tycho::ConvergenceFlags::NOTCONVERGED;
+    hven::SolveStatus status_ = hven::SolveStatus::kNumericalError;
+    /// Which exit produced status_; kNone where the status says it all.
+    hven::StopReason stop_reason_ = hven::StopReason::kNone;
+    std::string message_; ///< Why the stage stopped, in one line. For people; never parsed.
     int iterations_ = 0;
     double objective_ = 0.0;                                         ///< Caller's scale.
     double kkt_residual_ = std::numeric_limits<double>::quiet_NaN(); ///< NaN: unmeasured.
@@ -97,23 +103,23 @@ struct PhaseResult {
     Eigen::VectorXd bound_lmults_; ///< Declared-space signed z = zL - zU slice.
 };
 
-/// @brief What a `solve()` call hands back: the deciding convergence flag,
-///        every stage that ran, every OCP phase's slice (empty for a bare VF
-///        problem), and the declared-space warm-start currency taken from the
-///        final deciding stage.
+/// @brief What a `solve()` call hands back: the deciding status, every stage
+///        that ran, every OCP phase's slice (empty for a bare VF problem), the
+///        declared-space warm-start currency and the multipliers, both taken
+///        from the final deciding stage.
 struct SolveResult {
-    tycho::ConvergenceFlags flag_ = tycho::ConvergenceFlags::NOTCONVERGED;
+    hven::SolveStatus status_ = hven::SolveStatus::kNumericalError;
     std::vector<StageResult> stages_;   ///< Run order: presolve?, main, polish?.
     std::vector<PhaseResult> phases_;   ///< Index-keyed like the OCP; empty for the VF problem.
-    hven::solvers::WarmStartData warm_; ///< Declared-space payload from the final deciding stage.
-    decltype(hven::solvers::WarmStartData::structure_key_) structure_key_;
+    hven::WarmStart warm_;              ///< Declared-space payload from the final deciding stage.
+    /// The deciding stage's multipliers, declared space: the equality rows', the
+    /// inequality rows' and the bounds' (z = zL - zU). Empty when it reported none.
+    Eigen::VectorXd eq_lmults_, iq_lmults_, bound_lmults_;
+    hven::DeclarationKey structure_key_;
 
-    /// @brief True for CONVERGED or ACCEPTABLE -- ACCEPTABLE is convergence to
+    /// @brief True for kOptimal or kAcceptable -- kAcceptable is convergence to
     ///        the acceptable tolerance ladder, still a caller-usable answer.
-    bool converged() const {
-        return flag_ == tycho::ConvergenceFlags::CONVERGED ||
-               flag_ == tycho::ConvergenceFlags::ACCEPTABLE;
-    }
+    bool converged() const { return stage_succeeded(status_); }
 
     explicit operator bool() const { return converged(); }
 
@@ -121,6 +127,8 @@ struct SolveResult {
     ///         report on.
     const StageResult &final_stage() const;
 
+    hven::StopReason stop_reason() const { return final_stage().stop_reason_; }
+    const std::string &message() const { return final_stage().message_; }
     double objective() const { return final_stage().objective_; }
     int iterations() const { return final_stage().iterations_; }
 };

@@ -11,6 +11,8 @@
 #include <string>
 #include <type_traits>
 
+#include <hven/core/errors.h>
+
 namespace tycho::integrators {
 
 /// @brief Throw a descriptive runtime_error if any element of `v` is non-finite.
@@ -52,7 +54,7 @@ inline void check_state_finite_or_throw(const Eigen::MatrixBase<Derived> &v, dou
     msg += ". This usually indicates the ODE produced NaN/Inf in its derivative; "
            "check the dynamics at this state for divisions by zero, sqrt of negatives, "
            "or other ill-defined operations.";
-    throw std::runtime_error(msg);
+    throw hven::EvaluationError(msg);
 }
 
 /// @brief Error-norm aggregation strategy used by adaptive integrator step

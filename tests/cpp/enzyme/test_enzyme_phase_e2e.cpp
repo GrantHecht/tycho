@@ -1,8 +1,8 @@
 // =============================================================================
 // Tycho — Copyright 2026-present Grant R. Hecht. Apache 2.0.
-// End-to-end InteriorPointSolver test exercising the EnzymeAD Jacobian path through a
-// realistic optimal-control problem (brachistochrone).  Confirms Phase 1's
-// scalar Jacobian implementation is correct enough for InteriorPointSolver to converge
+// End-to-end IpmSolver test exercising the EnzymeAD Jacobian path through a
+// realistic optimal-control problem (brachistochrone). Confirms Phase 1's
+// scalar Jacobian implementation is correct enough for IpmSolver to converge
 // on a real direct-collocation problem.
 //
 // Mirror of examples/cpp_examples/static/brachistochrone/main.cpp, with the
@@ -78,12 +78,14 @@ TEST(EnzymePhaseE2E, BrachistochroneEnzymeFwdFDiff) {
     // Minimum-time objective.
     phase.add_delta_time_objective(1.0, ScaleModes::AUTO);
 
-    tycho::solvers::InteriorPointSolver ipm;
-    const auto status = phase.solve(&ipm, {.presolve = true}).flag_;
-    ASSERT_EQ(static_cast<int>(status), static_cast<int>(tycho::ConvergenceFlags::CONVERGED))
-        << "InteriorPointSolver did not reach CONVERGED; status=" << static_cast<int>(status);
-    EXPECT_LT(ipm.result().iter_num_, 50)
-        << "InteriorPointSolver iter count regression (Enzyme Jacobian path)";
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSilent;
+    ipm.options().common.threads = 1;
+    const auto solve_result = phase.solve(&ipm, {.presolve = true});
+    ASSERT_EQ(solve_result.status_, hven::SolveStatus::kOptimal)
+        << "IpmSolver did not reach optimal; status=" << static_cast<int>(solve_result.status_);
+    EXPECT_LT(solve_result.iterations(), 50)
+        << "IpmSolver iter count regression (Enzyme Jacobian path)";
 
     const auto result = phase.return_traj();
     const double tf_opt = result.back()[3];
@@ -92,7 +94,7 @@ TEST(EnzymePhaseE2E, BrachistochroneEnzymeFwdFDiff) {
 
 // -----------------------------------------------------------------------------
 // Full Enzyme pipeline: <EnzymeAD, EnzymeAD>.  Same problem, same expected
-// optimal time, but the second-order derivatives InteriorPointSolver consumes also flow
+// optimal time, but the second-order derivatives IpmSolver consumes also flow
 // through Enzyme (Phase 2's nested-AD strategy — FoR is the only cmake-
 // selectable strategy; FoF preserved as archived research in dense_enzyme.h).
 // Convergence here is the integration test that validates Phase 2 across the
@@ -142,13 +144,15 @@ TEST(EnzymePhaseE2E, BrachistochroneFullEnzymePipeline) {
     phase.add_lu_var_bound(PhaseRegionFlags::Path, 4, -0.1, 2.0);
     phase.add_delta_time_objective(1.0, ScaleModes::AUTO);
 
-    tycho::solvers::InteriorPointSolver ipm;
-    const auto status = phase.solve(&ipm, {.presolve = true}).flag_;
-    ASSERT_EQ(static_cast<int>(status), static_cast<int>(tycho::ConvergenceFlags::CONVERGED))
-        << "InteriorPointSolver did not reach CONVERGED under <EnzymeAD, EnzymeAD>; status="
-        << static_cast<int>(status);
-    EXPECT_LT(ipm.result().iter_num_, 50)
-        << "InteriorPointSolver iter count regression (full Enzyme pipeline)";
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSilent;
+    ipm.options().common.threads = 1;
+    const auto solve_result = phase.solve(&ipm, {.presolve = true});
+    ASSERT_EQ(solve_result.status_, hven::SolveStatus::kOptimal)
+        << "IpmSolver did not reach optimal under <EnzymeAD, EnzymeAD>; status="
+        << static_cast<int>(solve_result.status_);
+    EXPECT_LT(solve_result.iterations(), 50)
+        << "IpmSolver iter count regression (full Enzyme pipeline)";
 
     const auto result = phase.return_traj();
     const double tf_opt = result.back()[3];

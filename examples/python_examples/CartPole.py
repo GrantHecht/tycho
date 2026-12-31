@@ -218,39 +218,21 @@ if __name__ == "__main__":
     phase.add_integral_objective(Args(1)[0] ** 2, [5])
 
     phase.set_num_partitions(8)
-    ipm = solvs.IPM()
-    ipm.qp_threads = 8
-    ipm.set_print_level(1)
-    phase.solve(ipm)
+    ipm = solvs.IPM(
+        {
+            "common.verbosity": "kSummary",
+            "common.threads": 8,
+        }
+    )
+    result = phase.solve(ipm)
 
     Traj = phase.return_traj()
 
-    ## Example of how to get exact timing statistics should you need to
-    print(
-        "Total Time (Sum of all below)             :",
-        ipm.last_total_time,
-        " s",
-    )
-    print(
-        "Function/Derivative Eval Time             :",
-        ipm.last_func_time,
-        " s",
-    )
-    print(
-        "KKT Matrix Factor/Solve Time              :",
-        ipm.last_kkt_time,
-        " s",
-    )
-    print(
-        "KKT Matrix Pre-Analysis/Mem Alloc Time    :",
-        ipm.last_pre_time,
-        " s",
-    )
-    print(
-        "Miscellaneous (Mostly Console Print) Time :",
-        ipm.last_misc_time,
-        " s",
-    )
+    ## Example of how to get the solver's run statistics should you need to
+    stage = result.stages[-1]
+    print("Total Time         :", stage.wall_time_s, " s")
+    print("Iterations         :", stage.iterations)
+    print("KKT Factorizations :", int(stage.engine_details["factorizations"]))
 
     Plot(Traj)
     Animate(Traj)

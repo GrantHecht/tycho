@@ -78,10 +78,10 @@ int main() {
     phase.add_delta_time_objective(1.0, ScaleModes::AUTO);
 
     // ---- Solve -------------------------------------------------------------
-    InteriorPointSolver ipm;
-    const auto status = phase.solve(ipm, {.presolve = true}).flag_;
+    IpmSolver ipm;
+    const auto status = phase.solve(ipm, {.presolve = true}).status_;
 
-    if (status <= tycho::ConvergenceFlags::ACCEPTABLE) {
+    if (tycho::solvers::stage_succeeded(status)) {
         const auto result = phase.return_traj();
         std::cout << std::fixed << std::setprecision(6);
         std::cout << "\nBrachistochrone: optimal solution found\n";

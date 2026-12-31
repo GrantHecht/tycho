@@ -95,9 +95,9 @@ def build():
     return phase
 
 
-def configure(engine):
-    """Problem-owned engine tuning (was baked into ``build()``'s
-    ``phase.optimizer`` before the engine was detached from the problem --
-    see tests/corpus/README.md for the contract)."""
-    engine.qp_threads = 8
-    engine.set_tols(1.0e-8, 1.0e-8, 1.0e-8)
+OPTIONS = {
+    "common.optimality_tol": 1.0e-8,
+    "termination.complementarity_tol": 1.0e-6,
+    "common.feasibility_tol": 1.0e-8,
+    "common.threads": 8,
+}

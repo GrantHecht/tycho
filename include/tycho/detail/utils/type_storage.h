@@ -7,10 +7,10 @@
 
 #pragma once
 
-#include <hven/detail/interior/utils/type_storage.h>
+#include <hven/core/type_storage.h>
 
 namespace tycho::utils {
 
-using ::hven::utils::TypeStorage;
+using ::hven::TypeStorage;
 
 } // namespace tycho::utils

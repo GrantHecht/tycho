@@ -19,10 +19,10 @@ add_library(pch STATIC pch.h pch.cpp)
 target_precompile_headers(pch PRIVATE pch.h
     vf/tycho_vector_functions.h)
 target_include_directories(pch PRIVATE ${_TYCHO_SRC_INCLUDES} ${INCLUDE_DIRS})
-# hven publishes HVEN_DEFAULT_QP_THREADS as a PUBLIC compile definition because
-# two of its public headers read it, so a target that compiles hven headers has
-# to LINK hven, not merely receive its include directory. Build-tree only, like
-# every other link to hven here.
+# hven publishes HVEN_DEFAULT_IPM_THREADS as a PUBLIC compile definition because
+# its public header ipm_options.h reads it, so a target that compiles hven
+# headers has to LINK hven, not merely receive its include directory. Build-tree
+# only, like every other link to hven here.
 target_link_libraries(pch PRIVATE $<BUILD_INTERFACE:hven::hven>)
 target_compile_options(pch PRIVATE ${COMPILE_FLAGS})
 # Omit the embedded timestamp from the generated PCH so ccache can reuse cached
@@ -96,7 +96,8 @@ add_library(solvers_vf STATIC
     solvers/solve_types.cpp
     solvers/optimization_problem.cpp
     solvers/transcription_declaration.cpp
-    solvers/transcribed_aggregate.cpp
+    solvers/transcribed_problem.cpp
+    solvers/pieces_nlp.cpp
     solvers/engines.cpp
     solvers/solve_pipeline.cpp
 )
@@ -195,7 +196,6 @@ target_compile_definitions(tycho INTERFACE
     FMT_USE_LOCALE=0
     EIGEN_INITIALIZE_MATRICES_BY_ZERO
     EIGEN_DONT_PARALLELIZE
-    TYCHO_DEFAULT_QP_THREADS=8
 )
 if(APPLE)
     target_compile_definitions(tycho INTERFACE USE_ACCELERATE_SPARSE)

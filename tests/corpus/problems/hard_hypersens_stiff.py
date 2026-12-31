@@ -10,26 +10,16 @@
 Parent example: ``examples/python_examples/HyperSens.py`` — the classic
 Rao/Betts hyper-sensitive mesh-refinement benchmark (xdot = -x + u, t in
 [0, 10000], sharp boundary-layer transients near t=0 and t=tf). The
-parent's dynamics, boundary values, objective, ``opt_ls_mode``,
-``soe_ls_mode``, ``qp_ordering_mode="MINDEG"`` ("Necessary for this
-problem" per the parent's own comment), path bounds, and adaptive-mesh
-machinery (``set_adaptive_mesh``/``set_mesh_tol``/``set_max_mesh_iters``)
-are all copied verbatim; only the starting mesh coarseness, the adaptive-
-mesh on/off switch, and the equality/KKT tolerances are perturbed (see
-below for why more than "just nsegs" was needed).
+parent's dynamics, boundary values, objective, line-search mode
+(``advanced.solve_line_search_mode="kL1"``), ordering mode
+(``linear.ordering="kMinimumDegree"``, "Necessary for this problem" per
+the parent's own comment), path bounds, and adaptive-mesh machinery
+(``set_adaptive_mesh``/``set_mesh_tol``/``set_max_mesh_iters``) are all
+copied verbatim; only the starting mesh coarseness, the adaptive-mesh
+on/off switch, and the equality/KKT tolerances are perturbed (see below
+for why more than "just nsegs" was needed).
 
-Deviation #1 (print_level): the parent sets ``phase.optimizer.print_level
-= 2``, which per the corpus README's own "Iteration counting" section
-SUPPRESSES the "Iterations : N" console line the harness's instrument
-depends on (that line is only emitted when print_level < 2). Reproduced
-here: running the parent verbatim through this harness's iteration-count
-regex yields no matches at all -- this is exactly the "HyperSens
-0-visible" case flagged in the corpus brief. This module sets
-``print_level = 1`` instead (one level below the parent's), which is
-otherwise cosmetic (console verbosity only, does not change convergence
-behavior) and restores the instrument.
-
-Deviation #2 (perturbation strategy): the brief calls for "a coarser mesh
+Deviation #1 (perturbation strategy): the brief calls for "a coarser mesh
 than the example uses (boundary-layer stiffness under-resolved)." A
 literal single-lever change -- shrinking the parent's starting ``nsegs``
 from 10 down to 2, keeping the parent's adaptive-mesh refinement and its
@@ -44,11 +34,12 @@ resolved" failure mode the brief names actually manifest, adaptive
 refinement itself has to be constrained, not just the starting mesh:
 this module additionally turns adaptive meshing OFF
 (``set_adaptive_mesh(False)``, so ``nsegs=2`` is the mesh the interior-point solver actually
-solves on, permanently) and tightens both ``eq_con_tol`` (from the
-parent's 1e-7) and ``kkt_tol`` (the parent never sets ``kkt_tol``, so it
-runs at the interior-point solver's default of 1e-6) down to 1e-12 (this second change was
-also empirically necessary -- at the parent's own eq_con_tol=1e-7/
-kkt_tol=1e-6 defaults, the 2-segment fixed mesh "converges" trivially in
+solves on, permanently) and tightens both ``common.feasibility_tol`` (from the
+parent's 1e-7) and ``common.optimality_tol`` (the parent never sets
+``common.optimality_tol``, so it runs at the interior-point solver's
+default of 1e-6) down to 1e-12 (this second change was
+also empirically necessary -- at the parent's own common.feasibility_tol=1e-7/
+common.optimality_tol=1e-6 defaults, the 2-segment fixed mesh "converges" trivially in
 3-4 iterations to a badly wrong objective, e.g. 969.8 vs the true ~1.669,
 which is an interesting silent-wrong-answer finding in its own right, see
 below, but is not a failure BY THE HARNESS'S OWN FLAG-BASED STATUS -- it
@@ -123,24 +114,20 @@ def build():
     phase.set_num_partitions(1)
 
     # Perturbation: adaptive mesh refinement disabled, so nsegs=2 is the
-    # permanent (under-resolved) mesh -- see docstring Deviation #2.
+    # permanent (under-resolved) mesh -- see docstring Deviation #1.
     phase.set_adaptive_mesh(False)
 
     return phase
 
 
-def configure(engine):
-    """Problem-owned engine tuning (was baked into ``build()``'s
-    ``phase.optimizer`` before the engine was detached from the problem --
-    see tests/corpus/README.md for the contract)."""
-    engine.set_opt_ls_mode("L1")
-    engine.set_soe_ls_mode("L1")
-    engine.set_qp_ordering_mode("MINDEG")
-    # One level below the parent's print_level=2 -- see docstring Deviation #1.
-    engine.print_level = 1
-    engine.qp_threads = 1
-    engine.set_eq_con_tol(_TOL)
-    engine.set_kkt_tol(_TOL)
+OPTIONS = {
+    "common.optimality_tol": _TOL,
+    "termination.complementarity_tol": 1.0e-6,
+    "common.feasibility_tol": _TOL,
+    "common.threads": 1,
+    "linear.ordering": "kMinimumDegree",
+    "advanced.solve_line_search_mode": "kL1",
+}
 
 
 def POST_SOLVE(prob) -> str:

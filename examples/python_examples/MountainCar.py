@@ -169,9 +169,13 @@ if __name__ == "__main__":
     phase.add_lu_var_bound("Path", 3, -1, 1)
     phase.add_delta_time_objective(0.01)  # Scale to Be order 1
 
-    ipm = solvs.IPM()
-    ipm.set_opt_ls_mode("L1")
-    ipm.set_print_level(1)
+    # The start guess is good; a small starting barrier keeps the solver near it.
+    ipm = solvs.IPM(
+        {
+            "common.verbosity": "kSummary",
+            "barrier_initial": 1e-3,
+        }
+    )
     phase.solve(ipm, presolve=True)
 
     Traj = phase.return_traj()

@@ -49,10 +49,10 @@ int main() {
         phase.add_integral_objective(GenericFunction<-1, 1>(obj_expr), {"x", "u"});
     }
 
-    tycho::solvers::InteriorPointSolver ipm;
-    const auto flag = phase.solve(ipm).flag_;
+    tycho::solvers::IpmSolver ipm;
+    const auto flag = phase.solve(ipm).status_;
 
-    if (flag > tycho::ConvergenceFlags::ACCEPTABLE) {
+    if (!tycho::solvers::stage_succeeded(flag)) {
         std::cerr << "AnalyticExample (builder): FAILED (status " << static_cast<int>(flag)
                   << ")\n";
         return EXIT_FAILURE;

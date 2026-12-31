@@ -82,15 +82,13 @@ int main() {
         phase.add_integral_objective(GenericFunction<-1, 1>(obj_expr), {"u0", "u1", "u2", "u3"});
     }
 
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_print_level(0);
-    ipm.set_opt_ls_mode("L1");
-    ipm.set_max_ls_iters(2);
-    ipm.set_tols(1.0e-9, 1.0e-9, 1.0e-9, 1.0e-9);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.optimality_tol = 1.0e-9;
+    ipm.options().common.feasibility_tol = 1.0e-9;
 
-    const auto flag = phase.solve(ipm).flag_;
+    const auto flag = phase.solve(ipm).status_;
 
-    if (flag > tycho::ConvergenceFlags::ACCEPTABLE) {
+    if (!tycho::solvers::stage_succeeded(flag)) {
         std::cerr << "FreeFlyingRobot (builder): FAILED (status " << static_cast<int>(flag)
                   << ")\n";
         return EXIT_FAILURE;

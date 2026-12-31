@@ -205,7 +205,7 @@ phase.add_delta_time_objective(1.0);
 ::::{tab-set}
 :::{tab-item} Python
 ```python
-ipm = slv.IPM(print_level=3)
+ipm = slv.IPM({"common.verbosity": "kSilent"})
 result = phase.solve(ipm)
 
 Traj = phase.return_traj()
@@ -215,8 +215,8 @@ p_f  = Traj[-1][0]   # semi-latus rectum at arrival
 :::
 :::{tab-item} C++
 ```cpp
-InteriorPointSolver ipm;
-ipm.set_print_level(3);
+IpmSolver ipm;
+ipm.options().common.verbosity = hven::Verbosity::kSilent;
 auto result = phase.solve(ipm);
 
 auto Traj  = phase.return_traj();

@@ -6,7 +6,7 @@ Tycho is an independently maintained fork of [ASSET (AlabamaASRL/asset_asrl)](ht
 a high-performance C++/Python library for trajectory design and optimal control.
 The core use cases are general optimal control problems (solved via direct collocation)
 and space trajectory optimization. The built-in optimizer is hven's
-**InteriorPointSolver** (a high-performance interior-point solver, part of the
+**IpmSolver** (a high-performance interior-point solver, part of the
 `hven` NLP solver library tycho consumes as a submodule).
 
 The Python-facing module is `_tychopy` (nanobind extension) imported via the `tychopy` package.
@@ -30,7 +30,7 @@ As a rule of thumb:
 ## Repository Structure
 
 Top-level files of note: `CMakeLists.txt` (root build), `CMakePresets.json`, `CMakeSettings.json` (MSVC),
-`setup.py`, `requirements.txt`, `Dockerfile`, `Dockerfile-dev`.
+`pyproject.toml` (Python packaging).
 
 ```
 include/                Public C++ API headers
@@ -55,10 +55,13 @@ include/                Public C++ API headers
                           interp/, builder/)
       astro/            Astrodynamics models
 
-      solvers/          Tycho's own solver-side headers: nlp_backend.h (the NLP
-                          backend selector and the problem base that carries it)
-                          and ipopt/ (the Ipopt TNLP adapter). The solver engine
-                          itself lives in hven — see dep/hven below.
+      solvers/          Tycho's own solver-side headers (the engine itself
+                          lives in hven — see dep/hven below):
+        engines.h       engine handles (IpmSolver, SqpSolver, IpoptSolver) and stage dispatch
+        solve_types.h   solve status, result and option types
+        nlp_backend.h   problem base and Ipopt backend entry points
+        jet.h           batched solve driver
+        ipopt/          Ipopt TNLP adapter (tnlp_adapter.h)
       solvers_vf/       OptimizationProblem's declaration (optimization_problem.h),
                           the VectorFunction-coupled convenience layer over the
                           solver — its implementation lives in src/solvers/
@@ -74,12 +77,17 @@ src/                    C++ source code (private implementation)
                           type_casters.h, tycho_module.cpp
   vf/                   tycho_vector_functions.h aggregate + function_domains.cpp
   optimal_control/      tycho_optimal_control.h aggregate + snake_case .cpp files
-  solvers/              tycho_solvers.h aggregate + optimization_problem.cpp
-                          (the OptimizationProblem convenience layer that turns
-                          VectorFunction expressions into hven constraint/
-                          objective functions) + the Ipopt backend adapter and
-                          its no-Ipopt stub. Target solvers_vf; links against
-                          hven::hven
+  solvers/              solver-side sources (target solvers_vf; links hven::hven):
+    tycho_solvers.h     aggregate
+    optimization_problem.cpp  OptimizationProblem convenience layer
+    solve_pipeline.cpp  staged solve() pipeline
+    solve_types.cpp     solve status and result helpers
+    engines.cpp         engine handles and stage dispatch
+    ipopt_tnlp_adapter.cpp    Ipopt TNLP adapter
+    ipopt_backend_stub.cpp    no-Ipopt stub
+    transcribed_problem.cpp   TranscribedProblem
+    transcription_declaration.cpp  declaration helpers
+    pieces_nlp.cpp      hven::Nlp view over the transcribed pieces
   astro/                tycho_astro.h aggregate + snake_case .cpp files
   integrators/          tycho_integrators.h aggregate (header-only)
   utils/                tycho_utils.h aggregate + private utility .cpp files
@@ -92,13 +100,13 @@ psiopt/                 The interior-point engine's former in-tree home.
                           Kept for reference only, until it is removed.
 
 tychopy/                Python package (pure-Python layer over _tychopy extension)
-  VectorFunctions/      Python-side VectorFunction utilities
-  OptimalControl/       Pure-Python ODE base class, mesh-error plotting
-  Solvers/              Python solver helpers
-  Astro/                Astrodynamics helpers — frames, models, constants,
+  vector_functions/     Python-side VectorFunction utilities
+  optimal_control/      Pure-Python ODE base class, mesh-error plotting
+  solvers/              Python solver helpers
+  astro/                Astrodynamics helpers — frames, models, constants,
                           SPICE read, date utilities, Lambert wrappers
-  Utils/                Python utility helpers
-  Extensions/           Python extension helpers
+  utils/                Python utility helpers
+  extensions/           Python extension helpers
   test/                 Test suite (pytest-style, organised by subsystem)
 
 dep/                    Vendored submodule dependencies
@@ -107,13 +115,14 @@ dep/                    Vendored submodule dependencies
   nanobind/             nanobind (BSD)
   pocketfft/            pocketfft (BSD-3)
   hven/                 hven (Apache-2.0) — the NLP solver library: the
-                          interior-point engine (InteriorPointSolver), the sparse-KKT
-                          backends, the solver-neutral NLPProblem/NLPSolver
-                          interface, and the runtime support layer they need.
-                          Consumed as a CMake subdirectory (target hven::hven);
-                          TYCHO_HVEN_DIR points the build at a different
-                          checkout. It carries nested submodules of its own, so
-                          it needs `--recursive` to initialise.
+                          interior-point engine (IpmSolver), the SQP engine
+                          (SqpSolver), the sparse-KKT backends, the solver-neutral
+                          Nlp/Problem interface, and the runtime support layer
+                          they need. Consumed as a CMake subdirectory (target
+                          hven::hven); TYCHO_HVEN_DIR points the build at a
+                          different checkout. It carries nested submodules of
+                          its own (eigen, fmt, lusol-cpp), so it needs
+                          `--recursive` to initialise.
 
 tests/                  C++ unit tests (Google Test, organised by subsystem)
 bench/                  Benchmark suite and tracking
@@ -144,8 +153,9 @@ notices/                Third-party license notices — DO NOT modify or delete
   This is the central abstraction of the library; treat it with care.
 - **Phase** — the core optimal control object. Multiple phases can be linked together
   for multi-phase trajectory problems.
-- **InteriorPointSolver** — the interior-point nonlinear optimizer, supplied by hven
-  (`dep/hven`) and reached through `tycho::solvers::InteriorPointSolver`.
+- **IpmSolver** — the interior-point nonlinear optimizer, supplied by hven
+  (`dep/hven`) and reached through `tycho::solvers::IpmSolver`. The second engine
+  is `SqpSolver`, reached through `tycho::solvers::SqpSolver`.
 - **Collocation** — the transcription method used to convert continuous optimal control
   problems into finite-dimensional NLPs.
 - **Astrodynamics** — the primary application domain, though the library is general.
@@ -195,8 +205,8 @@ produce equivalent wheels.
 **Note:** The `-j` values above are upper bounds — use lower values on
 RAM-constrained systems. The `heavy_compile` ninja job pool auto-throttles
 heavy TUs (1 slot per 10 GB RAM), so higher `-j` values are safe: light TUs
-fill extra slots while heavy TUs are limited. On 32 GB, `-j6` is safe
-(pool depth 3); on 16 GB, use `-j4` (pool depth 1).
+fill extra slots while heavy TUs are limited. The pool
+depth is 6 on 64 GB, 3 on 32 GB and 1 on 16 GB; on 16 GB, use `-j4`.
 
 **Build memory and ninja job pools:** Many binding, test, benchmark, and example
 TUs consume 3-8 GB RAM each due to heavy template instantiation. A ninja job
@@ -214,7 +224,7 @@ while keeping light TUs parallel.
 
 ```bash
 cd build && ninja -j6 all      # safe — pool limits heavy TUs automatically
-                               # use -j6 on 32 GB systems, -j4 on 16 GB
+                               # use -j6 on 32 GB and more, -j4 on 16 GB
 ```
 
 The `dep/` submodules (eigen, fmt, nanobind, pocketfft, hven) must be
@@ -464,7 +474,7 @@ SuperScalar Scalar:
   below for the regression context.)*  FoF's only qualitative
   advantage was on MEE-class composites (cos/sin/sqrt/division) where
   FoR-SIMD's inner reverse pass fails Enzyme TypeAnalysis — but no
-  real InteriorPointSolver workload has surfaced that case.  Doubly-batched variant
+  real IpmSolver workload has surfaced that case.  Doubly-batched variant
   proves nested `__enzyme_fwddiff(enzyme_width)` composition works but
   yields only a ~5% speedup over singly-batched (per-call overhead is
   not the dominant cost; body work dominates).  See the heavy archive
@@ -527,7 +537,7 @@ Bench numbers below: 2026-04-28, BW=4, AVX2; reproducible via
   = true`; route trig through `tycho::math::cos/sin`.  Phase 5b Jacobian
   wins per-lane; **Phase 6 Hessian regresses** vs Phase 5a (~12× slower
   on Brach: 1038 ns vs 87 ns) because the SS reverse-mode tape overhead
-  dwarfs the body cost.  Acceptable — InteriorPointSolver vectorizable workloads run
+  dwarfs the body cost.  Acceptable — IpmSolver vectorizable workloads run
   CR3BP/MEE-class bodies, not toy Brach.
 - **Composite trig+sqrt+division VFs** (e.g. MEE-class):
   `is_vectorizable = true` AND inherit from
@@ -590,7 +600,7 @@ revisit `simd_math.h` and the rule-of-thumb above.
 | ----------------------------- | -------------------------------------------------------------------------------------------- |
 | `Python_EXECUTABLE`           | Path to Python interpreter to build against                                                  |
 | `PYTHON_LOCAL_INSTALL_DIR`    | Site-packages directory to install into; defaults to `python -m site --user-site` if not set |
-| `TYCHO_FP_MODE`               | Floating-point mode: `STRICT`, `SAFER_FAST`, or `FAST` (default `SAFER_FAST`)               |
+| `TYCHO_FP_MODE`               | Floating-point mode: `STRICT` or `SAFER_FAST` (default `SAFER_FAST`)                        |
 | `BUILD_SPHINX_DOCS`           | `ON` to also build documentation (requires sphinx, breathe, furo, exhale)                    |
 | `BUILD_CPP_EXAMPLES`          | `ON` to build C++ example programs under `examples/cpp_examples/` (default OFF)              |
 | `BUILD_CPP_TESTS`             | `ON` to build C++ unit tests via Google Test (fetched via FetchContent)                       |
@@ -696,11 +706,11 @@ Key obligations:
 
 Changes in the following areas require explicit human review before merging:
 
-- **InteriorPointSolver internals** — algorithmic changes can silently degrade convergence
+- **IpmSolver internals** — algorithmic changes can silently degrade convergence
 - **Intel MKL / Apple Accelerate integration** — redistribution terms and initialization are sensitive
 - **Public API changes** — any Python-facing rename or removal breaks downstream user code
 - **New third-party dependencies** — must add license notice to `notices/` and get approval
-- **PyPI / packaging** — changes to `setup.py`, `pyproject.toml`, or wheel metadata
+- **PyPI / packaging** — changes to `pyproject.toml` or wheel metadata
 
 ## Testing
 
@@ -774,15 +784,15 @@ cd build && ninja -j<N> brachistochrone_cpp
 # ./examples/cpp_examples/builder/brachistochrone/brachistochrone_builder
 ```
 
-Expected: "Optimal Solution Found", objective ≈ 1.8013 s.
+Expected: "Brachistochrone: optimal solution found", objective ≈ 1.8013 s.
 
 ### Pre-Merge Verification Sequence
 
 Run all four steps in order before opening or merging any PR into `main`:
 
-1. **C++ unit tests** — `ctest --output-on-failure` — all must pass; also record the skipped count and investigate any change from the previous run (an environment-dependent `GTEST_SKIP()` can silently void a slice of the suite while ctest still prints green). `tests/cpp/solvers/ipopt/` is a separate, developer-opt-in test executable gated on `-DENABLE_IPOPT=ON` (see `ENABLE_IPOPT` above) — it is not built or run by the default `ctest` invocation and does not count toward the skipped total above.
-2. **Python examples** — `conda run -n tycho bash -c "MPLBACKEND=Agg python scripts/run_examples.py"` — all 34 must exit 0
-3. **C++ brachistochrone** — `cmake --preset <preset> -DBUILD_CPP_EXAMPLES=ON && cd build && ninja -j<N> brachistochrone_cpp && ./examples/cpp_examples/static/brachistochrone/brachistochrone_cpp` — must print "Optimal Solution Found", obj ≈ 1.8013 s
+1. **C++ unit tests** — first run `scripts/check_hven_detail.sh` (must exit 0) as a quick check; then `ctest --output-on-failure` — all must pass; also record the skipped count and investigate any change from the previous run (an environment-dependent `GTEST_SKIP()` can silently void a slice of the suite while ctest still prints green). `tests/cpp/solvers/ipopt/` is a separate, developer-opt-in test executable gated on `-DENABLE_IPOPT=ON` (see `ENABLE_IPOPT` above) — it is not built or run by the default `ctest` invocation and does not count toward the skipped total above.
+2. **Python examples** — `conda run -n tycho bash -c "MPLBACKEND=Agg python scripts/run_examples.py"` — all 34 must pass
+3. **C++ brachistochrone** — `cmake --preset <preset> -DBUILD_CPP_EXAMPLES=ON && cd build && ninja -j<N> brachistochrone_cpp && ./examples/cpp_examples/static/brachistochrone/brachistochrone_cpp` — must print "Brachistochrone: optimal solution found", obj ≈ 1.8013 s
 4. **Benchmarks** — `bench/bench_track.sh compare` — justify any regressions in the PR description
 
 The solver engine's own build-and-test verification is hven's, run by hven's

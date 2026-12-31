@@ -1,7 +1,7 @@
 # How to scale variables and constraints
 
-InteriorPointSolver is an interior-point optimizer, and interior-point methods are sensitive
-to the *conditioning* of the problem. When a state is measured in meters
+Tycho's interior-point solver is sensitive to the *conditioning* of the
+problem. When a state is measured in meters
 (~10⁷) sitting next to one measured in radians (~1) and a control near unity,
 the KKT system is badly scaled: step lengths shrink, the line search stalls,
 and convergence slows or fails outright. Scaling brings every variable and

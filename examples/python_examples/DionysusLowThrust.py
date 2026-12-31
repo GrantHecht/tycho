@@ -88,15 +88,15 @@ if __name__ == "__main__":
     phase.add_value_objective("Back", 6, -1.0)
 
     phase.set_num_partitions(8)
-    ipm = solvs.IPM()
-    ipm.qp_threads = 8
-    ipm.set_opt_ls_mode("AUGLANG")
-    ipm.set_max_ls_iters(2)
-    ipm.set_max_acc_iters(200)
-    ipm.set_bound_fraction(0.997)
-    ipm.set_print_level(1)
-    ipm.set_delta_h(1.0e-6)
-    ipm.set_eq_con_tol(1.0e-9)
+    ipm = solvs.IPM(
+        {
+            "common.feasibility_tol": 1.0e-9,
+            "termination.acceptable_iterations": 200,
+            "common.verbosity": "kSummary",
+            "common.threads": 8,
+            "fraction_to_boundary": 0.997,
+        }
+    )
     phase.solve(ipm)
 
     ConvTraj = phase.return_traj()

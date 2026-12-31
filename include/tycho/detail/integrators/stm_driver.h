@@ -15,6 +15,8 @@
 #include <tuple>
 #include <vector>
 
+#include <hven/core/errors.h>
+
 namespace tycho::integrators {
 
 using vf::GenericFunction;
@@ -39,7 +41,7 @@ inline void check_stm_finite_or_throw(const Eigen::MatrixBase<Derived> &m, const
            "passed through a singularity (division by near-zero, sqrt of "
            "negative, pole in gravity model, etc.). Check the transcription "
            "dense-output states for the offending step.";
-    throw std::runtime_error(msg);
+    throw hven::EvaluationError(msg);
 }
 
 } // namespace detail

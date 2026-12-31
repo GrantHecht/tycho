@@ -1,3 +1,4 @@
+import sys
 import unittest
 
 import matplotlib.pyplot as plt
@@ -7,6 +8,17 @@ import tychopy as ast
 import tychopy.optimal_control as oc
 import tychopy.vector_functions as vf
 from tychopy.vector_functions import Arguments as Args
+
+
+def _linear_options():
+    """Linear-solver options for reproducible runs; macOS omits them."""
+    if sys.platform == "darwin":
+        return {}
+    return {
+        "linear.conditional_reproducibility": True,
+        "linear.dense_policy": "kNever",
+        "linear.ordering": "kNestedDissection",
+    }
 
 
 class ODE(oc.ODEBase):
@@ -73,16 +85,18 @@ class test_ObjScaling(unittest.TestCase):
         phase.add_value_objective("Back", 0, vscale)
 
         phase.set_num_partitions(1)
-        ipm1 = ast.solvers.InteriorPointSolver()
-        ipm1.qp_threads = 1
-        # cnr_mode requires nested-dissection ordering (hven rejects the
-        # MINDEG pairing outright); the test cares about reproducible CNR
-        # runs comparing against autoscaling, not the ordering choice itself.
-        ipm1.cnr_mode = True
-        ipm1.set_qp_ordering_mode("METIS")
+        ipm1 = ast.solvers.IpmSolver(
+            {
+                "common.threads": 1,
+                **_linear_options(),
+            }
+        )
+        # On MKL, conditional reproducibility requires dense_policy = kNever and
+        # nested-dissection ordering; the test compares reproducible runs against
+        # autoscaling, not the ordering choice itself.
 
         if __name__ != "__main__":
-            ipm1.print_level = 3
+            ipm1.options["common.verbosity"] = "kSilent"
             phase.print_mesh_info = False
 
         phase.solve(ipm1)
@@ -103,13 +117,15 @@ class test_ObjScaling(unittest.TestCase):
 
         phase.set_auto_scaling(True)
         phase.set_num_partitions(1)
-        ipm2 = ast.solvers.InteriorPointSolver()
-        ipm2.qp_threads = 1
-        ipm2.cnr_mode = True
-        ipm2.set_qp_ordering_mode("METIS")
+        ipm2 = ast.solvers.IpmSolver(
+            {
+                "common.threads": 1,
+                **_linear_options(),
+            }
+        )
 
         if __name__ != "__main__":
-            ipm2.print_level = 3
+            ipm2.options["common.verbosity"] = "kSilent"
             phase.print_mesh_info = False
 
         phase.solve(ipm2)
@@ -133,13 +149,15 @@ class test_ObjScaling(unittest.TestCase):
         phase.set_auto_scaling(True)
 
         phase.set_num_partitions(1)
-        ipm3 = ast.solvers.InteriorPointSolver()
-        ipm3.qp_threads = 1
-        ipm3.cnr_mode = True
-        ipm3.set_qp_ordering_mode("METIS")
+        ipm3 = ast.solvers.IpmSolver(
+            {
+                "common.threads": 1,
+                **_linear_options(),
+            }
+        )
 
         if __name__ != "__main__":
-            ipm3.print_level = 3
+            ipm3.options["common.verbosity"] = "kSilent"
             phase.print_mesh_info = False
 
         phase.solve(ipm3)
@@ -163,13 +181,15 @@ class test_ObjScaling(unittest.TestCase):
         phase.set_auto_scaling(True)
 
         phase.set_num_partitions(1)
-        ipm4 = ast.solvers.InteriorPointSolver()
-        ipm4.qp_threads = 1
-        ipm4.cnr_mode = True
-        ipm4.set_qp_ordering_mode("METIS")
+        ipm4 = ast.solvers.IpmSolver(
+            {
+                "common.threads": 1,
+                **_linear_options(),
+            }
+        )
 
         if __name__ != "__main__":
-            ipm4.print_level = 3
+            ipm4.options["common.verbosity"] = "kSilent"
             phase.print_mesh_info = False
 
         phase.solve(ipm4)
@@ -207,13 +227,15 @@ class test_ObjScaling(unittest.TestCase):
 
         ocp.set_auto_scaling(True, True)
         ocp.set_num_partitions(1)
-        ipm5 = ast.solvers.InteriorPointSolver()
-        ipm5.qp_threads = 1
-        ipm5.cnr_mode = True
-        ipm5.set_qp_ordering_mode("METIS")
+        ipm5 = ast.solvers.IpmSolver(
+            {
+                "common.threads": 1,
+                **_linear_options(),
+            }
+        )
 
         if __name__ != "__main__":
-            ipm5.print_level = 3
+            ipm5.options["common.verbosity"] = "kSilent"
             ocp.print_mesh_info = False
 
         ocp.solve(ipm5)

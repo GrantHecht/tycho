@@ -65,17 +65,14 @@ int main() {
 
     phase.add_boundary_value(PhaseRegionFlags::Back, {"R", "V"}, Xf);
 
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_print_level(1);
-    ipm.set_bound_fraction(0.995);
-    ipm.set_opt_ls_mode("L1");
-    ipm.set_max_ls_iters(2);
-    ipm.set_delta_h(1.0e-6);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSummary;
+    ipm.options().fraction_to_boundary = 0.995;
 
     std::cout << "=== Phase 1: Minimum time transfer ===\n";
     phase.add_delta_time_objective(1.0);
-    auto flag_time = phase.solve(ipm, {.presolve = true}).flag_;
-    if (flag_time > tycho::ConvergenceFlags::ACCEPTABLE) {
+    auto flag_time = phase.solve(ipm, {.presolve = true}).status_;
+    if (!tycho::solvers::stage_succeeded(flag_time)) {
         std::cerr << "SimpleLowThrust: time-optimal solve failed\n";
         return EXIT_FAILURE;
     }
@@ -94,9 +91,8 @@ int main() {
         phase.add_integral_objective(GenericFunction<-1, 1>(obj_expr), {"u"});
     }
 
-    ipm.set_max_ls_iters(0);
-    auto flag_power = phase.solve(ipm).flag_;
-    if (flag_power > tycho::ConvergenceFlags::ACCEPTABLE) {
+    auto flag_power = phase.solve(ipm).status_;
+    if (!tycho::solvers::stage_succeeded(flag_power)) {
         std::cerr << "SimpleLowThrust: power-optimal optimize failed\n";
         return EXIT_FAILURE;
     }
@@ -114,9 +110,9 @@ int main() {
         auto obj_expr = u_args.norm();
         phase.add_integral_objective(GenericFunction<-1, 1>(obj_expr), {"u"});
     }
-    ipm.set_max_ls_iters(2);
-    auto flag_mass = phase.solve(ipm).flag_;
-    if (flag_mass > tycho::ConvergenceFlags::ACCEPTABLE) {
+
+    auto flag_mass = phase.solve(ipm).status_;
+    if (!tycho::solvers::stage_succeeded(flag_mass)) {
         std::cerr << "SimpleLowThrust: mass-optimal optimize failed\n";
         return EXIT_FAILURE;
     }

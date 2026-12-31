@@ -52,11 +52,16 @@ tuning.
    phase.add_lu_var_bound("Path", 3, -0.75, 1.0)
    phase.add_integral_objective(Args(3).squared_norm(), [0, 1, 3])
    phase.add_boundary_value("Back", [0, 1, 2], [0.0, 0.0, tf])
-   ipm = typy.solvers.IPM()
-   ipm.set_print_level(3)
+   ipm = typy.solvers.IPM(
+       {
+           "common.optimality_tol": 1.0e-8,
+           "termination.complementarity_tol": 1.0e-6,
+           "common.feasibility_tol": 1.0e-8,
+           "common.verbosity": "kSilent",
+           "common.threads": 8,
+       }
+   )
    phase.set_num_partitions(8)
-   ipm.qp_threads = 8
-   ipm.set_tols(1.0e-8, 1.0e-8, 1.0e-8)
    phase.solve(ipm)
 
    TT = np.array(phase.return_traj()).T

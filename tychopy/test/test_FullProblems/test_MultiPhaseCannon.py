@@ -146,12 +146,13 @@ class test_MultiPhaseCannon(unittest.TestCase):
             aphase, "ODEParams", [0], dphase, "ODEParams", [0], auto_scale="auto"
         )
 
-        ipm = ast.solvers.InteriorPointSolver()
-        ipm.set_opt_ls_mode("L1")
-        ipm.max_ls_iters = 2
-        ipm.print_level = 3
-        ipm.qp_threads = 1
-        ipm.set_qp_ordering_mode("MINDEG")
+        ipm = ast.solvers.IpmSolver(
+            {
+                "common.verbosity": "kSilent",
+                "common.threads": 1,
+                "linear.ordering": "kMinimumDegree",
+            }
+        )
         ocp.set_num_partitions(1)
 
         Result = ocp.solve(ipm)
@@ -159,17 +160,17 @@ class test_MultiPhaseCannon(unittest.TestCase):
         Ascent = aphase.return_traj()
         Descent = dphase.return_traj()
 
-        Obj = ipm.last_obj_val * Lstar
+        Obj = Result.objective() * Lstar
         ObjError = abs(Obj - self.FinalObj)
 
         self.assertEqual(
-            Result.flag,
-            ast.solvers.ConvergenceFlags.CONVERGED,
+            Result.status,
+            ast.solvers.SolveStatus.kOptimal,
             "Problem did not converge",
         )
 
         self.assertLess(
-            ipm.last_iter_num,
+            Result.iterations(),
             self.MaximumIters,
             "Optimizer iterations exceeded expected maximum",
         )

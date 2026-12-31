@@ -32,6 +32,8 @@
 #include <variant>
 #include <vector>
 
+#include <hven/core/build_config.h>
+
 #include "tycho/detail/hven_namespaces.h"
 #include "tycho/detail/typedefs/eigen_types.h"
 
@@ -56,5 +58,8 @@
 
 // Python binding headers live in src/Bindings/pch_nb.h and are baked into the
 // pch_bindings precompiled header used exclusively by _tychopy and tycho_extensions.
+
+// Eigen objects cross the library boundary, so both sides must align them alike.
+HVEN_STATIC_ASSERT_EIGEN_ALIGNMENT();
 
 #endif // PCH_H

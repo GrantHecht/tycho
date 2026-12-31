@@ -21,7 +21,7 @@
 #include <array>
 #include <cassert>
 #include <functional>
-#include <hven/solver_interface_adapter.h>
+#include <hven/model/solver_interface_adapter.h>
 #include <iostream>
 #include <numeric>
 #include <stdexcept>
@@ -37,6 +37,7 @@
 
 #include "tycho/detail/hven_namespaces.h"
 #include "tycho/detail/typedefs/eigen_types.h"
+#include "tycho/detail/utils/evaluation_error.h"
 #include "tycho/detail/utils/flat_map.h"
 #include "tycho/detail/utils/function_return_type.h"
 #include "tycho/detail/utils/get_core_count.h"
@@ -190,8 +191,8 @@ struct CentralShootingDefect
     /// `compute_impl`/`compute_jacobian_impl`/
     /// `compute_jacobian_adjointgradient_adjointhessian_impl` and the batched
     /// `compute_impl_v`/`compute_jacobian_impl_v`/`compute_all_impl_v` used to
-    /// declare fresh `std::vector`s on every call -- the O(segments x InteriorPointSolver
-    /// iterations) hot path in the transcription layer. These are now
+    /// declare fresh `std::vector`s on every call -- the O(segments x iterations of the
+    /// solver) hot path in the transcription layer. These are now
     /// per-instance `mutable` scratch buffers that get `.resize()`d (not
     /// freshly declared) each call: `std::vector::resize()` to an unchanged
     /// size never reallocates, and `input_rows()`/`output_rows()`/
@@ -206,7 +207,7 @@ struct CentralShootingDefect
     /// `TypeStorage::clone_into` (type_storage.h) -- a deep copy that gives
     /// every partition (and hence every worker thread) its *own*
     /// `CentralShootingDefect` instance, including independent copies of these
-    /// scratch buffers. Within a partition, `NonLinearProgram`'s KKT-eval loop
+    /// scratch buffers. Within a partition, the assembled problem's KKT-eval loop
     /// (non_linear_program.cpp) dispatches each partition's work via
     /// `tycho::utils::parallel_sequence`, which enqueues one task per
     /// partition and *joins all of them* before returning -- so the same
@@ -392,6 +393,10 @@ struct CentralShootingDefect
         tfs.resize(2 * X1X2s.size());
 
         for (int i = 0; i < X1X2s.size(); i++) {
+
+            // The integrator takes a non-finite argument for a caller's mistake. Here the
+            // point comes from the solver, so say that it cannot be evaluated.
+            tycho::utils::require_finite_input(X1X2s[i], "Shooting defect");
 
             Xs[2 * i].resize(this->ode_.input_rows());
             Xs[2 * i + 1].resize(this->ode_.input_rows());
@@ -776,9 +781,9 @@ struct CentralShootingDefect
 
         for (int V = 0; V < data.num_appl(); V++) {
 
-            new (&fx) Eigen::Map<Output<double>>(FX.data() + data.inner_constraint_starts_[V],
+            new (&fx) Eigen::Map<Output<double>>(FX.data() + data.inner_constraint_starts[V],
                                                  this->output_rows());
-            new (&agx) Eigen::Map<Input<double>>(AGX.data() + data.inner_gradient_starts_[V],
+            new (&agx) Eigen::Map<Input<double>>(AGX.data() + data.inner_gradient_starts[V],
                                                  this->input_rows());
 
             fx = fxs[V];
@@ -793,10 +798,11 @@ struct CentralShootingDefect
 
 // Both shooting defects are plain function objects, so they are stored as
 // themselves when converted to a solver constraint — one erasure, one virtual
-// dispatch per solver call. The registrations sit beside the definitions
-// because that is the only placement no translation unit can miss; see
-// hven/solver_interface_adapter.h for the contract.
-namespace hven::solvers {
+// dispatch per solver call. The registrations sit beside the definitions so
+// that every translation unit that names the types sees them, and they run
+// DirectVFAdapter's two compile-time checks; see
+// hven/model/solver_interface_adapter.h for the contract.
+namespace hven {
 
 template <class DODE, class Integrator>
 struct SolverInterfaceAdapter<tycho::oc::ShootingDefect<DODE, Integrator>>
@@ -806,4 +812,4 @@ template <class DODE, class Integrator>
 struct SolverInterfaceAdapter<tycho::oc::CentralShootingDefect<DODE, Integrator>>
     : ::tycho::solvers::DirectVFAdapter<tycho::oc::CentralShootingDefect<DODE, Integrator>> {};
 
-} // namespace hven::solvers
+} // namespace hven

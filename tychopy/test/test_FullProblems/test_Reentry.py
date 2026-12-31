@@ -174,30 +174,31 @@ class test_Reentry(unittest.TestCase):
         phase.add_boundary_value("Back", [0, 2, 3], [htf, vtf, gammatf])
         phase.add_delta_var_objective(1, -1.0)
 
-        ipm = ast.solvers.InteriorPointSolver()
-        ipm.set_opt_ls_mode("AUGLANG")
-        ipm.max_ls_iters = 2
-        ipm.max_acc_iters = 100
-        ipm.print_level = 3
+        ipm = ast.solvers.IpmSolver(
+            {
+                "termination.acceptable_iterations": 100,
+                "common.verbosity": "kSilent",
+            }
+        )
 
         Result1 = phase.solve(ipm, mode="optimal", presolve=True)
 
         self.assertEqual(
-            Result1.flag,
-            ast.solvers.ConvergenceFlags.CONVERGED,
+            Result1.status,
+            ast.solvers.SolveStatus.kOptimal,
             "Problem did not converge",
         )
 
         self.assertLess(
-            ipm.last_iter_num,
+            Result1.iterations(),
             self.MaximumIters1,
             "Optimizer iterations exceeded expected maximum",
         )
 
         phase.refine_traj_manual(self.NumSegments2)
-        phase.solve(ipm)
+        ResultRefined = phase.solve(ipm)
 
-        Obj1 = ipm.last_obj_val
+        Obj1 = ResultRefined.objective()
         ObjError1 = abs(Obj1 - self.FinalObj1)
         self.assertLess(
             ObjError1,
@@ -209,17 +210,17 @@ class test_Reentry(unittest.TestCase):
         Result2 = phase.solve(ipm)
 
         self.assertEqual(
-            Result2.flag,
-            ast.solvers.ConvergenceFlags.CONVERGED,
+            Result2.status,
+            ast.solvers.SolveStatus.kOptimal,
             "Problem did not converge",
         )
         self.assertLess(
-            ipm.last_iter_num,
+            Result2.iterations(),
             self.MaximumIters2,
             "Optimizer iterations exceeded expected maximum",
         )
 
-        Obj2 = ipm.last_obj_val
+        Obj2 = Result2.objective()
         ObjError2 = abs(Obj2 - self.FinalObj2)
         self.assertLess(
             ObjError2,

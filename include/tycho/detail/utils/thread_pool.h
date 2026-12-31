@@ -8,20 +8,20 @@
 
 #pragma once
 
-#include <hven/detail/interior/utils/thread_pool.h>
+#include <hven/detail/util/thread_pool.h>
 
 namespace tycho::utils {
 
-using ::hven::utils::get_num_threads;
-using ::hven::utils::is_pool_worker;
-using ::hven::utils::parallel_blocks;
-using ::hven::utils::parallel_sequence;
-using ::hven::utils::parallel_task;
-using ::hven::utils::set_num_threads;
-using ::hven::utils::task;
-using ::hven::utils::thread_pool;
-using ::hven::utils::ThreadPool;
-using ::hven::utils::ThreadPoolTestAccess;
-using ::hven::utils::use_thread_pool;
+using ::hven::detail::get_num_threads;
+using ::hven::detail::is_pool_worker;
+using ::hven::detail::parallel_blocks;
+using ::hven::detail::parallel_sequence;
+using ::hven::detail::parallel_task;
+using ::hven::detail::set_num_threads;
+using ::hven::detail::task;
+using ::hven::detail::thread_pool;
+using ::hven::detail::ThreadPool;
+using ::hven::detail::ThreadPoolTestAccess;
+using ::hven::detail::use_thread_pool;
 
 } // namespace tycho::utils

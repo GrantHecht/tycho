@@ -4,7 +4,7 @@
 // jet_run() -- the entry point Jet::map dispatches to on each pool worker --
 // clones the prototype engine set_jet_job() staged (via clone_prototype()),
 // plus any staged presolve/polish auxiliary engine, solves the clones with
-// the staged SolveOptions, and returns the deciding stage's flag;
+// the staged SolveOptions, and returns the deciding stage's status;
 // last_result() reflects the call afterward. A problem that never had
 // set_jet_job() called on it refuses with std::logic_error, naming the
 // missing call -- Jet::map's own plumbing (single problem list, single
@@ -41,7 +41,7 @@ using TychoTest::SolverTest;
 // TychoTest -> tycho::solvers using-directive leak (fixed in
 // solver_test_utils.h) to see it unqualified.
 using tycho::solvers::BackendProblemBase;
-using tycho::solvers::InteriorPointSolver;
+using tycho::solvers::IpmSolver;
 using tycho::solvers::Jet;
 using tycho::solvers::SolveOptions;
 using tycho::solvers::SolveResult;
@@ -99,18 +99,19 @@ TEST_F(SolverTest, JetRunUsesAClonedEnginePerProblem) {
     auto phase1 = make_brach_solver_phase(16);
     auto phase2 = make_brach_solver_phase(16);
 
-    // The prototype carries a marker setting (max_iters_ = 1) and is shared,
-    // unmodified, as the job description for both problems.
-    InteriorPointSolver prototype;
+    // The prototype carries a marker setting (max_iterations = 1) and is
+    // shared, unmodified, as the job description for both problems.
+    IpmSolver prototype;
     quiet_ipm(prototype);
-    prototype.settings().max_iters_ = 1;
+    prototype.options().common.max_iterations = 1;
+    prototype.options().common.threads = 1;
 
     // phase1 stages the default (main-stage-only) options; phase2 stages
     // presolve=true, so its clone runs a Feasible stage ahead of the main
     // one. Different options per problem also pins that each problem's
     // clone is independently configured/solved rather than one clone's
     // result being shared across both -- not just settings-propagation from
-    // one shared prototype, which the max_iters_ marker alone already
+    // one shared prototype, which the max_iterations marker alone already
     // covers.
     phase1->set_jet_job(prototype, SolveOptions{});
     phase2->set_jet_job(prototype, SolveOptions{.presolve = true});
@@ -119,17 +120,19 @@ TEST_F(SolverTest, JetRunUsesAClonedEnginePerProblem) {
     auto results = Jet::map(jobs, false);
     ASSERT_EQ(results.size(), 2u);
 
-    // The prototype itself never ran: its own result stays exactly as cold
-    // as it started (jet_run() clones settings, never dispatches through the
-    // prototype instance itself).
-    EXPECT_EQ(prototype.result().iter_num_, 0);
+    // The prototype itself never ran: its own options are exactly as staged
+    // (jet_run() clones settings, never dispatches through the prototype
+    // instance itself).
+    EXPECT_EQ(prototype.options().common.max_iterations, 1);
+    EXPECT_EQ(prototype.options().common.threads, 1);
+    EXPECT_EQ(prototype.options().common.verbosity, hven::Verbosity::kSilent);
 
     for (const auto &r : results) {
         ASSERT_TRUE(r);
         const SolveResult &sr = r->last_result();
         ASSERT_FALSE(sr.stages_.empty());
         // Marker visible in every stage report: every engine that actually
-        // ran was capped at the prototype's max_iters_ = 1.
+        // ran was capped at the prototype's max_iterations = 1.
         for (const auto &stage : sr.stages_) {
             EXPECT_LE(stage.iterations_, 1);
         }
@@ -149,6 +152,26 @@ TEST_F(SolverTest, JetRunUsesAClonedEnginePerProblem) {
     EXPECT_EQ(result2.stages_[1].role_, "main");
 }
 
+TEST_F(SolverTest, JetCloneIsSilentAndLeavesThePrototypeAlone) {
+    auto phase = make_brach_solver_phase(16);
+
+    IpmSolver prototype;
+    prototype.options().common.verbosity = hven::Verbosity::kIterations;
+    prototype.options().common.threads = 4;
+    phase->set_jet_job(prototype, SolveOptions{});
+
+    std::vector<std::shared_ptr<BackendProblemBase>> jobs = {phase};
+    ::testing::internal::CaptureStdout();
+    auto results = Jet::map(jobs, false);
+    std::fflush(stdout);
+    const std::string printed = ::testing::internal::GetCapturedStdout();
+
+    EXPECT_TRUE(printed.empty()) << printed;
+    ASSERT_EQ(results.size(), 1u);
+    EXPECT_EQ(prototype.options().common.verbosity, hven::Verbosity::kIterations);
+    EXPECT_EQ(prototype.options().common.threads, 4);
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 // Jet::map called from a generator that Jet::map is running
 ///////////////////////////////////////////////////////////////////////////////
@@ -156,12 +179,12 @@ TEST_F(SolverTest, JetRunUsesAClonedEnginePerProblem) {
 namespace {
 
 struct JetNestSolve {
-    tycho::ConvergenceFlags flag;
+    hven::SolveStatus status;
     int iterations;
     std::vector<Eigen::VectorXd> traj;
 };
 
-std::shared_ptr<ODEPhase<BrachODE>> jet_nest_make_job(int n_segs, InteriorPointSolver &prototype) {
+std::shared_ptr<ODEPhase<BrachODE>> jet_nest_make_job(int n_segs, IpmSolver &prototype) {
     auto phase = make_brach_solver_phase(n_segs);
     phase->set_jet_job(prototype, SolveOptions{});
     return phase;
@@ -169,8 +192,7 @@ std::shared_ptr<ODEPhase<BrachODE>> jet_nest_make_job(int n_segs, InteriorPointS
 
 // Runs outer_jobs jobs whose generator solves one more job through a nested
 // Jet::map. Returns the nested solves, then the outer ones.
-std::vector<JetNestSolve> jet_nest_run(int outer_jobs, InteriorPointSolver &prototype,
-                                       bool nested_verbose) {
+std::vector<JetNestSolve> jet_nest_run(int outer_jobs, IpmSolver &prototype, bool nested_verbose) {
     using Phase = std::shared_ptr<ODEPhase<BrachODE>>;
     std::vector<Phase> nested(outer_jobs);
     std::function<Phase(int)> gen = [&](int i) {
@@ -187,7 +209,7 @@ std::vector<JetNestSolve> jet_nest_run(int outer_jobs, InteriorPointSolver &prot
     std::vector<JetNestSolve> solves;
     for (const auto &phase : all) {
         const SolveResult &result = phase->last_result();
-        solves.push_back({result.flag_, result.stages_.back().iterations_, phase->return_traj()});
+        solves.push_back({result.status_, result.stages_.back().iterations_, phase->return_traj()});
     }
     return solves;
 }
@@ -198,7 +220,7 @@ std::vector<JetNestSolve> jet_nest_run(int outer_jobs, InteriorPointSolver &prot
 [[noreturn]] void jet_nest_compare_then_exit(int threads, int outer_jobs) {
     int status = 0;
     try {
-        InteriorPointSolver prototype;
+        IpmSolver prototype;
         quiet_ipm(prototype);
 
         // Reference: the same nested call at one thread, where no pool is used.
@@ -228,8 +250,8 @@ std::vector<JetNestSolve> jet_nest_run(int outer_jobs, InteriorPointSolver &prot
         }
 
         for (std::size_t i = 0; i < expected.size(); ++i) {
-            bool same = expected[i].flag == tycho::ConvergenceFlags::CONVERGED &&
-                        solves[i].flag == expected[i].flag &&
+            bool same = expected[i].status == hven::SolveStatus::kOptimal &&
+                        solves[i].status == expected[i].status &&
                         solves[i].iterations == expected[i].iterations &&
                         solves[i].traj.size() == expected[i].traj.size();
             for (std::size_t k = 0; same && k < expected[i].traj.size(); ++k) {

@@ -1,3 +1,4 @@
+import sys
 import unittest
 
 import matplotlib.pyplot as plt
@@ -7,6 +8,18 @@ import tychopy as ast
 import tychopy.optimal_control as oc
 import tychopy.vector_functions as vf
 from tychopy.vector_functions import Arguments as Args
+
+
+def _linear_options():
+    """Linear-solver options for reproducible runs; macOS omits them."""
+    if sys.platform == "darwin":
+        return {}
+    return {
+        "linear.conditional_reproducibility": True,
+        "linear.dense_policy": "kNever",
+        "linear.ordering": "kNestedDissection",
+    }
+
 
 ###################  ##################################
 
@@ -177,15 +190,14 @@ class test_Reentry(unittest.TestCase):
 
         phase.add_delta_var_objective("theta", -1.0)
 
-        ipm = ast.solvers.InteriorPointSolver()
-        ipm.set_soe_ls_mode("L1")
-        ipm.set_opt_ls_mode("L1")
-
-        ipm.max_ls_iters = 2
-        ipm.max_acc_iters = 100
-        ipm.print_level = 3
-        ipm.qp_threads = 1
-        ipm.cnr_mode = True
+        ipm = ast.solvers.IpmSolver(
+            {
+                "termination.acceptable_iterations": 100,
+                "common.verbosity": "kSilent",
+                "common.threads": 1,
+                **_linear_options(),
+            }
+        )
         phase.set_num_partitions(1)
         phase.print_mesh_info = False
         phase.set_mesh_tol(mtol)
@@ -193,8 +205,8 @@ class test_Reentry(unittest.TestCase):
         Result1 = phase.solve(ipm, mode="optimal", presolve=True)
 
         self.assertEqual(
-            Result1.flag,
-            ast.solvers.ConvergenceFlags.CONVERGED,
+            Result1.status,
+            ast.solvers.SolveStatus.kOptimal,
             "Problem did not converge",
         )
 
@@ -215,8 +227,8 @@ class test_Reentry(unittest.TestCase):
         Traj2 = phase.return_traj()
 
         self.assertEqual(
-            Result2.flag,
-            ast.solvers.ConvergenceFlags.CONVERGED,
+            Result2.status,
+            ast.solvers.SolveStatus.kOptimal,
             "Problem did not converge",
         )
 

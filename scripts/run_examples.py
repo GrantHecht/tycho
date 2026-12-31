@@ -21,6 +21,7 @@ Environment:
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 import time
@@ -47,6 +48,10 @@ TIMEOUT_OVERRIDES = {
     "MeshRefinement/Reentry.py": 600,
     "MeshRefinement/HyperSensLong.py": 900,
 }
+
+# Examples whose script handles a failed solve itself, and the statuses
+# allowed for each. Allowed statuses are shown behind PASS.
+EXPECTED_FAILED_SOLVES: dict[str, set[str]] = {}
 
 # Ordered list of all examples to run, relative to EXAMPLES_DIR.
 # Order matters: tables-only helpers run before the examples that import them.
@@ -121,22 +126,46 @@ RED = "\033[31m"
 YELLOW = "\033[33m"
 RESET = "\033[0m"
 
-# The interior-point solver's terminal failure banners (hven's
-# print_exit_stats): printed once per solve, at ConvergenceFlags::DIVERGING,
-# ConvergenceFlags::NOTCONVERGED, or ConvergenceFlags::SINGULAR_KKT. An
-# example that reaches one of these but still exits 0 (e.g. it doesn't check
-# the returned convergence flag) is a silent regression the process exit code
-# alone won't catch.
-FAILURE_BANNERS = (
-    "Solution Diverging",
-    "No Solution Found",
-    "KKT System Persistently Singular",
+# The solver's console printer ends each solve with an "exit" line carrying
+# the solve status (e.g. "exit        Diverging (diverging) -- ..."). Jet
+# batch solves instead print summary counts such as "Diverged : 0/100".
+# A non-ok status in either place fails an example that exits 0.
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+EXIT_LINE_RE = re.compile(r"^exit +([A-Z][a-z]+(?: [a-z]+)*) \(", re.MULTILINE)
+BATCH_FAIL_RE = re.compile(
+    r"^\s*(Not Converged|Diverged)\s*:\s*(\d+)/(\d+)", re.MULTILINE
 )
+OK_STATUSES = ("Optimal", "Acceptable")
 
 
-def _find_failure_banners(output: str) -> list[str]:
-    """Return which of FAILURE_BANNERS appear in an example's captured stdout."""
-    return [banner for banner in FAILURE_BANNERS if banner in output]
+def _find_failed_exits(output: str) -> list[str]:
+    """Return distinct non-ok solver statuses from "exit" lines and Jet
+    batch summaries, in order.
+
+    Examples whose engine prints nothing are not detectable here; such an
+    example must check the status itself.
+    """
+    text = ANSI_RE.sub("", output)
+    statuses: list[str] = []
+    for match in EXIT_LINE_RE.finditer(text):
+        status = match.group(1)
+        if status not in OK_STATUSES and status not in statuses:
+            statuses.append(status)
+
+    batch_counts: dict[str, tuple[int, int]] = {}
+    for match in BATCH_FAIL_RE.finditer(text):
+        # A summary may be printed again while the batch runs, and a script may
+        # run several batches: the highest count is the one to report.
+        entry = (int(match.group(2)), int(match.group(3)))
+        batch_counts[match.group(1)] = max(
+            entry, batch_counts.get(match.group(1), entry)
+        )
+    for category, (count, total) in batch_counts.items():
+        if count > 0:
+            status = f"{category} {count}/{total}"
+            if status not in statuses:
+                statuses.append(status)
+    return statuses
 
 
 def _can_import(module: str) -> bool:
@@ -213,7 +242,6 @@ def main() -> None:
     print(f"Running {len(examples)} examples  (cwd: {EXAMPLES_DIR})\n" + "=" * 72)
 
     results: list[tuple[str, str, float, str]] = []  # (path, status, seconds, detail)
-    banner_hits: list[tuple[str, list[str]]] = []  # (path, banners found) -- report-only
 
     for rel in examples:
         label = rel.ljust(col_width)
@@ -246,22 +274,23 @@ def main() -> None:
             )
             elapsed = time.monotonic() - t0
 
-            banners = _find_failure_banners(proc.stdout)
-            if banners and proc.returncode == 0:
-                # Report-only (see FAILURE_BANNERS above): a solver failure
-                # banner reached stdout but the process still exited 0. Noted
-                # here, not yet turned into a failure -- see the summary.
-                banner_hits.append((rel, banners))
-
+            failed_exits = _find_failed_exits(proc.stdout)
             if proc.returncode == 0:
-                if banners:
+                allowed = EXPECTED_FAILED_SOLVES.get(rel, set())
+                unexpected = [s for s in failed_exits if s not in allowed]
+                if unexpected:
+                    detail = ", ".join(unexpected)
+                    print(f"  {label} {RED}FAIL{RESET}  ({elapsed:.1f}s)  {detail}")
+                    results.append((rel, "FAIL", elapsed, detail))
+                elif failed_exits:
                     print(
                         f"  {label} {GREEN}PASS{RESET}  ({elapsed:.1f}s)  "
-                        f"{YELLOW}[banner: {', '.join(banners)}]{RESET}"
+                        f"{YELLOW}[had a solve that ended with: {', '.join(failed_exits)}]{RESET}"
                     )
+                    results.append((rel, "PASS", elapsed, ""))
                 else:
                     print(f"  {label} {GREEN}PASS{RESET}  ({elapsed:.1f}s)")
-                results.append((rel, "PASS", elapsed, ""))
+                    results.append((rel, "PASS", elapsed, ""))
             else:
                 # Show the last few lines of stderr for quick diagnosis.
                 err_lines = proc.stderr.strip().splitlines()
@@ -294,17 +323,6 @@ def main() -> None:
             if detail:
                 for line in detail.splitlines()[-8:]:
                     print(f"    {line}")
-        print()
-
-    # Report-only: examples whose stdout carried an interior-point-solver terminal failure
-    # banner (see FAILURE_BANNERS) despite exiting 0. This does not affect
-    # PASS/FAIL above -- it's surfaced so a real "printed failure, exited
-    # clean" defect can be told apart from a legitimate mid-script retry
-    # before this becomes a hard failure.
-    if banner_hits:
-        print(f"{YELLOW}Examples with a failure banner in their output (exit 0):{RESET}")
-        for name, banners in banner_hits:
-            print(f"  {name}  [{', '.join(banners)}]")
         print()
 
     sys.exit(0 if not failed else 1)

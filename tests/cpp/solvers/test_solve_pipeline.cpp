@@ -1,30 +1,34 @@
 ///////////////////////////////////////////////////////////////////////////////
 // The engine handle layer: EngineRef naming, the SqpSolver/Ipopt
 // feasibility-mode refusals, IpoptSolver's absent-build refusal,
-// clone_prototype's settings-only-no-runtime-state contract, the
-// MakeConstraint internal-fixing-row guard, and two end-to-end SQP
-// convergence probes (equality-only, and an active inequality) that
-// actually drive SqpModelAdapter through a real solve.
+// clone_prototype's options-only clone contract, an SQP solve following an
+// IPM solve that keeps a fixed variable as an internal row, and two end-to-end
+// SQP convergence probes (equality-only, and an active inequality).
 ///////////////////////////////////////////////////////////////////////////////
 
 #include "tycho/detail/solvers/engines.h"
 #include "tycho/detail/solvers_vf/optimization_problem.h"
 
+#include <hven/core/errors.h>
+#include <hven/solver/solve_result.h>
 #include <hven/warmstart/ipm_polish_extension.h>
-#include <hven/warmstart/warm_start_data.h>
+#include <hven/warmstart/warm_start.h>
 
-// oc_test_utils.h (tests/cpp/optimal_control/) supplies make_brach_phase(),
-// reused here (rather than duplicated) for the one AMR-through-solve() case
-// below -- it needs a real Phase with a real mesh, which a bare VF problem
-// cannot stand in for.
-#include "oc_test_utils.h"
+// solver_test_utils.h supplies quiet_ipm(), and along with oc_test_utils.h
+// supplies make_brach_phase() for the AMR-through-solve() case below -- it
+// needs a real Phase with a real mesh, which a bare VF problem cannot stand in
+// for.
+#include "solver_test_utils.h"
 
 #include <tycho/vector_functions.h>
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
+#include <exception>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -35,22 +39,19 @@
 namespace {
 
 using tycho::solvers::EngineRef;
-using tycho::solvers::FixedVariableTreatments;
-using tycho::solvers::InteriorPointSolver;
+using tycho::solvers::IpmSolver;
 using tycho::solvers::IpoptSolver;
 using tycho::solvers::Mode;
-using tycho::solvers::NonLinearProgram;
 using tycho::solvers::OptimizationProblem;
 using tycho::solvers::PhaseResult;
 using tycho::solvers::SolveOptions;
 using tycho::solvers::SolveResult;
 using tycho::solvers::SqpSolver;
 using tycho::solvers::StageOutput;
+using TychoTest::quiet_ipm;
 
 // A well-conditioned equality NLP: min x^2 s.t. x - 1 = 0, optimum x = 1. The
-// smallest problem that can be transcribed and handed to a real
-// InteriorPointSolver, needed only by PrototypeCloneCopiesOptionsNotState
-// below (the other three cases never touch a real NLP).
+// smallest problem that can be transcribed and solved by a real engine.
 std::unique_ptr<OptimizationProblem> solve_pipeline_build_tiny_nlp() {
     using tycho::vf::Arguments;
     using tycho::vf::GenericFunction;
@@ -72,11 +73,11 @@ std::unique_ptr<OptimizationProblem> solve_pipeline_build_tiny_nlp() {
 // A single-variable equality NLP -- exp(x) - 5 = 0, solution x = ln 5 --
 // started wherever the caller asks. Two starts are used below, and the
 // difference between them is the whole point: from a sane start the problem
-// solves in a few iterations, while from x = 1000 it diverges on its first
-// iterate, per the note on solve_pipeline_build_diverging_nlp just below.
-// Every start declares the SAME problem (one variable, one equality row, no
-// bounds), so a payload taken on one instance keys identically on another --
-// which is what lets a test seed one instance from another's result.
+// solves, while from x = 1000 the model cannot be evaluated at all (exp
+// overflows), so a cold solve ends kNumericalError. Every start declares the
+// SAME problem (one variable, one equality row, no bounds), so a payload taken
+// on one instance keys identically on another -- which is what lets a test seed
+// one instance from another's result.
 std::unique_ptr<OptimizationProblem> solve_pipeline_build_exp_nlp(double x_start) {
     using tycho::vf::Arguments;
     using tycho::vf::GenericFunction;
@@ -91,29 +92,20 @@ std::unique_ptr<OptimizationProblem> solve_pipeline_build_exp_nlp(double x_start
     return prob;
 }
 
-// A single-variable equality NLP that genuinely diverges under Mode::Feasible:
-// exp(x) - 5 = 0, started at x = 1000. exp(1000) overflows to +inf in double
-// precision, so the very first iterate's constraint residual (and the KKT
-// infeasibility measure built from it) is already non-finite -- hven's own
-// divergence check (`!std::isfinite(...)`) fires immediately, and the
-// eq_lmults_ block captured into the completed warm-start payload (computed
-// from that infinite residual) is itself non-finite. primal_ stays at the
-// finite x=1000 starting point, and there is no declared bound here for
-// bound_lmults_ to carry, so this fixture alone only exercises warm_or_null's
-// eq_lmults_ check -- it checks primal_/iq_lmults_/bound_lmults_ too, because
-// a different diverging problem could go non-finite through any of those
-// instead. Used by the two diverging-hand-off cases below, to reach that
-// payload through the real solve() pipeline rather than fabricating a
-// WarmStartData by hand (warm_or_null is file-local to solve_pipeline.cpp).
+// A single-variable equality NLP whose model cannot be evaluated at its start
+// point: exp(x) - 5 = 0, started at x = 1000. exp(1000) overflows to +inf in
+// double precision, so a solve ends kNumericalError with stop reason
+// kNonFiniteStart, with its multipliers dropped and an empty warm-start export.
+// Used by the failing-hand-off cases below.
 std::unique_ptr<OptimizationProblem> solve_pipeline_build_diverging_nlp() {
     return solve_pipeline_build_exp_nlp(1000.0);
 }
 
 // An active-inequality NLP: min x^2 s.t. 2 - x <= 0 (i.e. x >= 2), optimum
 // x = 2, objective 4, lambda_i = 4 (grad f + Ji^T lambda_i - z = 0 at a free
-// variable: 2x + (-1)*lambda_i = 0 => lambda_i = 2x = 4). Exercises the half
-// of SqpModelAdapter an equality-only probe leaves cold: jac_i_, lambda_i,
-// and the cI(x) <= 0 sense.
+// variable: 2x + (-1)*lambda_i = 0 => lambda_i = 2x = 4). Exercises the
+// inequality side of the SQP adapter an equality-only probe leaves cold:
+// jac_i_, lambda_i, and the cI(x) <= 0 sense.
 std::unique_ptr<OptimizationProblem> solve_pipeline_build_inequality_nlp() {
     using tycho::vf::Arguments;
     using tycho::vf::GenericFunction;
@@ -133,16 +125,47 @@ std::unique_ptr<OptimizationProblem> solve_pipeline_build_inequality_nlp() {
     return prob;
 }
 
+// Records the first accepted stage's point so a cold polish can start from the
+// same point the seeded polish's main stage handed over.
+struct SolvePipelineCapturingProblem : OptimizationProblem {
+    Eigen::VectorXd first_stage_primal_;
+
+    void accept_stage(const StageOutput &out) override {
+        if (first_stage_primal_.size() == 0) {
+            first_stage_primal_ = out.primal_;
+        }
+        OptimizationProblem::accept_stage(out);
+    }
+};
+
+// The active-inequality NLP above, with its first accepted point recorded.
+std::unique_ptr<SolvePipelineCapturingProblem> solve_pipeline_build_capturing_inequality_nlp() {
+    using tycho::vf::Arguments;
+    using tycho::vf::GenericFunction;
+    auto prob = std::make_unique<SolvePipelineCapturingProblem>();
+    prob->set_vars(Eigen::VectorXd::Constant(1, 0.0));
+    {
+        auto args = Arguments<1>();
+        auto x = args.coeff<0>();
+        prob->add_objective(GenericFunction<-1, 1>(x * x), (Eigen::VectorXi(1) << 0).finished());
+    }
+    {
+        auto args = Arguments<1>();
+        auto x = args.coeff<0>();
+        prob->add_inequal_con(GenericFunction<-1, -1>(2.0 - x),
+                              (Eigen::VectorXi(1) << 0).finished());
+    }
+    return prob;
+}
+
 // A one-sided-bounded NLP: min x^2 s.t. x >= 2 as a genuine variable bound
 // (not a fixed lower==upper pin), optimum x = 2, objective 4, bound
 // multiplier z = 2x = 4 (stationarity at a free variable's lower bound:
-// grad f - z = 0). Unlike solve_pipeline_build_make_constraint_nlp's fixed
-// pin, a one-sided bound with lower < upper is never eliminated by the
-// default MakeParameter fixed-variable treatment, so it stays a genuine
-// bounded variable with a real bound_lmults_ entry. Needed only by
-// CoreOnlyWarmCrossesEngines below, which needs a fixture whose warm-start
-// payload actually carries an active bound to strip the polish extension
-// away from.
+// grad f - z = 0). A one-sided bound with lower < upper is never eliminated by
+// the default MakeParameter fixed-variable treatment, so it stays a genuine
+// bounded variable with a real bound multiplier. Used by
+// CoreOnlyWarmCrossesEngines below, whose source solve carries an active bound
+// and a polish extension.
 std::unique_ptr<OptimizationProblem> solve_pipeline_build_bounded_nlp() {
     using tycho::vf::Arguments;
     using tycho::vf::GenericFunction;
@@ -161,12 +184,10 @@ std::unique_ptr<OptimizationProblem> solve_pipeline_build_bounded_nlp() {
 // (lower == upper) native variable bound; optimum x0 = 1, x1 = 3,
 // objective 1.
 //
-// The pin is the point. Under the interior-point engine's DEFAULT
-// fixed-variable treatment (MakeParameter) a solve ELIMINATES x0 and leaves
-// the program on its reduced variable space -- precisely the layout the SQP
-// and Ipopt adapters refuse by name. Any crossover onto one of those engines
-// therefore has to restore the declared layout first, which is what the two
-// crossover cases below pin.
+// The pin is the point: under the interior-point engine's DEFAULT
+// fixed-variable treatment (MakeParameter), a solve eliminates x0 from its own
+// reduced program, and a later solve on another engine must still reach the
+// declared optimum.
 std::unique_ptr<OptimizationProblem> solve_pipeline_build_fixed_variable_nlp() {
     using tycho::vf::Arguments;
     using tycho::vf::GenericFunction;
@@ -184,11 +205,10 @@ std::unique_ptr<OptimizationProblem> solve_pipeline_build_fixed_variable_nlp() {
     return prob;
 }
 
-// min x^2 with x fixed at 3.0. The caller solves this with an engine whose
-// fixed_variable_treatment_ = MakeConstraint, so that the solve installs one
-// internal fixing row ("x - 3 = 0") on prob->nlp_ via
-// NonLinearProgram::configure_variable_treatment -- the artifact
-// SqpFeasibleRefusesByName's sibling guard below refuses on.
+// min x^2 with x fixed at 3.0. Solved by the IPM engine with
+// fixed_variable_treatment = kMakeConstraint, which keeps x free and adds one
+// internal fixing row ("x - 3 = 0"). An SQP solve of the same problem follows,
+// reading its own view of the declaration.
 std::unique_ptr<OptimizationProblem> solve_pipeline_build_make_constraint_nlp() {
     using tycho::vf::Arguments;
     using tycho::vf::GenericFunction;
@@ -206,7 +226,7 @@ std::unique_ptr<OptimizationProblem> solve_pipeline_build_make_constraint_nlp() 
 // A test-local Phase subclass reaching the protected post-solve multiplier
 // state directly (active_eq_lmults_/active_iq_lmults_ are protected on
 // ODEPhaseBase), mirroring oc_test_utils.h's BrachSwitchTestPhase pattern.
-// Two tests use it: PhaseResultIsSnapshotNotView clobbers the state to prove
+// Tests use it: PhaseResultIsSnapshotNotView clobbers the state to prove
 // fill_phase_results() copied its slices out rather than aliasing back into
 // this phase's own mutable state, and the accept_stage cases read the sizes
 // back to prove a stage that reported no multipliers left none behind.
@@ -274,10 +294,263 @@ std::shared_ptr<SolvePipelineProbePhase> solve_pipeline_make_probe_phase() {
     return phase;
 }
 
+// Adds one path inequality to a probe phase so the inequality readers have a
+// constraint to address.
+void solve_pipeline_add_probe_inequality(const std::shared_ptr<SolvePipelineProbePhase> &phase) {
+    Eigen::VectorXi idx(1);
+    idx << 0;
+    auto args = tycho::vf::Arguments<1>();
+    auto x = args.coeff<0>();
+    phase->add_inequal_con(PhaseRegionFlags::Path,
+                           tycho::vf::GenericFunction<-1, -1>(x - 100.0), idx, ScaleModes::AUTO);
+}
+
+// Asserts that a multiplier reader refuses with the no-multipliers error and
+// names both the last solve and the engine note that explains it.
+template <typename Call>
+void solve_pipeline_expect_no_multipliers_refusal(Call &&call, const std::string &begin) {
+    try {
+        call();
+        FAIL() << "expected std::invalid_argument";
+    } catch (const std::invalid_argument &e) {
+        const std::string what = e.what();
+        EXPECT_EQ(what.rfind(begin, 0), 0u) << what;
+        EXPECT_NE(what.find("last solve reported no multipliers"), std::string::npos) << what;
+        EXPECT_NE(what.find("result.stages[-1].engine_notes[\"multipliers\"]"),
+                  std::string::npos)
+            << what;
+    }
+}
+
+// A shared flag the iteration callback arms once the main solve converges, so
+// the dynamics evaluate normally during the solve and fail only in the mesh
+// check that follows it.
+struct SolvePipelineMeshCheckFlag {
+    // 0: evaluate; 1: hven::EvaluationError; 2: std::invalid_argument.
+    std::atomic<int> throw_mode{0};
+    std::atomic<int> converged_iterations{0};
+    // When true, accepting a stage arms throw_mode with accept_throw_mode.
+    std::atomic<bool> arm_on_accept{false};
+    std::atomic<int> accept_throw_mode{0};
+    // 0: update normally; 1: hven::EvaluationError; 2: std::runtime_error.
+    std::atomic<int> update_throw_mode{0};
+    std::atomic<bool> rough_after_update{false};
+    // When true, the update arms the re-transcription prepare_solve() runs
+    // next to throw std::invalid_argument.
+    std::atomic<bool> arm_retranscription_throw{false};
+    std::atomic<bool> retranscription_throw_armed{false};
+    // When true, update_mesh() sets throw_in_constraint.
+    std::atomic<bool> arm_constraint_throw{false};
+    std::atomic<bool> throw_in_constraint{false};
+};
+
+// An error type derived directly from std::exception, outside the hierarchy
+// the mesh loop catches, so it leaves solve().
+struct SolvePipelineMeshCheckUncaughtError : std::exception {
+    const char *what() const noexcept override { return "mesh check uncaught error"; }
+};
+
+struct SolvePipelineMeshCheckODE
+    : tycho::oc::StaticODE<SolvePipelineMeshCheckODE, 2, 0, 0,
+                           tycho::vf::DenseDerivativeMode::FDiffFwd,
+                           tycho::vf::DenseDerivativeMode::FDiffFwd> {
+    std::shared_ptr<SolvePipelineMeshCheckFlag> flag_;
+
+    // The phase's transcription functions construct their ODE member first and
+    // assign the caller's afterwards.
+    SolvePipelineMeshCheckODE()
+        : SolvePipelineMeshCheckODE(std::make_shared<SolvePipelineMeshCheckFlag>()) {}
+
+    explicit SolvePipelineMeshCheckODE(std::shared_ptr<SolvePipelineMeshCheckFlag> flag)
+        : flag_(flag) {
+        this->set_ode_size(2, 0, 0);
+    }
+
+    template <class InType, class OutType>
+    inline void compute_impl(tycho::vf::CVecRef<InType> x,
+                             tycho::vf::CVecRef<OutType> fx_) const {
+        const int mode = flag_->throw_mode.load();
+        if (mode == 1) {
+            throw hven::EvaluationError("mesh check dynamics unavailable");
+        }
+        if (mode == 2) {
+            throw std::invalid_argument("mesh check dynamics invalid argument");
+        }
+        if (mode == 3) {
+            throw SolvePipelineMeshCheckUncaughtError();
+        }
+        auto &fx = fx_.const_cast_derived();
+        fx[0] = x[1];
+        fx[1] = typename InType::Scalar(0.0);
+    }
+};
+
+// A brachistochrone phase with automatic scaling, adaptive mesh refinement and
+// a static-parameter constraint, so a shrink of the static parameters makes the
+// next transcription fail in check_functions().
+std::shared_ptr<ODEPhase<TychoTest::BrachODE>> solve_pipeline_make_static_param_brach_phase() {
+    auto phase = TychoTest::make_brach_phase(50, 8);
+    phase->print_mesh_info_ = false;
+    phase->set_adaptive_mesh(true);
+    phase->set_mesh_tol(1e-7);
+    phase->set_max_mesh_iters(2);
+    phase->set_auto_scaling(true);
+
+    Eigen::VectorXd params(2);
+    params << 0.0, 2.0;
+    phase->set_static_params(params);
+    phase->add_boundary_value(PhaseRegionFlags::StaticParams, 0, 0.0, ScaleModes::AUTO);
+    phase->add_upper_var_bound(PhaseRegionFlags::StaticParams, 1, 2.0);
+
+    using tycho::vf::Arguments;
+    using tycho::vf::GenericFunction;
+    auto args = Arguments<2>();
+    auto theta = args.coeff<0>();
+    auto param = args.coeff<1>();
+    Eigen::VectorXi xtu_idx(1);
+    xtu_idx << 4;
+    Eigen::VectorXi sp_idx(1);
+    sp_idx << 1;
+    phase->add_inequal_con(PhaseRegionFlags::Front, GenericFunction<-1, -1>(theta - param),
+                           xtu_idx, Eigen::VectorXi(), sp_idx, ScaleModes::AUTO);
+    return phase;
+}
+
+struct SolvePipelineMeshCheckPhase : ODEPhase<SolvePipelineMeshCheckODE> {
+    using ODEPhase<SolvePipelineMeshCheckODE>::ODEPhase;
+
+    std::shared_ptr<SolvePipelineMeshCheckFlag> arming_flag_;
+
+    void accept_stage(const StageOutput &out) override {
+        ODEPhase<SolvePipelineMeshCheckODE>::accept_stage(out);
+        if (arming_flag_ && arming_flag_->arm_on_accept.load()) {
+            arming_flag_->throw_mode.store(arming_flag_->accept_throw_mode.load());
+        }
+    }
+
+    bool check_mesh() override {
+        try {
+            return ODEPhase<SolvePipelineMeshCheckODE>::check_mesh();
+        } catch (...) {
+            if (arming_flag_) {
+                arming_flag_->throw_mode.store(0);
+            }
+            throw;
+        }
+    }
+
+    void prepare_solve() override {
+        if (arming_flag_ && arming_flag_->retranscription_throw_armed.exchange(false)) {
+            throw std::invalid_argument("re-transcription after mesh update failed");
+        }
+        ODEPhase<SolvePipelineMeshCheckODE>::prepare_solve();
+    }
+
+    void update_mesh() override {
+        if (arming_flag_) {
+            const int mode = arming_flag_->update_throw_mode.load();
+            if (mode == 1) {
+                throw hven::EvaluationError("mesh update dynamics unavailable");
+            }
+            if (mode == 2) {
+                throw std::runtime_error("mesh update failed");
+            }
+        }
+        ODEPhase<SolvePipelineMeshCheckODE>::update_mesh();
+        if (arming_flag_ && arming_flag_->arm_retranscription_throw.load()) {
+            arming_flag_->retranscription_throw_armed.store(true);
+        }
+        if (arming_flag_ && arming_flag_->arm_constraint_throw.load()) {
+            arming_flag_->throw_in_constraint.store(true);
+        }
+        if (arming_flag_ && arming_flag_->rough_after_update.load()) {
+            for (auto &pt : this->active_traj_) {
+                const double t = pt[2];
+                pt[0] = t * t;
+                pt[1] = 1.0;
+            }
+            this->reset_transcription();
+            this->invalidate_post_opt_info();
+        }
+    }
+};
+
+std::shared_ptr<SolvePipelineMeshCheckPhase>
+solve_pipeline_make_mesh_check_phase(std::shared_ptr<SolvePipelineMeshCheckFlag> flag,
+                                     bool rough_start = false) {
+    constexpr double x0 = 0.0, v0 = 1.0, t0 = 0.0, tf = 1.0;
+    constexpr int n_pts = 5;
+
+    std::vector<Eigen::VectorXd> traj;
+    traj.reserve(n_pts);
+    for (int i = 0; i < n_pts; ++i) {
+        double s = static_cast<double>(i) / (n_pts - 1);
+        double t = t0 + (tf - t0) * s;
+        Eigen::VectorXd pt(3);
+        pt[0] = rough_start ? t * t : x0 + v0 * (t - t0);
+        pt[1] = v0;
+        pt[2] = t;
+        traj.push_back(pt);
+    }
+
+    SolvePipelineMeshCheckODE ode(flag);
+    auto phase = std::make_shared<SolvePipelineMeshCheckPhase>(
+        ode, TranscriptionModes::LGL3, traj, 2);
+    phase->arming_flag_ = flag;
+
+    Eigen::VectorXi front_idx = Eigen::VectorXi::LinSpaced(3, 0, 2);
+    Eigen::VectorXd front_val(3);
+    front_val << x0, v0, t0;
+    phase->add_boundary_value(PhaseRegionFlags::Front, front_idx, front_val, ScaleModes::AUTO);
+
+    Eigen::VectorXi back_idx(1);
+    back_idx << 2;
+    Eigen::VectorXd back_val(1);
+    back_val << tf;
+    phase->add_boundary_value(PhaseRegionFlags::Back, back_idx, back_val, ScaleModes::AUTO);
+    phase->add_delta_time_objective(1.0, ScaleModes::AUTO);
+
+    phase->print_mesh_info_ = false;
+    phase->set_adaptive_mesh(true);
+    phase->set_mesh_error_estimator(MeshErrorEstimators::INTEGRATOR);
+    phase->set_mesh_tol(1e-3);
+    phase->set_max_mesh_iters(2);
+    return phase;
+}
+
+void solve_pipeline_arm_mesh_check_throw(IpmSolver &ipm,
+                                         const std::shared_ptr<SolvePipelineMeshCheckFlag> &flag,
+                                         int mode) {
+    ipm.engine().set_iteration_callback(
+        [flag, mode](const hven::IterationEvent &event) {
+            if (event.stationarity <= 1e-6 && event.feasibility <= 1e-6 &&
+                event.complementarity <= 1e-6) {
+                flag->converged_iterations.fetch_add(1);
+                flag->throw_mode.store(mode);
+            }
+            return hven::CallbackAction::kContinue;
+        });
+}
+
+void solve_pipeline_load_rough_brach_guess(
+    const std::shared_ptr<tycho::oc::ODEPhaseBase> &phase) {
+    constexpr int n_pts = 50;
+    constexpr int n_defects = 8;
+    std::vector<Eigen::VectorXd> traj;
+    traj.reserve(n_pts);
+    for (int i = 0; i < n_pts; ++i) {
+        double s = static_cast<double>(i) / (n_pts - 1);
+        Eigen::VectorXd pt(5);
+        pt << 0.0, 10.0, 0.0, s, 0.0;
+        traj.push_back(pt);
+    }
+    phase->set_traj(traj, n_defects);
+}
+
 } // namespace
 
 TEST(SolvePipeline, EngineRefNamesAllThree) {
-    InteriorPointSolver ipm;
+    IpmSolver ipm;
     SqpSolver sqp;
     // name() is static on both handle classes and never dereferences the
     // pointer, so a null IpoptSolver* names the engine correctly even in a
@@ -288,7 +561,7 @@ TEST(SolvePipeline, EngineRefNamesAllThree) {
     EngineRef sqp_ref = &sqp;
     EngineRef ipopt_ref = no_ipopt_instance;
 
-    EXPECT_STREQ(tycho::solvers::engine_name(ipm_ref), "InteriorPointSolver");
+    EXPECT_STREQ(tycho::solvers::engine_name(ipm_ref), "IpmSolver");
     EXPECT_STREQ(tycho::solvers::engine_name(sqp_ref), "SqpSolver");
     EXPECT_STREQ(tycho::solvers::engine_name(ipopt_ref), "Ipopt");
 }
@@ -303,13 +576,15 @@ TEST(SolvePipeline, IpoptHandleRefusesWhenAbsent) {
 TEST(SolvePipeline, SqpFeasibleRefusesByName) {
     SqpSolver sqp;
     EngineRef ref = &sqp;
-    // The refusal is checked before nlp/x0 are touched, so a null nlp and an
-    // empty x0 are fine here.
-    std::shared_ptr<NonLinearProgram> no_nlp;
+    // The refusal is checked before the problem or its starting point is
+    // touched, so an empty x0 is fine here.
+    auto prob = solve_pipeline_build_tiny_nlp();
+    prob->transcribe();
+    ASSERT_TRUE(prob->problem_);
     Eigen::VectorXd no_x0;
 
     try {
-        tycho::solvers::run_engine_stage(ref, Mode::Feasible, no_nlp, no_x0, nullptr);
+        tycho::solvers::run_engine_stage(ref, Mode::Feasible, *prob->problem_, no_x0, nullptr);
         FAIL() << "expected std::invalid_argument";
     } catch (const std::invalid_argument &e) {
         EXPECT_STREQ(e.what(),
@@ -319,26 +594,23 @@ TEST(SolvePipeline, SqpFeasibleRefusesByName) {
 }
 
 TEST(SolvePipeline, PrototypeCloneCopiesOptionsNotState) {
+    IpmSolver original;
+    original.options().common.max_iterations = 777;
+    std::atomic<int> prototype_callbacks{0};
+    original.engine().set_iteration_callback(
+        [&prototype_callbacks](const hven::IterationEvent &) {
+            prototype_callbacks.fetch_add(1);
+            return hven::CallbackAction::kContinue;
+        });
+
+    IpmSolver clone = tycho::solvers::clone_prototype(original);
+    EXPECT_EQ(clone.options().common.max_iterations, 777);
     auto prob = solve_pipeline_build_tiny_nlp();
-    prob->transcribe();
-    ASSERT_TRUE(prob->nlp_);
-
-    InteriorPointSolver original;
-    original.set_print_level(3);
-    original.set_nlp(prob->nlp_);
-    original.settings().max_iters_ = 777;
-
-    std::unique_ptr<InteriorPointSolver> clone = tycho::solvers::clone_prototype(original);
-    ASSERT_TRUE(clone);
-    EXPECT_EQ(clone->settings().max_iters_, 777);
-    EXPECT_EQ(clone->result().iter_num_, 0);
-
-    original.optimize(Eigen::VectorXd::Constant(1, 0.0));
-    EXPECT_GT(original.result().iter_num_, 0);
-
-    // The clone never had set_nlp called on it and never ran a solve: it
-    // stays exactly as cold as it was right after construction.
-    EXPECT_EQ(clone->result().iter_num_, 0);
+    quiet_ipm(clone);
+    clone.options().common.threads = 1;
+    SolveResult result = prob->solve(&clone);
+    ASSERT_GT(result.iterations(), 0);
+    EXPECT_EQ(prototype_callbacks.load(), 0);
 }
 
 TEST(SolvePipeline, IpoptFeasibleRefusesByName) {
@@ -347,13 +619,15 @@ TEST(SolvePipeline, IpoptFeasibleRefusesByName) {
     }
     IpoptSolver ipopt;
     EngineRef ref = &ipopt;
-    // Same shape as SqpFeasibleRefusesByName: the refusal is checked before
-    // nlp/x0 are touched.
-    std::shared_ptr<NonLinearProgram> no_nlp;
+    // Same shape as SqpFeasibleRefusesByName: the refusal is checked before the
+    // problem or its starting point is touched.
+    auto prob = solve_pipeline_build_tiny_nlp();
+    prob->transcribe();
+    ASSERT_TRUE(prob->problem_);
     Eigen::VectorXd no_x0;
 
     try {
-        tycho::solvers::run_engine_stage(ref, Mode::Feasible, no_nlp, no_x0, nullptr);
+        tycho::solvers::run_engine_stage(ref, Mode::Feasible, *prob->problem_, no_x0, nullptr);
         FAIL() << "expected std::invalid_argument";
     } catch (const std::invalid_argument &e) {
         EXPECT_STREQ(e.what(),
@@ -362,37 +636,44 @@ TEST(SolvePipeline, IpoptFeasibleRefusesByName) {
     }
 }
 
-TEST(SolvePipeline, SqpRefusesMakeConstraintInternalFixingRows) {
+TEST(SolvePipeline, AnSqpSolveFollowsAMakeConstraintSolve) {
     auto prob = solve_pipeline_build_make_constraint_nlp();
-    InteriorPointSolver ipm;
-    ipm.settings().fixed_variable_treatment_ = FixedVariableTreatments::MakeConstraint;
-    // Materializes the internal fixing row on prob->nlp_ via
-    // configure_variable_treatment(MakeConstraint, ...), run from inside
-    // solve()'s own transcribe-then-solve path.
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+    ipm.options().fixed_variable_treatment = hven::IpmFixedVariableTreatment::kMakeConstraint;
     prob->solve(&ipm);
-    ASSERT_TRUE(prob->nlp_);
-    ASSERT_GT(prob->nlp_->internal_fixed_constraints(), 0);
+    ASSERT_TRUE(prob->problem_);
 
     SqpSolver sqp;
+    sqp.options().common.verbosity = hven::Verbosity::kSilent;
+    sqp.options().common.threads = 1;
     EngineRef ref = &sqp;
-    Eigen::VectorXd x0 = Eigen::VectorXd::Constant(1, 3.0);
-    EXPECT_THROW(tycho::solvers::run_engine_stage(ref, Mode::Optimal, prob->nlp_, x0, nullptr),
-                 std::invalid_argument);
+    const Eigen::VectorXd x0 = Eigen::VectorXd::Constant(1, 3.0);
+    const StageOutput out =
+        tycho::solvers::run_engine_stage(ref, Mode::Optimal, *prob->problem_, x0, nullptr);
+
+    EXPECT_EQ(out.report_.status_, hven::SolveStatus::kOptimal);
+    ASSERT_EQ(out.primal_.size(), 1);
+    EXPECT_NEAR(out.primal_[0], 3.0, 1e-6);
+    EXPECT_NEAR(out.report_.objective_, 9.0, 1e-6);
 }
 
 TEST(SolvePipeline, SqpOptimalEqualityConverges) {
     auto prob = solve_pipeline_build_tiny_nlp();
     prob->transcribe();
-    ASSERT_TRUE(prob->nlp_);
+    ASSERT_TRUE(prob->problem_);
 
     SqpSolver sqp;
+    sqp.options().common.verbosity = hven::Verbosity::kSilent;
+    sqp.options().common.threads = 1;
     EngineRef ref = &sqp;
     const Eigen::VectorXd x0 = Eigen::VectorXd::Constant(1, 0.0);
 
     const StageOutput out =
-        tycho::solvers::run_engine_stage(ref, Mode::Optimal, prob->nlp_, x0, nullptr);
+        tycho::solvers::run_engine_stage(ref, Mode::Optimal, *prob->problem_, x0, nullptr);
 
-    EXPECT_EQ(out.flag_, tycho::ConvergenceFlags::CONVERGED);
+    EXPECT_EQ(out.report_.status_, hven::SolveStatus::kOptimal);
     ASSERT_EQ(out.primal_.size(), 1);
     EXPECT_NEAR(out.primal_[0], 1.0, 1e-6);
     EXPECT_NEAR(out.report_.objective_, 1.0, 1e-6);
@@ -406,18 +687,20 @@ TEST(SolvePipeline, SqpOptimalEqualityConverges) {
 TEST(SolvePipeline, SqpOptimalActiveInequalityConverges) {
     auto prob = solve_pipeline_build_inequality_nlp();
     prob->transcribe();
-    ASSERT_TRUE(prob->nlp_);
+    ASSERT_TRUE(prob->problem_);
 
     SqpSolver sqp;
+    sqp.options().common.verbosity = hven::Verbosity::kSilent;
+    sqp.options().common.threads = 1;
     EngineRef ref = &sqp;
     // Deliberately infeasible start (2 - 0 = 2 > 0): exercises the solver's
     // own path to the boundary, not just a feasible-start confirmation.
     const Eigen::VectorXd x0 = Eigen::VectorXd::Constant(1, 0.0);
 
     const StageOutput out =
-        tycho::solvers::run_engine_stage(ref, Mode::Optimal, prob->nlp_, x0, nullptr);
+        tycho::solvers::run_engine_stage(ref, Mode::Optimal, *prob->problem_, x0, nullptr);
 
-    EXPECT_EQ(out.flag_, tycho::ConvergenceFlags::CONVERGED);
+    EXPECT_EQ(out.report_.status_, hven::SolveStatus::kOptimal);
     ASSERT_EQ(out.primal_.size(), 1);
     EXPECT_NEAR(out.primal_[0], 2.0, 1e-4);
     EXPECT_NEAR(out.report_.objective_, 4.0, 1e-3);
@@ -430,18 +713,21 @@ TEST(SolvePipeline, SqpOptimalActiveInequalityConverges) {
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-// The staged solve() pipeline on BackendProblemBase: the refusal
-// matrix, presolve/main/polish stage sequencing, the warm-start stamp
-// pre-check, the per-engine concurrency latch, and last_result() caching.
-// Exercised entirely against the VF problem (OptimizationProblem) --
-// Phase/OCP get the same hooks, but their own ctest slices (run through the
-// OLD, untouched surface) are the coverage for those two.
+// The staged solve() pipeline on BackendProblemBase: the refusal matrix,
+// presolve/main/polish stage sequencing, the warm-start stamp pre-check, the
+// per-engine concurrency latch, and last_result() caching. Exercised against
+// the VF problem (OptimizationProblem); Phase/OCP hooks are covered later in
+// this file.
 ///////////////////////////////////////////////////////////////////////////////
 
 TEST(SolvePipeline, RefusalMatrixNamesBothParts) {
     auto prob = solve_pipeline_build_tiny_nlp();
-    InteriorPointSolver main_engine;
-    InteriorPointSolver polish_engine;
+    IpmSolver main_engine;
+    quiet_ipm(main_engine);
+    main_engine.options().common.threads = 1;
+    IpmSolver polish_engine;
+    quiet_ipm(polish_engine);
+    polish_engine.options().common.threads = 1;
     EngineRef main_ref = &main_engine;
     EngineRef polish_ref = &polish_engine;
 
@@ -489,8 +775,12 @@ TEST(SolvePipeline, RefusalMatrixNamesBothParts) {
 
 TEST(SolvePipeline, StagesRunInOrderAndAllReport) {
     auto prob = solve_pipeline_build_tiny_nlp();
-    InteriorPointSolver main_engine;
-    InteriorPointSolver polish_engine;
+    IpmSolver main_engine;
+    quiet_ipm(main_engine);
+    main_engine.options().common.threads = 1;
+    IpmSolver polish_engine;
+    quiet_ipm(polish_engine);
+    polish_engine.options().common.threads = 1;
     EngineRef main_ref = &main_engine;
     EngineRef polish_ref = &polish_engine;
 
@@ -509,46 +799,39 @@ TEST(SolvePipeline, StagesRunInOrderAndAllReport) {
     EXPECT_NEAR(prob->active_variables_[0], 1.0, 1e-6);
 }
 
-// A main stage that genuinely diverges must not crash the hand-off to a
-// polish stage. Main -> polish is the one hand-off that passes a payload from
-// stage to stage (the presolve hand-off passes only a point, through the
-// problem itself), so it is the one that meets a diverged export as a seed.
-//
-// warm_or_null() screens every block of that export for finiteness. Without
-// that screen -- checking only primal_ for non-emptiness, as an earlier
-// revision did -- this fixture's diverged main stage hands the polish stage
-// non-finite eq_lmults_ (primal_ itself stays finite at the x=1000 start, and
-// there is no bound_lmults_ block to go non-finite either; see
-// solve_pipeline_build_diverging_nlp's own note), and staging that reaches
-// InteriorPointSolver::validate_warm_start_blocks, which throws
-// std::invalid_argument on a non-finite block. That would turn a value the
-// pipeline's contract promises ("a non-convergent stage is a value ... never
-// a thrown exception") into an uncaught exception out of solve().
-//
-// Checked against exactly that: with warm_or_null()'s finiteness disjunct
-// removed in the working tree, this case throws std::invalid_argument naming
-// eq_lmults_ and the test fails; restored, it passes. The annex note is the
-// second half of the pin -- the polish stage has to SAY it ran cold, rather
-// than leaving a silently unseeded stage indistinguishable from a seeded one.
+// A main stage that cannot evaluate its start point must not crash the hand-off
+// to a polish stage. The stage reports kNumericalError with stop reason
+// kNonFiniteStart, its multipliers and warm-start export are dropped, and it
+// carries the note saying so. The polish stage then runs cold from the point
+// the problem holds and records in its own annex that the predecessor's export
+// was empty.
 TEST(SolvePipeline, DivergingMainStageDoesNotThrowOnPolishHandoff) {
-    // Fixture guard: the diverged main stage really does export a non-empty
-    // payload carrying a non-finite block, so "it was screened out" below is
-    // a statement about something that existed to screen.
+    // The failing main stage really does drop its multipliers and export, and
+    // says why, so the polish stage's cold-run note below is about something
+    // that existed to hand over.
     {
         auto guard_prob = solve_pipeline_build_diverging_nlp();
-        InteriorPointSolver guard_ipm;
-        guard_ipm.set_print_level(0);
+        IpmSolver guard_ipm;
+        quiet_ipm(guard_ipm);
+        guard_ipm.options().common.threads = 1;
         SolveResult guard = guard_prob->solve(guard_ipm);
-        ASSERT_EQ(guard.stages_.back().flag_, tycho::ConvergenceFlags::DIVERGING);
-        ASSERT_GT(guard.warm_.primal_.size(), 0);
-        ASSERT_FALSE(guard.warm_.eq_lmults_.allFinite());
+        ASSERT_EQ(guard.stages_.back().status_, hven::SolveStatus::kNumericalError);
+        ASSERT_EQ(guard.stages_.back().stop_reason_, hven::StopReason::kNonFiniteStart);
+        ASSERT_TRUE(guard.warm_.empty());
+        ASSERT_EQ(guard.eq_lmults_.size(), 0);
+        ASSERT_EQ(guard.iq_lmults_.size(), 0);
+        ASSERT_EQ(guard.bound_lmults_.size(), 0);
+        EXPECT_NE(guard.stages_.back().engine_notes_.find("multipliers"),
+                  guard.stages_.back().engine_notes_.end());
     }
 
     auto prob = solve_pipeline_build_diverging_nlp();
-    InteriorPointSolver ipm;
-    ipm.set_print_level(0);
-    InteriorPointSolver polish_ipm;
-    polish_ipm.set_print_level(0);
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+    IpmSolver polish_ipm;
+    quiet_ipm(polish_ipm);
+    polish_ipm.options().common.threads = 1;
     EngineRef ref = &ipm;
     EngineRef polish_ref = &polish_ipm;
 
@@ -561,22 +844,28 @@ TEST(SolvePipeline, DivergingMainStageDoesNotThrowOnPolishHandoff) {
 
     ASSERT_EQ(result.stages_.size(), 2u);
     EXPECT_EQ(result.stages_[0].role_, "main");
-    EXPECT_EQ(result.stages_[0].flag_, tycho::ConvergenceFlags::DIVERGING);
+    EXPECT_EQ(result.stages_[0].status_, hven::SolveStatus::kNumericalError);
+    EXPECT_EQ(result.stages_[0].stop_reason_, hven::StopReason::kNonFiniteStart);
+    EXPECT_NE(result.stages_[0].engine_notes_.find("multipliers"),
+              result.stages_[0].engine_notes_.end());
     EXPECT_EQ(result.stages_[1].role_, "polish");
     EXPECT_FALSE(result.converged());
 
     const auto &notes = result.stages_[1].engine_notes_;
     const auto note = notes.find("warm_handoff");
     ASSERT_NE(note, notes.end());
-    EXPECT_NE(note->second.find("non-finite"), std::string::npos);
+    EXPECT_NE(note->second.find("empty"), std::string::npos);
+    EXPECT_EQ(note->second.find("non-finite"), std::string::npos);
 }
 
-// The presolve hand-off's own half of the same contract: a presolve stage
-// that diverges is a value in that stage's report, and the main stage after
-// it still runs.
+// The presolve hand-off's own half of the same contract: a presolve stage that
+// ends kNumericalError is a value in that stage's report, and the main stage
+// after it still runs.
 TEST(SolvePipeline, DivergingPresolveDoesNotThrowOnMainStageHandoff) {
     auto prob = solve_pipeline_build_diverging_nlp();
-    InteriorPointSolver ipm;
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
     EngineRef ref = &ipm;
 
     SolveOptions opts;
@@ -588,7 +877,7 @@ TEST(SolvePipeline, DivergingPresolveDoesNotThrowOnMainStageHandoff) {
 
     ASSERT_EQ(result.stages_.size(), 2u);
     EXPECT_EQ(result.stages_[0].role_, "presolve");
-    EXPECT_EQ(result.stages_[0].flag_, tycho::ConvergenceFlags::DIVERGING);
+    EXPECT_EQ(result.stages_[0].status_, hven::SolveStatus::kNumericalError);
     EXPECT_EQ(result.stages_[1].role_, "main");
     EXPECT_FALSE(result.converged());
 }
@@ -598,13 +887,15 @@ TEST(SolvePipeline, NonConvergenceIsAValueNotAThrow) {
     // barrier-continuation iterations to drive complementarity down even on
     // a tiny problem, so capping at one iteration reliably leaves it short.
     auto prob = solve_pipeline_build_inequality_nlp();
-    InteriorPointSolver ipm;
-    ipm.settings().max_iters_ = 1;
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+    ipm.options().common.max_iterations = 1;
     EngineRef ref = &ipm;
 
     SolveResult result;
     ASSERT_NO_THROW(result = prob->solve(ref));
-    EXPECT_EQ(result.flag_, tycho::ConvergenceFlags::NOTCONVERGED);
+    EXPECT_EQ(result.status_, hven::SolveStatus::kIterationLimit);
     ASSERT_FALSE(result.stages_.empty());
     EXPECT_FALSE(result.converged());
 }
@@ -612,7 +903,9 @@ TEST(SolvePipeline, NonConvergenceIsAValueNotAThrow) {
 TEST(SolvePipeline, WarmStampMismatchRefusesNamingBothKeys) {
     // prob A: one variable, one equality row.
     auto prob_a = solve_pipeline_build_tiny_nlp();
-    InteriorPointSolver engine_a;
+    IpmSolver engine_a;
+    quiet_ipm(engine_a);
+    engine_a.options().common.threads = 1;
     EngineRef ref_a = &engine_a;
     SolveResult result_a = prob_a->solve(ref_a);
     ASSERT_TRUE(result_a.converged());
@@ -620,7 +913,9 @@ TEST(SolvePipeline, WarmStampMismatchRefusesNamingBothKeys) {
     // prob B: one variable, one INEQUALITY row -- a differently-shaped
     // declaration, so its DeclarationKey differs from prob A's.
     auto prob_b = solve_pipeline_build_inequality_nlp();
-    InteriorPointSolver engine_b;
+    IpmSolver engine_b;
+    quiet_ipm(engine_b);
+    engine_b.options().common.threads = 1;
     EngineRef ref_b = &engine_b;
 
     SolveOptions opts;
@@ -644,7 +939,9 @@ TEST(SolvePipeline, WarmSeededSolveMatchesStagedEngineRun) {
     // Source run: an ordinary solve, whose exported warm currency seeds the
     // comparison below.
     auto prob_source = solve_pipeline_build_tiny_nlp();
-    InteriorPointSolver source_engine;
+    IpmSolver source_engine;
+    quiet_ipm(source_engine);
+    source_engine.options().common.threads = 1;
     EngineRef source_ref = &source_engine;
     SolveResult source_result = prob_source->solve(source_ref);
     ASSERT_TRUE(source_result.converged());
@@ -653,29 +950,32 @@ TEST(SolvePipeline, WarmSeededSolveMatchesStagedEngineRun) {
     // solve()'s opts.warm.
     auto prob_pipeline = solve_pipeline_build_tiny_nlp();
     prob_pipeline->transcribe();
-    InteriorPointSolver pipeline_engine;
+    IpmSolver pipeline_engine;
+    quiet_ipm(pipeline_engine);
+    pipeline_engine.options().common.threads = 1;
     EngineRef pipeline_ref = &pipeline_engine;
     SolveOptions opts;
     opts.warm = &source_result.warm_;
     SolveResult pipeline_result = prob_pipeline->solve(pipeline_ref, opts);
 
-    // Manual path: a fresh problem/engine pair, driven directly through
-    // stage_warm_start + optimize -- the same two calls
-    // run_engine_stage/fill_ipm_stage makes internally.
+    // Manual path: a fresh problem/engine pair driven directly through
+    // run_engine_stage -- the same call the pipeline makes internally.
     auto prob_manual = solve_pipeline_build_tiny_nlp();
     prob_manual->transcribe();
-    InteriorPointSolver manual_engine;
-    manual_engine.set_nlp(prob_manual->nlp_);
-    manual_engine.stage_warm_start(source_result.warm_);
-    const Eigen::VectorXd x0 = prob_manual->active_variables_;
-    const Eigen::VectorXd manual_primal = manual_engine.optimize(x0);
+    ASSERT_TRUE(prob_manual->problem_);
+    IpmSolver manual_engine;
+    quiet_ipm(manual_engine);
+    manual_engine.options().common.threads = 1;
+    const StageOutput manual_out =
+        tycho::solvers::run_engine_stage(&manual_engine, Mode::Optimal, *prob_manual->problem_,
+                                         prob_manual->active_variables_, &source_result.warm_);
 
     ASSERT_EQ(pipeline_result.stages_.size(), 1u);
-    EXPECT_EQ(pipeline_result.flag_, manual_engine.result().converge_flag_);
-    EXPECT_NEAR(pipeline_result.stages_.back().objective_, manual_engine.result().obj_val_, 1e-12);
-    ASSERT_EQ(prob_pipeline->active_variables_.size(), manual_primal.size());
-    for (int i = 0; i < manual_primal.size(); ++i) {
-        EXPECT_NEAR(prob_pipeline->active_variables_[i], manual_primal[i], 1e-12);
+    EXPECT_EQ(pipeline_result.status_, manual_out.report_.status_);
+    EXPECT_NEAR(pipeline_result.stages_.back().objective_, manual_out.report_.objective_, 1e-12);
+    ASSERT_EQ(prob_pipeline->active_variables_.size(), manual_out.primal_.size());
+    for (int i = 0; i < manual_out.primal_.size(); ++i) {
+        EXPECT_NEAR(prob_pipeline->active_variables_[i], manual_out.primal_[i], 1e-12);
     }
 }
 
@@ -713,7 +1013,9 @@ TEST(SolvePipeline, ConcurrentEngineUseRefuses) {
         prob.add_equal_con(GenericFunction<-1, -1>(x - 1.0), (Eigen::VectorXi(1) << 0).finished());
     }
 
-    InteriorPointSolver ipm;
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
     EngineRef ref = &ipm;
     prob.reentry_engine_ = &ref;
 
@@ -725,27 +1027,26 @@ TEST(SolvePipeline, LastResultCachesTheReturn) {
     auto prob = solve_pipeline_build_tiny_nlp();
     EXPECT_THROW(prob->last_result(), std::logic_error);
 
-    InteriorPointSolver ipm;
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
     EngineRef ref = &ipm;
     SolveResult result = prob->solve(ref);
 
     const SolveResult &cached = prob->last_result();
-    EXPECT_EQ(cached.flag_, result.flag_);
+    EXPECT_EQ(cached.status_, result.status_);
     ASSERT_EQ(cached.stages_.size(), result.stages_.size());
     EXPECT_EQ(cached.stages_.back().objective_, result.stages_.back().objective_);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-// Adaptive mesh refinement driven through the NEW solve() surface.
+// Adaptive mesh refinement through solve().
 //
 // Every other case above is a bare VF problem (OptimizationProblem), which
-// never enables adaptive_mesh_enabled() -- run_adaptive_mesh() and the
-// shared BackendProblemBase::run_amr_loop() it delegates to are otherwise
-// verified by compilation only. This drives a real Phase, with a real mesh,
-// through solve(engine, opts), and pins the one property a missing
-// per-iteration re-transcription would break: the TRANSCRIBED problem's own
-// dimension must grow along with the mesh, not stay frozen at the coarse
-// start while num_defects_/active_traj_ silently move on without it.
+// never enables adaptive_mesh_enabled(). This drives a real Phase, with a
+// real mesh, through solve(engine, opts), and pins that the transcribed
+// problem's own dimension grows with the refined mesh rather than staying at
+// the coarse start.
 ///////////////////////////////////////////////////////////////////////////////
 
 TEST(SolvePipeline, AdaptiveMeshRefinesThroughNewSolvePipeline) {
@@ -759,14 +1060,15 @@ TEST(SolvePipeline, AdaptiveMeshRefinesThroughNewSolvePipeline) {
     phase->set_max_mesh_iters(4);
 
     phase->transcribe();
-    ASSERT_TRUE(phase->nlp_);
-    const int coarse_primal_vars = phase->nlp_->primal_vars_;
+    ASSERT_TRUE(phase->problem_);
+    const int coarse_primal_vars = phase->problem_->num_variables();
 
-    InteriorPointSolver ipm;
-    ipm.set_print_level(0);
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
     EngineRef ref = &ipm;
     SolveOptions opts;
-    opts.presolve = true; // mirrors the old solve_optimize() shape this mesh loop used
+    opts.presolve = true;
 
     SolveResult result = phase->solve(ref, opts);
 
@@ -780,19 +1082,49 @@ TEST(SolvePipeline, AdaptiveMeshRefinesThroughNewSolvePipeline) {
     for (std::size_t i = 1; i < result.stages_.size(); ++i) {
         EXPECT_EQ(result.stages_[i].role_, "main");
     }
-    // result.flag_ is the last appended stage's flag (also exercises the
+    // result.status_ is the last appended stage's status (also exercises the
     // pipeline's own cross-check between run_adaptive_mesh's return value
-    // and result.stages_.back().flag_).
-    EXPECT_EQ(result.flag_, result.stages_.back().flag_);
+    // and result.stages_.back().status_).
+    EXPECT_EQ(result.status_, result.stages_.back().status_);
 
     // The property a missing per-iteration re-transcription breaks: the
-    // TRANSCRIBED problem's dimension must have moved with the refined
-    // mesh, not stayed pinned at the coarse start. Pre-fix, run_adaptive_mesh
-    // never re-ran prepare_solve() between mesh iterations, so this would
-    // still read coarse_primal_vars unchanged even though the mesh itself
-    // (num_defects_/active_traj_) had already grown underneath it.
-    ASSERT_TRUE(phase->nlp_);
-    EXPECT_NE(phase->nlp_->primal_vars_, coarse_primal_vars);
+    // transcribed problem's dimension must have moved with the refined mesh.
+    ASSERT_TRUE(phase->problem_);
+    EXPECT_NE(phase->problem_->num_variables(), coarse_primal_vars);
+}
+
+// An adaptive mesh loop that ends normally appends its main stages and then
+// the one polish stage.
+TEST(SolvePipeline, PolishStageRunsAfterNormalAdaptiveMeshLoop) {
+    auto phase = TychoTest::make_brach_phase(50, 8);
+    phase->print_mesh_info_ = false;
+    phase->set_adaptive_mesh(true);
+    phase->set_mesh_tol(1e-7);
+    phase->set_max_mesh_iters(4);
+
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+    IpmSolver polish;
+    quiet_ipm(polish);
+    polish.options().common.threads = 1;
+    EngineRef polish_ref = &polish;
+    SolveOptions opts;
+    opts.polish = &polish_ref;
+
+    SolveResult result = phase->solve(&ipm, opts);
+    ASSERT_GE(result.stages_.size(), 2u);
+    for (std::size_t i = 0; i + 1 < result.stages_.size(); ++i) {
+        EXPECT_EQ(result.stages_[i].role_, "main");
+    }
+    EXPECT_EQ(result.stages_.back().role_, "polish");
+    std::size_t polish_count = 0;
+    for (const auto &stage : result.stages_) {
+        if (stage.role_ == "polish") {
+            ++polish_count;
+        }
+    }
+    EXPECT_EQ(polish_count, 1u);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -806,8 +1138,9 @@ TEST(SolvePipeline, AdaptiveMeshRefinesThroughNewSolvePipeline) {
 TEST(SolvePipeline, SinglePhaseSolveHasExactlyOnePhaseResult) {
     auto phase = TychoTest::make_linear_phase();
 
-    InteriorPointSolver ipm;
-    ipm.set_print_level(0);
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
     EngineRef ref = &ipm;
     SolveResult result = phase->solve(ref);
 
@@ -818,18 +1151,18 @@ TEST(SolvePipeline, SinglePhaseSolveHasExactlyOnePhaseResult) {
     EXPECT_EQ(pr.var_start_, 0);
     EXPECT_EQ(pr.eq_start_, 0);
     EXPECT_EQ(pr.iq_start_, 0);
-    EXPECT_EQ(pr.var_count_, result.warm_.primal_.size());
-    EXPECT_EQ(pr.eq_count_, result.warm_.eq_lmults_.size());
-    EXPECT_EQ(pr.iq_count_, result.warm_.iq_lmults_.size());
+    EXPECT_EQ(pr.var_count_, result.warm_.x().size());
+    EXPECT_EQ(pr.eq_count_, result.eq_lmults_.size());
+    EXPECT_EQ(pr.iq_count_, result.iq_lmults_.size());
 
     // A single Phase IS the whole declared problem, so its slice must equal
     // the full declared-space vectors exactly, not merely be sized like them.
-    ASSERT_EQ(pr.eq_lmults_.size(), result.warm_.eq_lmults_.size());
-    EXPECT_TRUE((pr.eq_lmults_.array() == result.warm_.eq_lmults_.array()).all());
-    ASSERT_EQ(pr.iq_lmults_.size(), result.warm_.iq_lmults_.size());
-    EXPECT_TRUE((pr.iq_lmults_.array() == result.warm_.iq_lmults_.array()).all());
-    ASSERT_EQ(pr.bound_lmults_.size(), result.warm_.bound_lmults_.size());
-    EXPECT_TRUE((pr.bound_lmults_.array() == result.warm_.bound_lmults_.array()).all());
+    ASSERT_EQ(pr.eq_lmults_.size(), result.eq_lmults_.size());
+    EXPECT_TRUE((pr.eq_lmults_.array() == result.eq_lmults_.array()).all());
+    ASSERT_EQ(pr.iq_lmults_.size(), result.iq_lmults_.size());
+    EXPECT_TRUE((pr.iq_lmults_.array() == result.iq_lmults_.array()).all());
+    ASSERT_EQ(pr.bound_lmults_.size(), result.bound_lmults_.size());
+    EXPECT_TRUE((pr.bound_lmults_.array() == result.bound_lmults_.array()).all());
 }
 
 TEST(SolvePipeline, MultiPhaseSlicesTileTheWholeSpace) {
@@ -848,15 +1181,11 @@ TEST(SolvePipeline, MultiPhaseSlicesTileTheWholeSpace) {
     // solve_pipeline_build_make_constraint_nlp above already relies on).
     //
     // The bound is the SAME pin mechanism applied at the Back control
-    // instead, via a fixed (lower==upper) native variable bound -- but the
-    // default MakeParameter fixed-variable treatment ELIMINATES a fixed
-    // variable from the reduced problem entirely (non_linear_program.h),
-    // which zero-fills its bound multiplier by construction regardless of
-    // how "away from the optimum" the pin is. RelaxBounds keeps it a
-    // genuine two-sided bounded variable instead, so its z is real; the
-    // solving ENGINE's own settings are what matter here -- there is no
-    // problem-owned optimizer any more for a stray per-phase setting to
-    // shadow it with.
+    // instead, via a fixed (lower==upper) native variable bound. The default
+    // MakeParameter fixed-variable treatment eliminates a fixed variable from
+    // the reduced problem and zero-fills its bound multiplier, so the engine's
+    // fixed_variable_treatment is set to RelaxBounds; that keeps it a genuine
+    // two-sided bounded variable with a real z.
     //
     // Together this guarantees eq_lmults_/iq_lmults_/bound_lmults_ are all
     // nonzero and phase-distinct, rather than vacuously all-zero.
@@ -888,9 +1217,10 @@ TEST(SolvePipeline, MultiPhaseSlicesTileTheWholeSpace) {
     ocp.add_phase(phase0);
     ocp.add_phase(phase1);
 
-    InteriorPointSolver ipm;
-    ipm.set_print_level(0);
-    ipm.settings().fixed_variable_treatment_ = FixedVariableTreatments::RelaxBounds;
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+    ipm.options().fixed_variable_treatment = hven::IpmFixedVariableTreatment::kRelaxBounds;
     EngineRef ref = &ipm;
     SolveResult result = ocp.solve(ref);
     EXPECT_TRUE(result.converged());
@@ -908,26 +1238,26 @@ TEST(SolvePipeline, MultiPhaseSlicesTileTheWholeSpace) {
     EXPECT_NE(p0.var_count_, p1.var_count_);
     EXPECT_EQ(p0.var_start_, 0);
     EXPECT_EQ(p1.var_start_, p0.var_count_);
-    EXPECT_EQ(p0.var_count_ + p1.var_count_, result.warm_.primal_.size());
+    EXPECT_EQ(p0.var_count_ + p1.var_count_, result.warm_.x().size());
 
     EXPECT_EQ(p0.eq_start_, 0);
     EXPECT_EQ(p1.eq_start_, p0.eq_count_);
-    EXPECT_EQ(p0.eq_count_ + p1.eq_count_, result.warm_.eq_lmults_.size());
+    EXPECT_EQ(p0.eq_count_ + p1.eq_count_, result.eq_lmults_.size());
 
     EXPECT_EQ(p0.iq_start_, 0);
     EXPECT_EQ(p1.iq_start_, p0.iq_count_);
-    EXPECT_EQ(p0.iq_count_ + p1.iq_count_, result.warm_.iq_lmults_.size());
+    EXPECT_EQ(p0.iq_count_ + p1.iq_count_, result.iq_lmults_.size());
 
     // Guard on the fixture itself: none of the three declared-space blocks
     // is vacuously all-zero. A zero vector would make the concatenation
     // checks below pass under any slicing bug, including "both phases slice
     // from offset 0" -- the exact failure mode this test exists to catch.
-    ASSERT_GT(result.warm_.eq_lmults_.size(), 0);
-    ASSERT_GT(result.warm_.iq_lmults_.size(), 0);
-    ASSERT_GT(result.warm_.bound_lmults_.size(), 0);
-    EXPECT_FALSE((result.warm_.eq_lmults_.array() == 0.0).all());
-    EXPECT_FALSE((result.warm_.iq_lmults_.array() == 0.0).all());
-    EXPECT_FALSE((result.warm_.bound_lmults_.array() == 0.0).all());
+    ASSERT_GT(result.eq_lmults_.size(), 0);
+    ASSERT_GT(result.iq_lmults_.size(), 0);
+    ASSERT_GT(result.bound_lmults_.size(), 0);
+    EXPECT_FALSE((result.eq_lmults_.array() == 0.0).all());
+    EXPECT_FALSE((result.iq_lmults_.array() == 0.0).all());
+    EXPECT_FALSE((result.bound_lmults_.array() == 0.0).all());
 
     // Each phase's OWN slice carries genuine nonzero content too -- not just
     // the union of the two.
@@ -941,24 +1271,25 @@ TEST(SolvePipeline, MultiPhaseSlicesTileTheWholeSpace) {
     // Concatenating the slices reproduces the full declared-space vectors
     // exactly, unconditionally on all three blocks (each is non-empty per
     // the fixture guard above).
-    Eigen::VectorXd eq_cat(result.warm_.eq_lmults_.size());
+    Eigen::VectorXd eq_cat(result.eq_lmults_.size());
     eq_cat << p0.eq_lmults_, p1.eq_lmults_;
-    EXPECT_TRUE((eq_cat.array() == result.warm_.eq_lmults_.array()).all());
+    EXPECT_TRUE((eq_cat.array() == result.eq_lmults_.array()).all());
 
-    Eigen::VectorXd iq_cat(result.warm_.iq_lmults_.size());
+    Eigen::VectorXd iq_cat(result.iq_lmults_.size());
     iq_cat << p0.iq_lmults_, p1.iq_lmults_;
-    EXPECT_TRUE((iq_cat.array() == result.warm_.iq_lmults_.array()).all());
+    EXPECT_TRUE((iq_cat.array() == result.iq_lmults_.array()).all());
 
-    Eigen::VectorXd bound_cat(result.warm_.bound_lmults_.size());
+    Eigen::VectorXd bound_cat(result.bound_lmults_.size());
     bound_cat << p0.bound_lmults_, p1.bound_lmults_;
-    EXPECT_TRUE((bound_cat.array() == result.warm_.bound_lmults_.array()).all());
+    EXPECT_TRUE((bound_cat.array() == result.bound_lmults_.array()).all());
 }
 
 TEST(SolvePipeline, PhaseResultIsSnapshotNotView) {
     auto phase = solve_pipeline_make_probe_phase();
 
-    InteriorPointSolver ipm;
-    ipm.set_print_level(0);
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
     EngineRef ref = &ipm;
     SolveResult result = phase->solve(ref);
 
@@ -979,13 +1310,10 @@ TEST(SolvePipeline, PhaseResultIsSnapshotNotView) {
 
 ///////////////////////////////////////////////////////////////////////////////
 // Crossover and warm value-flow end-to-end: the "hven.ipm.polish.v1"
-// extension actually driving an IPM-to-SQP polish stage through opts.polish,
-// a core-only (extension-stripped) warm start crossing engines on its own,
-// an unrecognized extension tag passing through untouched, and a corrupted
-// KNOWN tag refusing loudly at the staging call rather than being treated as
-// an unrecognized one. See hven's warmstart/ipm_polish_extension.h for the
-// extension's own contract (WHY IT EXISTS / WHAT IT CARRIES) and
-// warm_start_data.h for the currency it rides inside of.
+// extension driving an IPM-to-SQP polish stage through opts.polish, and a
+// core-only warm start crossing engines on its own. See hven's
+// warmstart/ipm_polish_extension.h for the extension's contract and
+// warmstart/warm_start.h for the currency it rides inside of.
 ///////////////////////////////////////////////////////////////////////////////
 
 TEST(SolvePipeline, CrossoverPolishRunsSqpFromIpmWarm) {
@@ -998,28 +1326,30 @@ TEST(SolvePipeline, CrossoverPolishRunsSqpFromIpmWarm) {
     {
         auto probe_phase = TychoTest::make_brach_phase(50, 8);
         probe_phase->print_mesh_info_ = false;
-        InteriorPointSolver probe_ipm;
-        probe_ipm.set_print_level(0);
+        IpmSolver probe_ipm;
+        quiet_ipm(probe_ipm);
+        probe_ipm.options().common.threads = 1;
         EngineRef probe_ref = &probe_ipm;
         SolveResult probe_result = probe_phase->solve(probe_ref);
         ASSERT_TRUE(probe_result.converged());
-        EXPECT_NE(hven::solvers::find_ipm_polish(probe_result.warm_), nullptr);
+        EXPECT_NE(hven::find_ipm_polish(probe_result.warm_), nullptr);
     }
 
-    // The brach fixture, solved to completion by the interior-point engine,
-    // then polished by a real SQP solve seeded from the main stage's own
-    // export -- which, since the main engine is InteriorPointSolver, carries
-    // the "hven.ipm.polish.v1" extension automatically
-    // (capture_completed_warm_start attaches it on every completed solve),
-    // confirmed by the probe above.
+    // The brach fixture, solved to completion by the IPM engine, then polished
+    // by an SQP solve seeded from the main stage's own export, which carries
+    // the "hven.ipm.polish.v1" extension automatically as confirmed by the
+    // probe above.
     auto phase = TychoTest::make_brach_phase(50, 8);
     phase->print_mesh_info_ = false;
 
-    InteriorPointSolver ipm;
-    ipm.set_print_level(0);
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
     EngineRef main_ref = &ipm;
 
     SqpSolver sqp;
+    sqp.options().common.verbosity = hven::Verbosity::kSilent;
+    sqp.options().common.threads = 1;
     EngineRef polish_ref = &sqp;
 
     SolveOptions opts;
@@ -1030,37 +1360,43 @@ TEST(SolvePipeline, CrossoverPolishRunsSqpFromIpmWarm) {
 
     ASSERT_EQ(result.stages_.size(), 2u);
     EXPECT_EQ(result.stages_[0].role_, "main");
-    EXPECT_EQ(result.stages_[0].engine_name_, "InteriorPointSolver");
+    EXPECT_EQ(result.stages_[0].engine_name_, "IpmSolver");
     EXPECT_EQ(result.stages_[1].role_, "polish");
     EXPECT_EQ(result.stages_[1].engine_name_, "SqpSolver");
-    EXPECT_EQ(result.stages_[1].flag_, tycho::ConvergenceFlags::CONVERGED);
+    EXPECT_EQ(result.stages_[1].status_, hven::SolveStatus::kOptimal);
     EXPECT_TRUE(result.converged());
 }
 
 TEST(SolvePipeline, CoreOnlyWarmCrossesEngines) {
-    // Source run: the bounded NLP, solved by the interior-point engine. Its
-    // export carries the polish extension, same as the crossover test above.
+    // Source run: the bounded NLP, solved by the IPM engine. Its export
+    // carries the polish extension, as the core-only payload built below
+    // deliberately does not.
     auto prob_source = solve_pipeline_build_bounded_nlp();
-    InteriorPointSolver source_engine;
-    source_engine.set_print_level(0);
+    IpmSolver source_engine;
+    quiet_ipm(source_engine);
+    source_engine.options().common.threads = 1;
     EngineRef source_ref = &source_engine;
     SolveResult source_result = prob_source->solve(source_ref);
     ASSERT_TRUE(source_result.converged());
+    ASSERT_FALSE(source_result.warm_.extensions().empty());
 
-    // Strip the extension list down to the core-only shape every producer
-    // that is NOT this project's interior-point engine emits -- the
-    // capability downgrade the currency's own unknown-tag rule defines (a
-    // reader that does not know a tag skips it) -- leaving the four core
-    // blocks and the stamp untouched, only the extension gone.
-    hven::solvers::WarmStartData core_only = source_result.warm_;
-    ASSERT_FALSE(core_only.extensions_.empty());
-    core_only.extensions_.clear();
-
-    // Seed a fresh SQP solve of the SAME declared problem from the
-    // core-only value: accepted, and converges.
+    // Seed a fresh SQP solve of the SAME declared problem from a core-only
+    // payload built from the source result's own point and prices.
     auto prob_target = solve_pipeline_build_bounded_nlp();
     prob_target->transcribe();
+    ASSERT_TRUE(prob_target->problem_);
+    const Eigen::Index me = source_result.eq_lmults_.size();
+    const Eigen::Index mi = source_result.iq_lmults_.size();
+    Eigen::VectorXd lambda(me + mi);
+    lambda.head(me) = source_result.eq_lmults_;
+    lambda.tail(mi) = source_result.iq_lmults_;
+    hven::WarmStart core_only = hven::WarmStart::seed(
+        prob_target->problem_->as_nlp(), source_result.warm_.x(), lambda, source_result.warm_.z());
+    ASSERT_TRUE(core_only.extensions().empty());
+
     SqpSolver sqp;
+    sqp.options().common.verbosity = hven::Verbosity::kSilent;
+    sqp.options().common.threads = 1;
     EngineRef sqp_ref = &sqp;
 
     SolveOptions opts;
@@ -1077,102 +1413,8 @@ TEST(SolvePipeline, CoreOnlyWarmCrossesEngines) {
     // carries only the currency's signed z = zL - zU difference, which does
     // not invert to the (zL, zU) pair the crossover needs -- see
     // ipm_polish_extension.h's own WHY IT EXISTS note -- so the SQP engine
-    // never ingests warm.z on this path (sqp_driver.cpp's own note: "the
-    // three vectors tested are exactly the three that are ingested; z is
-    // not") and fresh-seeds its bound duals regardless of what a core-only
-    // value happens to carry there. Asserting anything about bound-dual
-    // carryover here would assert a behavior this path does not have.
-}
-
-TEST(SolvePipeline, ForeignExtensionSkippedSilently) {
-    // The bounded fixture, not the tiny equality-only one: the interior-point
-    // engine only attaches "hven.ipm.polish.v1" when the declared problem
-    // carries at least one finite variable bound (capture_completed_warm_
-    // start's own gate, `this->bounds_ != nullptr`) -- a bound-free export IS
-    // core-only already, which would make this test vacuous.
-    auto prob_source = solve_pipeline_build_bounded_nlp();
-    InteriorPointSolver source_engine;
-    source_engine.set_print_level(0);
-    EngineRef source_ref = &source_engine;
-    SolveResult source_result = prob_source->solve(source_ref);
-    ASSERT_TRUE(source_result.converged());
-
-    // A payload carrying a tag no engine in this project knows, alongside
-    // the real "hven.ipm.polish.v1" one the IPM export already attached.
-    hven::solvers::WarmStartData tagged = source_result.warm_;
-    hven::solvers::WarmExtension foreign;
-    foreign.tag_ = "some.other.vendor.extension.v7";
-    foreign.payload_ = {std::byte{0xDE}, std::byte{0xAD}, std::byte{0xBE}, std::byte{0xEF}};
-    tagged.extensions_.push_back(foreign);
-
-    auto prob_target = solve_pipeline_build_bounded_nlp();
-    prob_target->transcribe();
-    InteriorPointSolver ipm;
-    ipm.set_print_level(0);
-    EngineRef ref = &ipm;
-
-    SolveOptions opts;
-    opts.mode = Mode::Optimal;
-    opts.warm = &tagged;
-
-    // Handed to the IPM: no throw, and the solve converges. The unknown tag
-    // is simply not looked at -- the currency's own rule for a tag no
-    // reader knows: skip it silently, not an error.
-    SolveResult result;
-    ASSERT_NO_THROW(result = prob_target->solve(ref, opts));
-    EXPECT_TRUE(result.converged());
-}
-
-TEST(SolvePipeline, MalformedKnownTagRefusesAtStaging) {
-    // The bounded fixture -- see ForeignExtensionSkippedSilently's own note
-    // on why the tiny equality-only fixture cannot stand in here: only a
-    // problem with a finite variable bound gets a polish extension to
-    // corrupt in the first place.
-    auto prob_source = solve_pipeline_build_bounded_nlp();
-    InteriorPointSolver source_engine;
-    source_engine.set_print_level(0);
-    EngineRef source_ref = &source_engine;
-    SolveResult source_result = prob_source->solve(source_ref);
-    ASSERT_TRUE(source_result.converged());
-
-    // Corrupt the "hven.ipm.polish.v1" extension's own bytes -- its leading
-    // magic byte -- rather than fabricating a new tag: this is corruption
-    // under a KNOWN tag, not a foreign one, and the two must be told apart.
-    hven::solvers::WarmStartData corrupted = source_result.warm_;
-    bool found_tag = false;
-    for (hven::solvers::WarmExtension &extension : corrupted.extensions_) {
-        if (extension.tag_ == hven::solvers::kIpmPolishTag) {
-            ASSERT_GE(extension.payload_.size(), 8u);
-            extension.payload_[0] = std::byte{0xFF};
-            found_tag = true;
-        }
-    }
-    ASSERT_TRUE(found_tag) << "the interior-point engine's own export must carry "
-                           << hven::solvers::kIpmPolishTag;
-
-    auto prob_target = solve_pipeline_build_bounded_nlp();
-    prob_target->transcribe();
-    ASSERT_TRUE(prob_target->nlp_);
-    SqpSolver sqp;
-    EngineRef sqp_ref = &sqp;
-    const Eigen::VectorXd x0 = Eigen::VectorXd::Constant(1, 0.0);
-
-    // Staging refuses -- naming the tag -- rather than silently treating the
-    // corrupted payload as an unrecognized extension. The message must also
-    // name the STAGING call itself (SqpDriver::stage_warm_start's own
-    // "SqpDriver::stage_warm_start:" prefix): a solve-entry refusal would
-    // also throw std::invalid_argument naming the tag (the payload is
-    // decoded a second time inside to_sqp_warm_start at solve entry), so the
-    // tag alone cannot distinguish "refused at staging" from "refused at
-    // solve entry" -- only the entry-point marker in the message can.
-    try {
-        tycho::solvers::run_engine_stage(sqp_ref, Mode::Optimal, prob_target->nlp_, x0, &corrupted);
-        FAIL() << "expected std::invalid_argument";
-    } catch (const std::invalid_argument &e) {
-        const std::string what = e.what();
-        EXPECT_NE(what.find(std::string(hven::solvers::kIpmPolishTag)), std::string::npos);
-        EXPECT_NE(what.find("stage_warm_start"), std::string::npos);
-    }
+    // never ingests warm.z on this path and fresh-seeds its bound duals
+    // regardless of what a core-only value happens to carry there.
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1180,15 +1422,14 @@ TEST(SolvePipeline, MalformedKnownTagRefusesAtStaging) {
 // warm payload that cannot be used, and the presolve-engine refusal.
 ///////////////////////////////////////////////////////////////////////////////
 
-// An engine can finish a stage with NO prices at all: the SQP engine leaves
-// lambda_e/lambda_i/z empty on an infeasible or numerical-error exit (it says
-// so in the notes it attaches), and an Ipopt run aborted before
+// An engine can finish a stage with NO prices at all: the engine layer drops
+// the multipliers when a solve ends infeasible, stops in restoration, or ends
+// a numerical failure without usable prices, and an Ipopt run aborted before
 // finalize_solution can hand back short ones. Splitting an empty vector per
 // phase reads past its end at every phase offset -- and Eigen's own bounds
 // assert is compiled out of this project's Release build, so the read is
 // silent. The StageOutput here is built by hand rather than extracted from a
-// real failing solve, so the case is reached deterministically, with exactly
-// the shape engines.cpp documents.
+// real failing solve, so the case is reached deterministically.
 TEST(SolvePipeline, OcpAcceptsAStageThatReportedNoMultipliers) {
     auto phase0 = solve_pipeline_make_probe_phase();
     auto phase1 = solve_pipeline_make_probe_phase();
@@ -1197,22 +1438,23 @@ TEST(SolvePipeline, OcpAcceptsAStageThatReportedNoMultipliers) {
     ocp.add_phase(phase0);
     ocp.add_phase(phase1);
 
-    InteriorPointSolver ipm;
-    ipm.set_print_level(0);
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
     ocp.solve(&ipm);
-    // Fixture guard: the interior-point stage DID leave prices behind, so the
-    // emptying below is a real change of state, not a no-op on a phase that
-    // never had any. (Whether that stage converged is beside the point here --
-    // the interior-point engine reports multipliers either way.)
+    // Fixture guard: the IPM stage DID leave prices behind, so the emptying
+    // below is a real change of state, not a no-op on a phase that never had
+    // any. (Whether that stage converged is beside the point here -- the IPM
+    // engine reports multipliers either way.)
     ASSERT_GT(phase0->eq_lmults_size_for_test(), 0);
     ASSERT_GT(phase1->eq_lmults_size_for_test(), 0);
     ASSERT_TRUE(phase0->multipliers_loaded_for_test());
 
     StageOutput no_prices;
-    no_prices.flag_ = tycho::ConvergenceFlags::NOTCONVERGED;
+    no_prices.report_.status_ = hven::SolveStatus::kInfeasible;
     no_prices.primal_ = ocp.initial_primal();
     // eq_lmults_/iq_lmults_/bound_lmults_/eq_cons_/iq_cons_ all left empty --
-    // the SQP kInfeasible/kNumericalError shape.
+    // the no-prices shape an infeasible or numerical failure produces.
 
     ASSERT_NO_THROW(ocp.accept_stage(no_prices));
 
@@ -1227,18 +1469,297 @@ TEST(SolvePipeline, OcpAcceptsAStageThatReportedNoMultipliers) {
     EXPECT_THROW((void)phase0->return_costate_traj(), std::invalid_argument);
 }
 
+// A stage with constraint values and no multipliers keeps those values
+// readable, while every multiplier reader refuses.
+TEST(SolvePipeline, PhaseKeepsConstraintValuesWithoutMultipliers) {
+    auto phase = solve_pipeline_make_probe_phase();
+    solve_pipeline_add_probe_inequality(phase);
+
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+    SolveResult seed = phase->solve(&ipm);
+    ASSERT_EQ(seed.phases_.size(), 1u);
+    const Eigen::Index eq_rows = seed.phases_[0].eq_count_;
+    const Eigen::Index iq_rows = seed.phases_[0].iq_count_;
+    ASSERT_GT(eq_rows, 4);
+    ASSERT_GT(iq_rows, 0);
+
+    StageOutput stage;
+    stage.report_.status_ = hven::SolveStatus::kInfeasible;
+    stage.report_.engine_notes_["multipliers"] = "not prices of this problem's constraints";
+    stage.primal_ = phase->initial_primal();
+    stage.eq_cons_ = Eigen::VectorXd::Constant(eq_rows, 2.75);
+    stage.iq_cons_ = Eigen::VectorXd::Constant(iq_rows, -3.25);
+    ASSERT_NO_THROW(phase->accept_stage(stage));
+
+    const auto eq0 = phase->return_equal_con_vals(0);
+    ASSERT_EQ(eq0.size(), 1u);
+    ASSERT_EQ(eq0[0].size(), 3);
+    EXPECT_TRUE((eq0[0].array() == 2.75).all());
+    const auto eq1 = phase->return_equal_con_vals(1);
+    ASSERT_EQ(eq1.size(), 1u);
+    ASSERT_EQ(eq1[0].size(), 1);
+    EXPECT_DOUBLE_EQ(eq1[0][0], 2.75);
+
+    const auto iq0 = phase->return_inequal_con_vals(0);
+    ASSERT_FALSE(iq0.empty());
+    Eigen::Index iq_returned = 0;
+    for (const auto &vals : iq0) {
+        ASSERT_GT(vals.size(), 0);
+        EXPECT_TRUE((vals.array() == -3.25).all());
+        iq_returned += vals.size();
+    }
+    EXPECT_EQ(iq_returned, iq_rows);
+    EXPECT_NO_THROW((void)phase->return_u_spline_con_vals());
+
+    std::vector<Eigen::VectorXd> errors;
+    ASSERT_NO_THROW(errors = phase->return_traj_error());
+    ASSERT_FALSE(errors.empty());
+    for (const auto &err : errors) {
+        ASSERT_EQ(err.size(), phase->x_vars() + 1);
+        EXPECT_TRUE((err.head(phase->x_vars()).array() == 2.75).all());
+    }
+
+    solve_pipeline_expect_no_multipliers_refusal(
+        [&] { (void)phase->return_equal_con_lmults(0); }, "No multipliers to return");
+    solve_pipeline_expect_no_multipliers_refusal(
+        [&] { (void)phase->return_inequal_con_lmults(0); }, "No multipliers to return");
+    solve_pipeline_expect_no_multipliers_refusal(
+        [&] { (void)phase->return_u_spline_con_lmults(); }, "No multipliers to return");
+    solve_pipeline_expect_no_multipliers_refusal(
+        [&] { (void)phase->return_costate_traj(); }, "No costates to return");
+}
+
+// The same for a two-phase problem with link constraints: each phase and the
+// link slots keep their own segment of the stage's constraint values.
+TEST(SolvePipeline, OcpKeepsPerPhaseConstraintValuesWithoutMultipliers) {
+    auto phase0 = solve_pipeline_make_probe_phase();
+    auto phase1 = solve_pipeline_make_probe_phase();
+
+    SolvePipelineHookOcp ocp;
+    ocp.add_phase(phase0);
+    ocp.add_phase(phase1);
+
+    Eigen::VectorXi idx(1);
+    idx << 0;
+    const int link_eq_index = ocp.add_direct_link_equal_con(
+        0, PhaseRegionFlags::Front, idx, 1, PhaseRegionFlags::Front, idx, ScaleModes::AUTO);
+    {
+        auto args = tycho::vf::Arguments<2>();
+        auto lhs = args.coeff<0>();
+        auto rhs = args.coeff<1>();
+        ocp.add_link_inequal_con(tycho::vf::GenericFunction<-1, -1>(lhs - rhs - 100.0), 0,
+                                 PhaseRegionFlags::Front, idx, 1, PhaseRegionFlags::Front, idx,
+                                 ScaleModes::AUTO);
+    }
+
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+    SolveResult seed = ocp.solve(&ipm);
+    ASSERT_EQ(seed.phases_.size(), 2u);
+    const Eigen::Index p0_eq = seed.phases_[0].eq_count_;
+    const Eigen::Index p1_eq = seed.phases_[1].eq_count_;
+    const Eigen::Index p0_iq = seed.phases_[0].iq_count_;
+    const Eigen::Index p1_iq = seed.phases_[1].iq_count_;
+    ASSERT_GT(p0_eq, 0);
+    ASSERT_GT(p1_eq, 0);
+    ASSERT_GT(ocp.num_link_eq_cons_, 0);
+    ASSERT_GT(ocp.num_link_iq_cons_, 0);
+    const Eigen::Index link_eq_rows = ocp.num_link_eq_cons_;
+    const Eigen::Index link_iq_rows = ocp.num_link_iq_cons_;
+
+    StageOutput stage;
+    stage.report_.status_ = hven::SolveStatus::kInfeasible;
+    stage.report_.engine_notes_["multipliers"] = "not prices of this problem's constraints";
+    stage.primal_ = ocp.initial_primal();
+
+    const Eigen::Index total_eq = p0_eq + p1_eq + link_eq_rows;
+    const Eigen::Index total_iq = p0_iq + p1_iq + link_iq_rows;
+    stage.eq_cons_ = Eigen::VectorXd::Zero(total_eq);
+    stage.eq_cons_.head(p0_eq).setConstant(11.0);
+    stage.eq_cons_.segment(p0_eq, p1_eq).setConstant(22.0);
+    stage.eq_cons_.segment(p0_eq + p1_eq, link_eq_rows).setConstant(33.0);
+    stage.iq_cons_ = Eigen::VectorXd::Zero(total_iq);
+    stage.iq_cons_.segment(p0_iq + p1_iq, link_iq_rows).setConstant(-44.0);
+    ASSERT_NO_THROW(ocp.accept_stage(stage));
+
+    const auto p0_vals = phase0->return_equal_con_vals(0);
+    ASSERT_EQ(p0_vals.size(), 1u);
+    ASSERT_EQ(p0_vals[0].size(), 3);
+    EXPECT_TRUE((p0_vals[0].array() == 11.0).all());
+    const auto p1_vals = phase1->return_equal_con_vals(0);
+    ASSERT_EQ(p1_vals.size(), 1u);
+    ASSERT_EQ(p1_vals[0].size(), 3);
+    EXPECT_TRUE((p1_vals[0].array() == 22.0).all());
+
+    auto p0_errors = phase0->return_traj_error();
+    ASSERT_FALSE(p0_errors.empty());
+    for (const auto &err : p0_errors) {
+        EXPECT_TRUE((err.head(phase0->x_vars()).array() == 11.0).all());
+    }
+    auto p1_errors = phase1->return_traj_error();
+    ASSERT_FALSE(p1_errors.empty());
+    for (const auto &err : p1_errors) {
+        EXPECT_TRUE((err.head(phase1->x_vars()).array() == 22.0).all());
+    }
+
+    const auto link_eq_vals = ocp.return_link_equal_con_vals(link_eq_index);
+    ASSERT_EQ(link_eq_vals.size(), 1u);
+    EXPECT_TRUE((link_eq_vals[0].array() == 33.0).all());
+    const auto link_iq_vals = ocp.return_link_inequal_con_vals(0);
+    ASSERT_EQ(link_iq_vals.size(), 1u);
+    EXPECT_TRUE((link_iq_vals[0].array() == -44.0).all());
+
+    solve_pipeline_expect_no_multipliers_refusal(
+        [&] { (void)phase0->return_equal_con_lmults(0); }, "No multipliers to return");
+    solve_pipeline_expect_no_multipliers_refusal(
+        [&] { (void)phase0->return_inequal_con_lmults(0); }, "No multipliers to return");
+    solve_pipeline_expect_no_multipliers_refusal(
+        [&] { (void)phase0->return_u_spline_con_lmults(); }, "No multipliers to return");
+    solve_pipeline_expect_no_multipliers_refusal(
+        [&] { (void)phase0->return_costate_traj(); }, "No costates to return");
+    solve_pipeline_expect_no_multipliers_refusal(
+        [&] { (void)phase1->return_equal_con_lmults(0); }, "No multipliers to return");
+    solve_pipeline_expect_no_multipliers_refusal(
+        [&] { (void)phase1->return_inequal_con_lmults(0); }, "No multipliers to return");
+    solve_pipeline_expect_no_multipliers_refusal(
+        [&] { (void)phase1->return_u_spline_con_lmults(); }, "No multipliers to return");
+    solve_pipeline_expect_no_multipliers_refusal(
+        [&] { (void)phase1->return_costate_traj(); }, "No costates to return");
+    solve_pipeline_expect_no_multipliers_refusal(
+        [&] { (void)ocp.return_link_equal_con_lmults(link_eq_index); },
+        " Post optimization info unavailable.");
+    solve_pipeline_expect_no_multipliers_refusal(
+        [&] { (void)ocp.return_link_inequal_con_lmults(0); },
+        " Post optimization info unavailable.");
+}
+
+// A following stage that reports both constraint values and multipliers makes
+// the multiplier readers readable again.
+TEST(SolvePipeline, FollowingStageWithMultipliersRestoresMultiplierReaders) {
+    auto phase = solve_pipeline_make_probe_phase();
+    solve_pipeline_add_probe_inequality(phase);
+
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+    SolveResult seed = phase->solve(&ipm);
+    ASSERT_EQ(seed.phases_.size(), 1u);
+    const Eigen::Index eq_rows = seed.phases_[0].eq_count_;
+    const Eigen::Index iq_rows = seed.phases_[0].iq_count_;
+    ASSERT_GT(eq_rows, 4);
+    ASSERT_GT(iq_rows, 0);
+
+    StageOutput values_only;
+    values_only.report_.status_ = hven::SolveStatus::kInfeasible;
+    values_only.primal_ = phase->initial_primal();
+    values_only.eq_cons_ = Eigen::VectorXd::Constant(eq_rows, 2.75);
+    values_only.iq_cons_ = Eigen::VectorXd::Constant(iq_rows, -3.25);
+    ASSERT_NO_THROW(phase->accept_stage(values_only));
+    EXPECT_THROW((void)phase->return_equal_con_lmults(0), std::invalid_argument);
+
+    StageOutput both;
+    both.report_.status_ = hven::SolveStatus::kOptimal;
+    both.primal_ = phase->initial_primal();
+    both.eq_cons_ = Eigen::VectorXd::Constant(eq_rows, 1.25);
+    both.iq_cons_ = Eigen::VectorXd::Constant(iq_rows, -0.75);
+    both.eq_lmults_ = Eigen::VectorXd::Constant(eq_rows, 5.5);
+    both.iq_lmults_ = Eigen::VectorXd::Constant(iq_rows, -6.5);
+    ASSERT_NO_THROW(phase->accept_stage(both));
+
+    const auto eq_vals = phase->return_equal_con_vals(0);
+    ASSERT_EQ(eq_vals.size(), 1u);
+    EXPECT_TRUE((eq_vals[0].array() == 1.25).all());
+    const auto iq_vals = phase->return_inequal_con_vals(0);
+    ASSERT_FALSE(iq_vals.empty());
+    for (const auto &vals : iq_vals) {
+        EXPECT_TRUE((vals.array() == -0.75).all());
+    }
+    auto errors = phase->return_traj_error();
+    ASSERT_FALSE(errors.empty());
+    for (const auto &err : errors) {
+        EXPECT_TRUE((err.head(phase->x_vars()).array() == 1.25).all());
+    }
+
+    const auto eq_lmults = phase->return_equal_con_lmults(0);
+    ASSERT_EQ(eq_lmults.size(), 1u);
+    ASSERT_EQ(eq_lmults[0].size(), 3);
+    EXPECT_TRUE((eq_lmults[0].array() == 5.5).all());
+    const auto iq_lmults = phase->return_inequal_con_lmults(0);
+    ASSERT_FALSE(iq_lmults.empty());
+    for (const auto &vals : iq_lmults) {
+        EXPECT_TRUE((vals.array() == -6.5).all());
+    }
+    EXPECT_NO_THROW((void)phase->return_u_spline_con_lmults());
+    auto costates = phase->return_costate_traj();
+    ASSERT_FALSE(costates.empty());
+    for (const auto &costate : costates) {
+        ASSERT_GE(costate.size(), phase->x_vars());
+        EXPECT_TRUE((costate.head(phase->x_vars()).array() == 5.5).all());
+    }
+}
+
+// A real infeasible solve keeps the constraint values it measured. The linear
+// trajectory can pick any back x, so the two contradictory back-x targets
+// dominate the equality violation.
+TEST(SolvePipeline, InfeasiblePhaseKeepsConstraintValuesWithoutMultipliers) {
+    auto phase = solve_pipeline_make_probe_phase();
+    phase->remove_equal_con(0);
+
+    Eigen::VectorXi front_idx(2);
+    front_idx << 0, 2;
+    Eigen::VectorXd front_val(2);
+    front_val << 0.0, 0.0;
+    const int front_index = phase->add_boundary_value(PhaseRegionFlags::Front, front_idx,
+                                                      front_val, ScaleModes::AUTO);
+
+    Eigen::VectorXi back_idx(1);
+    back_idx << 0;
+    Eigen::VectorXd pos_val(1);
+    pos_val << 7.0;
+    const int pos_index =
+        phase->add_boundary_value(PhaseRegionFlags::Back, back_idx, pos_val, ScaleModes::AUTO);
+    Eigen::VectorXd neg_val(1);
+    neg_val << -7.0;
+    const int neg_index =
+        phase->add_boundary_value(PhaseRegionFlags::Back, back_idx, neg_val, ScaleModes::AUTO);
+
+    // The SQP engine: the interior-point engine measures no constraint values
+    // at a locally infeasible point.
+    SqpSolver sqp;
+    sqp.options().common.verbosity = hven::Verbosity::kSilent;
+    sqp.options().common.threads = 1;
+    SolveResult result = phase->solve(&sqp);
+
+    EXPECT_FALSE(result.converged());
+    ASSERT_FALSE(result.stages_.empty());
+    const auto &stage = result.stages_.back();
+    EXPECT_NE(stage.engine_notes_.find("multipliers"), stage.engine_notes_.end());
+    ASSERT_TRUE(std::isfinite(stage.eq_violation_));
+
+    const int equality_indices[] = {1, front_index, pos_index, neg_index};
+    double largest = 0.0;
+    for (int index : equality_indices) {
+        const auto groups = phase->return_equal_con_vals(index);
+        ASSERT_FALSE(groups.empty()) << index;
+        for (const auto &vals : groups) {
+            if (vals.size() > 0) {
+                largest = std::max(largest, vals.cwiseAbs().maxCoeff());
+            }
+        }
+    }
+    EXPECT_GT(largest, 0.0);
+    EXPECT_NEAR(largest, stage.eq_violation_, 1e-9 * std::max(1.0, stage.eq_violation_));
+}
+
 // A no-crash smoke test over the same ground, reached through a real solve: a
 // 2-phase OCP with contradictory boundary values on one phase, solved by the
-// SQP engine. It does NOT discriminate the guard the case above pins: which
-// failing status the driver reports is its own business (an infeasible exit
-// leaves the multipliers empty; a max-iteration exit fills them), so the run
-// need not even reach the empty-multiplier branch, and the state assertions
-// below hold against the unguarded write-back too. Its value is that the
-// whole path -- a real multi-phase transcription, a real SQP failure exit,
-// the write-back, and the per-phase slicing -- runs end to end and returns a
-// coherent result instead of crashing. The discriminating pin for the guard
-// itself is OcpAcceptsAStageThatReportedNoMultipliers above, which hand-builds
-// the stage output so the branch is reached deterministically.
+// SQP engine with a bounded iteration budget. Whatever the failing exit
+// reports, every phase either carries its full declared multiplier width or
+// none, and a stage that dropped its multipliers exposes no warm start and
+// carries the note saying why.
 TEST(SolvePipeline, MultiPhaseOcpSqpFailureExitReturnsACoherentResult) {
     auto phase0 = solve_pipeline_make_probe_phase();
     auto phase1 = solve_pipeline_make_probe_phase();
@@ -1259,7 +1780,9 @@ TEST(SolvePipeline, MultiPhaseOcpSqpFailureExitReturnsACoherentResult) {
     ocp.add_phase(phase1);
 
     SqpSolver sqp;
-    sqp.options().max_iter = 25; // bounds the run; the exit status is not pinned
+    sqp.options().common.verbosity = hven::Verbosity::kSilent;
+    sqp.options().common.threads = 1;
+    sqp.options().common.max_iterations = 25;
     EngineRef ref = &sqp;
 
     SolveResult result;
@@ -1268,32 +1791,67 @@ TEST(SolvePipeline, MultiPhaseOcpSqpFailureExitReturnsACoherentResult) {
     ASSERT_EQ(result.stages_.size(), 1u);
     EXPECT_EQ(result.stages_[0].engine_name_, "SqpSolver");
 
-    // Each phase either carries its full declared multiplier width -- the
-    // width the solve's own PhaseResult reports for it -- or carries none.
-    // Never a partial slice read past the end of a short vector.
     ASSERT_EQ(result.phases_.size(), 2u);
     SolvePipelineProbePhase *const probe_phases[2] = {phase0.get(), phase1.get()};
-    for (std::size_t i = 0; i < 2; ++i) {
-        const int eq_size = probe_phases[i]->eq_lmults_size_for_test();
-        EXPECT_TRUE(eq_size == 0 || eq_size == result.phases_[i].eq_count_);
-        EXPECT_TRUE(eq_size == 0 || probe_phases[i]->multipliers_loaded_for_test());
+    const auto &stage_notes = result.stages_[0].engine_notes_;
+    const bool note_present = stage_notes.find("multipliers") != stage_notes.end();
+    if (result.status_ == hven::SolveStatus::kInfeasible) {
+        ASSERT_TRUE(note_present);
+    }
+    const bool dropped = note_present || result.status_ == hven::SolveStatus::kInfeasible;
+    if (dropped) {
+        EXPECT_TRUE(result.warm_.empty());
+        EXPECT_EQ(result.eq_lmults_.size(), 0);
+        EXPECT_EQ(result.iq_lmults_.size(), 0);
+        EXPECT_EQ(result.bound_lmults_.size(), 0);
+        for (std::size_t i = 0; i < 2; ++i) {
+            EXPECT_EQ(result.phases_[i].eq_lmults_.size(), 0);
+            EXPECT_EQ(result.phases_[i].iq_lmults_.size(), 0);
+            EXPECT_EQ(result.phases_[i].bound_lmults_.size(), 0);
+            EXPECT_EQ(probe_phases[i]->eq_lmults_size_for_test(), 0);
+            EXPECT_EQ(probe_phases[i]->iq_lmults_size_for_test(), 0);
+            EXPECT_FALSE(probe_phases[i]->multipliers_loaded_for_test());
+        }
+    } else {
+        EXPECT_FALSE(result.warm_.empty());
+        int total_eq = 0;
+        int total_iq = 0;
+        int total_vars = 0;
+        for (std::size_t i = 0; i < 2; ++i) {
+            total_eq += result.phases_[i].eq_count_;
+            total_iq += result.phases_[i].iq_count_;
+            total_vars += result.phases_[i].var_count_;
+            EXPECT_EQ(result.phases_[i].eq_lmults_.size(), result.phases_[i].eq_count_);
+            EXPECT_EQ(result.phases_[i].iq_lmults_.size(), result.phases_[i].iq_count_);
+            EXPECT_EQ(result.phases_[i].bound_lmults_.size(), result.phases_[i].var_count_);
+            EXPECT_EQ(probe_phases[i]->eq_lmults_size_for_test(), result.phases_[i].eq_count_);
+            EXPECT_EQ(probe_phases[i]->iq_lmults_size_for_test(), result.phases_[i].iq_count_);
+            EXPECT_TRUE(probe_phases[i]->multipliers_loaded_for_test());
+        }
+        EXPECT_EQ(result.eq_lmults_.size(), total_eq);
+        EXPECT_EQ(result.iq_lmults_.size(), total_iq);
+        EXPECT_EQ(result.bound_lmults_.size(), total_vars);
     }
 }
 
 // The crossover the API advertises, on a problem with a fixed variable: the
-// interior-point main stage leaves the program on its reduced space, and the
-// SQP polish stage that follows refuses exactly that layout -- unless the
-// pipeline restores the declared one at the hand-off.
+// IPM main stage eliminates the fixed variable from its own reduced program,
+// and the SQP polish stage that follows must still converge to the declared
+// optimum.
 TEST(SolvePipeline, CrossoverPolishSurvivesAFixedVariable) {
     auto prob = solve_pipeline_build_fixed_variable_nlp();
 
-    InteriorPointSolver ipm;
-    ipm.set_print_level(0);
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
     // The DEFAULT treatment is the case under test, so it is asserted rather
     // than set: a future default of RelaxBounds would make this test vacuous.
-    ASSERT_EQ(ipm.settings().fixed_variable_treatment_, FixedVariableTreatments::MakeParameter);
+    ASSERT_EQ(ipm.options().fixed_variable_treatment,
+              hven::IpmFixedVariableTreatment::kMakeParameter);
 
     SqpSolver sqp;
+    sqp.options().common.verbosity = hven::Verbosity::kSilent;
+    sqp.options().common.threads = 1;
     EngineRef polish_ref = &sqp;
     SolveOptions opts;
     opts.polish = &polish_ref;
@@ -1302,7 +1860,7 @@ TEST(SolvePipeline, CrossoverPolishSurvivesAFixedVariable) {
     ASSERT_NO_THROW(result = prob->solve(&ipm, opts));
 
     ASSERT_EQ(result.stages_.size(), 2u);
-    EXPECT_EQ(result.stages_[0].engine_name_, "InteriorPointSolver");
+    EXPECT_EQ(result.stages_[0].engine_name_, "IpmSolver");
     EXPECT_EQ(result.stages_[1].role_, "polish");
     EXPECT_EQ(result.stages_[1].engine_name_, "SqpSolver");
     EXPECT_TRUE(result.converged());
@@ -1311,21 +1869,22 @@ TEST(SolvePipeline, CrossoverPolishSurvivesAFixedVariable) {
 }
 
 // The same hand-off across two SEPARATE calls on one problem instance -- the
-// chain the documentation gives for a cross-engine warm start. The reduced
-// layout persists on the problem between the calls, so the second call is
-// where it has to be undone.
+// chain the documentation gives for a cross-engine warm start: the first solve
+// uses MakeParameter and eliminates the fixed variable from its own layout,
+// and the second solve on the SQP engine must still reach the declared optimum
+// from the exported warm start.
 TEST(SolvePipeline, IpmThenSqpChainSurvivesAFixedVariable) {
     auto prob = solve_pipeline_build_fixed_variable_nlp();
 
-    InteriorPointSolver ipm;
-    ipm.set_print_level(0);
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
     SolveResult r1 = prob->solve(&ipm);
     ASSERT_TRUE(r1.converged());
-    // Fixture guard: the layout the SQP adapter refuses is genuinely present
-    // when the second call starts.
-    ASSERT_TRUE(prob->nlp_->is_reduced());
 
     SqpSolver sqp;
+    sqp.options().common.verbosity = hven::Verbosity::kSilent;
+    sqp.options().common.threads = 1;
     SolveOptions opts;
     opts.warm = &r1.warm_;
 
@@ -1335,7 +1894,6 @@ TEST(SolvePipeline, IpmThenSqpChainSurvivesAFixedVariable) {
     ASSERT_EQ(r2.stages_.size(), 1u);
     EXPECT_EQ(r2.stages_[0].engine_name_, "SqpSolver");
     EXPECT_TRUE(r2.converged());
-    EXPECT_FALSE(prob->nlp_->is_reduced());
     EXPECT_NEAR(prob->active_variables_[0], 1.0, 1e-6);
     EXPECT_NEAR(prob->active_variables_[1], 3.0, 1e-5);
 }
@@ -1346,11 +1904,12 @@ TEST(SolvePipeline, IpmThenSqpChainSurvivesAFixedVariable) {
 // has to run first, or the refusal names the wrong cause.
 TEST(SolvePipeline, EmptyCallerWarmRunsColdAndSaysSo) {
     auto prob = solve_pipeline_build_tiny_nlp();
-    InteriorPointSolver ipm;
-    ipm.set_print_level(0);
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
 
-    hven::solvers::WarmStartData empty_payload;
-    ASSERT_EQ(empty_payload.primal_.size(), 0);
+    hven::WarmStart empty_payload;
+    ASSERT_TRUE(empty_payload.empty());
 
     SolveOptions opts;
     opts.warm = &empty_payload;
@@ -1367,36 +1926,52 @@ TEST(SolvePipeline, EmptyCallerWarmRunsColdAndSaysSo) {
 }
 
 // A caller-supplied warm payload carrying a NON-FINITE value degrades the same
-// way. This is the documented retry idiom's own case: the payload a caller
-// hands back after a non-convergent solve is exactly the one a diverged stage
-// exported.
+// way. A diverged solve's export is empty, so a retry with it gets the empty
+// note.
 TEST(SolvePipeline, NonFiniteCallerWarmRunsColdAndSaysSo) {
     auto prob = solve_pipeline_build_diverging_nlp();
-    InteriorPointSolver ipm;
-    ipm.set_print_level(0);
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
 
-    SolveOptions feasible;
-    feasible.mode = Mode::Feasible;
-    SolveResult diverged = prob->solve(&ipm, feasible);
-    EXPECT_FALSE(diverged.converged());
-    // Fixture guard: the payload really is non-empty and really is non-finite,
-    // so this test exercises the finiteness branch and not the empty one.
-    ASSERT_GT(diverged.warm_.primal_.size(), 0);
-    ASSERT_FALSE(diverged.warm_.primal_.allFinite() && diverged.warm_.eq_lmults_.allFinite() &&
-                 diverged.warm_.iq_lmults_.allFinite() && diverged.warm_.bound_lmults_.allFinite());
+    prob->transcribe();
+    ASSERT_TRUE(prob->problem_);
+    const Eigen::VectorXd x = Eigen::VectorXd::Constant(1, 1.0);
+    Eigen::VectorXd lambda(1);
+    lambda << std::numeric_limits<double>::quiet_NaN();
+    const Eigen::VectorXd z = Eigen::VectorXd::Zero(1);
+    hven::WarmStart non_finite = hven::WarmStart::seed(prob->problem_->pieces(), x, lambda, z);
+    ASSERT_FALSE(non_finite.empty());
 
     SolveOptions retry;
     retry.mode = Mode::Feasible;
-    retry.warm = &diverged.warm_;
-
+    retry.warm = &non_finite;
     SolveResult result;
     ASSERT_NO_THROW(result = prob->solve(&ipm, retry));
-
     ASSERT_FALSE(result.stages_.empty());
     const auto &notes = result.stages_.front().engine_notes_;
     const auto note = notes.find("warm_payload");
     ASSERT_NE(note, notes.end());
     EXPECT_NE(note->second.find("non-finite"), std::string::npos);
+
+    // A diverged solve exports an empty payload; retrying with it runs cold
+    // and reports the empty note instead.
+    SolveOptions feasible;
+    feasible.mode = Mode::Feasible;
+    SolveResult diverged = prob->solve(&ipm, feasible);
+    EXPECT_FALSE(diverged.converged());
+    ASSERT_TRUE(diverged.warm_.empty());
+
+    SolveOptions retry_diverged;
+    retry_diverged.mode = Mode::Feasible;
+    retry_diverged.warm = &diverged.warm_;
+    SolveResult cold_result;
+    ASSERT_NO_THROW(cold_result = prob->solve(&ipm, retry_diverged));
+    ASSERT_FALSE(cold_result.stages_.empty());
+    const auto &cold_notes = cold_result.stages_.front().engine_notes_;
+    const auto cold_note = cold_notes.find("warm_payload");
+    ASSERT_NE(cold_note, cold_notes.end());
+    EXPECT_NE(cold_note->second.find("empty"), std::string::npos);
 }
 
 // A feasibility presolve hands the main stage its PRIMAL, not its
@@ -1410,14 +1985,13 @@ TEST(SolvePipeline, NonFiniteCallerWarmRunsColdAndSaysSo) {
 // The reference arm is the same two engine runs issued as two separate
 // solve() calls on one problem: that path carries the presolve's primal
 // through the problem's own write-back and has no way to carry its duals at
-// all, so it is exactly the semantics this hand-off is held to. Measured on
-// the chained code, the main stage took 20 iterations against the reference's
-// 10 on this fixture.
+// all, so it is exactly the semantics this hand-off is held to.
 TEST(SolvePipeline, PresolveHandsTheMainStageItsPrimalNotItsDuals) {
     auto composed_phase = TychoTest::make_brach_phase(20, 4);
     composed_phase->print_mesh_info_ = false;
-    InteriorPointSolver composed_ipm;
-    composed_ipm.set_print_level(0);
+    IpmSolver composed_ipm;
+    quiet_ipm(composed_ipm);
+    composed_ipm.options().common.threads = 1;
 
     SolveOptions opts;
     opts.presolve = true;
@@ -1430,8 +2004,9 @@ TEST(SolvePipeline, PresolveHandsTheMainStageItsPrimalNotItsDuals) {
 
     auto reference_phase = TychoTest::make_brach_phase(20, 4);
     reference_phase->print_mesh_info_ = false;
-    InteriorPointSolver reference_ipm;
-    reference_ipm.set_print_level(0);
+    IpmSolver reference_ipm;
+    quiet_ipm(reference_ipm);
+    reference_ipm.options().common.threads = 1;
 
     SolveOptions feasible;
     feasible.mode = Mode::Feasible;
@@ -1443,8 +2018,8 @@ TEST(SolvePipeline, PresolveHandsTheMainStageItsPrimalNotItsDuals) {
     // Fixture guard: the feasibility stage really does end on non-trivial
     // multipliers, so "they were not chained" is a statement about something
     // that existed to chain.
-    ASSERT_GT(reference_presolve.warm_.eq_lmults_.size(), 0);
-    ASSERT_GT(reference_presolve.warm_.eq_lmults_.cwiseAbs().maxCoeff(), 0.0);
+    ASSERT_GT(reference_presolve.eq_lmults_.size(), 0);
+    ASSERT_GT(reference_presolve.eq_lmults_.cwiseAbs().maxCoeff(), 0.0);
 
     EXPECT_EQ(composed.stages_[0].iterations_, reference_presolve.stages_[0].iterations_);
     EXPECT_EQ(composed.stages_[1].iterations_, reference_main.stages_[0].iterations_);
@@ -1466,12 +2041,14 @@ TEST(SolvePipeline, PresolveHandsTheMainStageItsPrimalNotItsDuals) {
 // of its own to lose precision in (under auto scaling it would be (x*u)/u).
 TEST(SolvePipeline, StageWriteBackHandsTheNextStageTheSamePoint) {
     auto phase = solve_pipeline_make_probe_phase();
-    InteriorPointSolver ipm;
-    ipm.set_print_level(0);
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
     EngineRef ref = &ipm;
 
     phase->prepare_solve();
-    StageOutput out = tycho::solvers::run_engine_stage(ref, Mode::Feasible, phase->nlp_,
+    ASSERT_TRUE(phase->problem_);
+    StageOutput out = tycho::solvers::run_engine_stage(ref, Mode::Feasible, *phase->problem_,
                                                        phase->initial_primal(), nullptr);
     ASSERT_GT(out.primal_.size(), 0);
     phase->accept_stage(out);
@@ -1483,81 +2060,20 @@ TEST(SolvePipeline, StageWriteBackHandsTheNextStageTheSamePoint) {
         << (next_start - out.primal_).cwiseAbs().maxCoeff();
 }
 
-// The same rule, observed at the mechanism rather than in an iteration count:
-// the presolve hand-off stages nothing onto the main stage's engine.
-//
-// The probe is a multiplier seed left standing on the main engine across the
-// solve() call. hven refuses a mis-sized seed by name at solve entry, and a
-// stage_warm_start() call on an engine clears whatever seed is standing on it
-// at that moment (interior_point_solver.h's PRECEDENCE note), so the refusal
-// is reachable only while the hand-off leaves the main engine unstaged. The
-// presolve runs on its own engine here so that its own run does not consume
-// the seed first.
-TEST(SolvePipeline, PresolveHandOffStagesNothingOntoTheMainEngine) {
-    // Seven equality and three inequality entries against a problem declaring
-    // one equality row and no inequality rows: mis-sized on both halves.
-    const Eigen::VectorXd bad_eq = Eigen::VectorXd::Constant(7, 0.5);
-    const Eigen::VectorXd bad_iq = Eigen::VectorXd::Constant(3, 0.5);
-
-    // Fixture guard: this seed genuinely is refused when it survives to a
-    // solve, so the refusal asserted below is evidence of survival and not of
-    // some unrelated failure.
-    {
-        auto guard_prob = solve_pipeline_build_tiny_nlp();
-        InteriorPointSolver guard_ipm;
-        guard_ipm.set_print_level(0);
-        guard_ipm.set_initial_multipliers(bad_eq, bad_iq);
-        EXPECT_THROW((void)guard_prob->solve(guard_ipm), std::invalid_argument);
-    }
-
-    auto prob = solve_pipeline_build_tiny_nlp();
-    InteriorPointSolver presolve_ipm;
-    presolve_ipm.set_print_level(0);
-    InteriorPointSolver main_ipm;
-    main_ipm.set_print_level(0);
-    EngineRef presolve_ref = &presolve_ipm;
-
-    main_ipm.set_initial_multipliers(bad_eq, bad_iq);
-
-    SolveOptions opts;
-    opts.presolve_engine = &presolve_ref;
-    try {
-        (void)prob->solve(main_ipm, opts);
-        FAIL() << "expected the staged-seed refusal: the main stage's engine kept the seed only "
-                  "because the presolve hand-off staged nothing onto it";
-    } catch (const std::invalid_argument &e) {
-        EXPECT_NE(std::string(e.what()).find("seeded multipliers sized"), std::string::npos);
-    }
-}
-
 // The other half of the rule: a main -> polish hand-off is Optimal -> Optimal,
-// so it keeps the full chain -- the polish stage IS seeded from the main
-// stage's own export, multipliers and all. Observed through the same
-// mechanism, read the other way round: a mis-sized multiplier seed left
-// standing on the polish engine is CLEARED by the pipeline's staging call, so
-// the solve completes instead of meeting hven's staged-seed refusal.
+// so the polish stage is seeded from the main stage's own export, multipliers
+// and all. On a problem with an active inequality, a polish seeded from that
+// export takes fewer iterations than the same polish engine started cold from
+// the main stage's point, and carries no cold-run note.
 TEST(SolvePipeline, PolishStageIsSeededFromTheMainStageExport) {
-    const Eigen::VectorXd bad_eq = Eigen::VectorXd::Constant(7, 0.5);
-    const Eigen::VectorXd bad_iq = Eigen::VectorXd::Constant(3, 0.5);
-
-    // Fixture guard: same as above -- the seed is poisonous unless something
-    // clears it.
-    {
-        auto guard_prob = solve_pipeline_build_tiny_nlp();
-        InteriorPointSolver guard_ipm;
-        guard_ipm.set_print_level(0);
-        guard_ipm.set_initial_multipliers(bad_eq, bad_iq);
-        EXPECT_THROW((void)guard_prob->solve(guard_ipm), std::invalid_argument);
-    }
-
-    auto prob = solve_pipeline_build_tiny_nlp();
-    InteriorPointSolver ipm;
-    ipm.set_print_level(0);
-    InteriorPointSolver polish_ipm;
-    polish_ipm.set_print_level(0);
+    auto prob = solve_pipeline_build_capturing_inequality_nlp();
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+    IpmSolver polish_ipm;
+    quiet_ipm(polish_ipm);
+    polish_ipm.options().common.threads = 1;
     EngineRef polish_ref = &polish_ipm;
-
-    polish_ipm.set_initial_multipliers(bad_eq, bad_iq);
 
     SolveOptions opts;
     opts.polish = &polish_ref;
@@ -1565,9 +2081,20 @@ TEST(SolvePipeline, PolishStageIsSeededFromTheMainStageExport) {
     SolveResult result;
     ASSERT_NO_THROW(result = prob->solve(ipm, opts));
     ASSERT_EQ(result.stages_.size(), 2u);
+    EXPECT_EQ(result.stages_[0].role_, "main");
     EXPECT_EQ(result.stages_[1].role_, "polish");
     EXPECT_TRUE(result.converged());
-    EXPECT_NEAR(prob->active_variables_[0], 1.0, 1e-6);
+    EXPECT_EQ(result.stages_[1].engine_notes_.count("warm_handoff"), 0u);
+    ASSERT_GT(prob->first_stage_primal_.size(), 0);
+
+    auto cold_prob = solve_pipeline_build_inequality_nlp();
+    cold_prob->set_vars(prob->first_stage_primal_);
+    SolveResult cold_result;
+    ASSERT_NO_THROW(cold_result = cold_prob->solve(polish_ipm));
+    ASSERT_EQ(cold_result.stages_.size(), 1u);
+    EXPECT_TRUE(cold_result.converged());
+    EXPECT_LT(result.stages_[1].iterations_, cold_result.stages_.front().iterations_);
+    EXPECT_NEAR(prob->active_variables_[0], 2.0, 1e-4);
 }
 
 // The same rule across two calls: a payload a caller took from a feasibility
@@ -1578,8 +2105,9 @@ TEST(SolvePipeline, PolishStageIsSeededFromTheMainStageExport) {
 TEST(SolvePipeline, CallerWarmFromAFeasibilitySolveSeedsThePrimalOnly) {
     auto phase = TychoTest::make_brach_phase(20, 4);
     phase->print_mesh_info_ = false;
-    InteriorPointSolver ipm;
-    ipm.set_print_level(0);
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
 
     SolveOptions feasible;
     feasible.mode = Mode::Feasible;
@@ -1589,8 +2117,8 @@ TEST(SolvePipeline, CallerWarmFromAFeasibilitySolveSeedsThePrimalOnly) {
     // Fixture guard: the payload really does carry the multipliers whose
     // travel is at issue, and really is stamped as a feasibility result.
     ASSERT_EQ(feasible_result.stages_.front().mode_, Mode::Feasible);
-    ASSERT_GT(feasible_result.warm_.eq_lmults_.size(), 0);
-    ASSERT_GT(feasible_result.warm_.eq_lmults_.cwiseAbs().maxCoeff(), 0.0);
+    ASSERT_GT(feasible_result.eq_lmults_.size(), 0);
+    ASSERT_GT(feasible_result.eq_lmults_.cwiseAbs().maxCoeff(), 0.0);
 
     SolveOptions seeded_opts;
     seeded_opts.set_warm(feasible_result);
@@ -1608,8 +2136,9 @@ TEST(SolvePipeline, CallerWarmFromAFeasibilitySolveSeedsThePrimalOnly) {
     // the problem's own write-back either way.
     auto reference_phase = TychoTest::make_brach_phase(20, 4);
     reference_phase->print_mesh_info_ = false;
-    InteriorPointSolver reference_ipm;
-    reference_ipm.set_print_level(0);
+    IpmSolver reference_ipm;
+    quiet_ipm(reference_ipm);
+    reference_ipm.options().common.threads = 1;
     SolveResult reference_feasible = reference_phase->solve(reference_ipm, feasible);
     ASSERT_TRUE(reference_feasible.converged());
     SolveResult reference = reference_phase->solve(reference_ipm);
@@ -1627,36 +2156,39 @@ TEST(SolvePipeline, CallerWarmFromAFeasibilitySolveSeedsThePrimalOnly) {
 // Instance A solves in feasibility mode from a workable start. Instance B is
 // declared identically -- same variable, same row, same (absent) bounds, so
 // the payload's stamp matches -- but starts at x = 1000, where a cold solve
-// diverges on its first iterate. So the observable is not an iteration count
-// but the difference between diverging and converging: B can only converge
-// from A's point, and the only route from A's point into B is the seed.
+// ends kNumericalError. So the observable is not an iteration count but the
+// difference between failing and converging: B can only converge from A's
+// point, and the only route from A's point into B is the seed.
 TEST(SolvePipeline, CallerPrimalSeedStartsAnotherInstanceFromThatPoint) {
     auto instance_a = solve_pipeline_build_exp_nlp(1.0);
-    InteriorPointSolver ipm_a;
-    ipm_a.set_print_level(0);
+    IpmSolver ipm_a;
+    quiet_ipm(ipm_a);
+    ipm_a.options().common.threads = 1;
 
     SolveOptions feasible;
     feasible.mode = Mode::Feasible;
     SolveResult a = instance_a->solve(ipm_a, feasible);
     ASSERT_TRUE(a.converged());
     ASSERT_EQ(a.stages_.back().mode_, Mode::Feasible);
-    ASSERT_EQ(a.warm_.primal_.size(), 1);
-    ASSERT_NEAR(a.warm_.primal_[0], std::log(5.0), 1e-6);
+    ASSERT_EQ(a.warm_.x().size(), 1);
+    ASSERT_NEAR(a.warm_.x()[0], std::log(5.0), 1e-6);
 
     // Fixture guard: instance B's own starting point is one a cold solve
     // cannot get anywhere from, so B converging below is evidence that its
     // starting point moved -- not that the problem is easy from anywhere.
     {
         auto cold_b = solve_pipeline_build_exp_nlp(1000.0);
-        InteriorPointSolver cold_ipm;
-        cold_ipm.set_print_level(0);
+        IpmSolver cold_ipm;
+        quiet_ipm(cold_ipm);
+        cold_ipm.options().common.threads = 1;
         SolveResult cold = cold_b->solve(cold_ipm);
-        ASSERT_EQ(cold.stages_.back().flag_, tycho::ConvergenceFlags::DIVERGING);
+        ASSERT_EQ(cold.stages_.back().status_, hven::SolveStatus::kNumericalError);
     }
 
     auto instance_b = solve_pipeline_build_exp_nlp(1000.0);
-    InteriorPointSolver ipm_b;
-    ipm_b.set_print_level(0);
+    IpmSolver ipm_b;
+    quiet_ipm(ipm_b);
+    ipm_b.options().common.threads = 1;
 
     SolveOptions seeded_opts;
     seeded_opts.set_warm(a);
@@ -1674,13 +2206,14 @@ TEST(SolvePipeline, CallerPrimalSeedStartsAnotherInstanceFromThatPoint) {
 }
 
 // The provenance set_warm() records belongs to the payload it was recorded
-// for, not to the options value: overwriting warm= with a bare WarmStartData
+// for, not to the options value: overwriting warm= with a bare WarmStart
 // afterwards leaves a payload that states nothing about where it came from,
 // and it is taken as given.
 TEST(SolvePipeline, WarmProvenanceDoesNotOutliveThePayloadItWasRecordedFor) {
     auto prob = solve_pipeline_build_tiny_nlp();
-    InteriorPointSolver ipm;
-    ipm.set_print_level(0);
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
 
     SolveOptions feasible;
     feasible.mode = Mode::Feasible;
@@ -1693,7 +2226,7 @@ TEST(SolvePipeline, WarmProvenanceDoesNotOutliveThePayloadItWasRecordedFor) {
 
     // A different payload under the same options value: whatever was true of
     // the first one says nothing about this one.
-    hven::solvers::WarmStartData raw = feasible_result.warm_;
+    hven::WarmStart raw = feasible_result.warm_;
     opts.warm = &raw;
     EXPECT_FALSE(opts.warm_duals_from_feasible_stage());
 
@@ -1711,9 +2244,12 @@ TEST(SolvePipeline, WarmProvenanceDoesNotOutliveThePayloadItWasRecordedFor) {
 // transcription, and names both halves.
 TEST(SolvePipeline, PresolveEngineWithoutFeasibleModeRefusesNamingBothParts) {
     auto prob = solve_pipeline_build_tiny_nlp();
-    InteriorPointSolver ipm;
-    ipm.set_print_level(0);
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
     SqpSolver sqp;
+    sqp.options().common.verbosity = hven::Verbosity::kSilent;
+    sqp.options().common.threads = 1;
     EngineRef sqp_ref = &sqp;
 
     // Named explicitly as the presolve engine.
@@ -1747,5 +2283,693 @@ TEST(SolvePipeline, PresolveEngineWithoutFeasibleModeRefusesNamingBothParts) {
         SolveOptions opts;
         opts.presolve = true;
         EXPECT_THROW(prob->set_jet_job(sqp_ref, opts), std::invalid_argument);
+    }
+}
+
+// Two contradictory equality rows on x0: an infeasible problem exits without
+// usable prices, so the engine drops the multipliers and the warm export and
+// says so in the stage note.
+TEST(SolvePipeline, MultipliersDroppedOnInfeasibleExit) {
+    using tycho::vf::Arguments;
+    using tycho::vf::GenericFunction;
+
+    auto prob = std::make_unique<OptimizationProblem>();
+    prob->set_num_partitions(1);
+    prob->set_vars(Eigen::VectorXd::Zero(2));
+    {
+        auto args = Arguments<1>();
+        auto x1 = args.coeff<0>();
+        prob->add_objective(GenericFunction<-1, 1>(x1 * x1), (Eigen::VectorXi(1) << 1).finished());
+    }
+    {
+        auto args = Arguments<1>();
+        auto x0 = args.coeff<0>();
+        prob->add_equal_con(GenericFunction<-1, -1>(x0), (Eigen::VectorXi(1) << 0).finished());
+    }
+    {
+        auto args = Arguments<1>();
+        auto x0 = args.coeff<0>();
+        prob->add_equal_con(GenericFunction<-1, -1>(x0 - 1.0),
+                            (Eigen::VectorXi(1) << 0).finished());
+    }
+
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+
+    SolveResult result = prob->solve(&ipm);
+    EXPECT_FALSE(result.converged());
+    ASSERT_FALSE(result.stages_.empty());
+    const auto &stage = result.stages_.back();
+    ASSERT_EQ(result.status_, hven::SolveStatus::kInfeasible);
+    EXPECT_EQ(result.eq_lmults_.size(), 0);
+    EXPECT_EQ(result.iq_lmults_.size(), 0);
+    EXPECT_EQ(result.bound_lmults_.size(), 0);
+    EXPECT_TRUE(result.warm_.empty());
+    EXPECT_NE(stage.engine_notes_.find("multipliers"), stage.engine_notes_.end());
+}
+
+// A stage stopped by the engine's iteration callback ends the solve: no later
+// stage runs, whether a presolve stage, a main stage with a polish stage
+// waiting, or an adaptive-mesh main stage is the one interrupted.
+TEST(SolvePipeline, InterruptedStageEndsTheSolve) {
+    auto stop_at_first = [](IpmSolver &ipm) {
+        ipm.engine().set_iteration_callback(
+            [](const hven::IterationEvent &) { return hven::CallbackAction::kStop; });
+    };
+
+    // Presolve interrupted: the main and polish stages never start.
+    {
+        auto prob = solve_pipeline_build_tiny_nlp();
+        IpmSolver ipm;
+        quiet_ipm(ipm);
+        ipm.options().common.threads = 1;
+        stop_at_first(ipm);
+        SolveOptions opts;
+        opts.presolve = true;
+        SolveResult result = prob->solve(&ipm, opts);
+        ASSERT_EQ(result.stages_.size(), 1u);
+        EXPECT_EQ(result.stages_.front().role_, "presolve");
+        EXPECT_EQ(result.status_, hven::SolveStatus::kInterrupted);
+    }
+
+    // Main interrupted with a polish stage configured: the polish stage never
+    // starts.
+    {
+        auto prob = solve_pipeline_build_tiny_nlp();
+        IpmSolver ipm;
+        quiet_ipm(ipm);
+        ipm.options().common.threads = 1;
+        stop_at_first(ipm);
+        SqpSolver sqp;
+        sqp.options().common.verbosity = hven::Verbosity::kSilent;
+        sqp.options().common.threads = 1;
+        EngineRef polish_ref = &sqp;
+        SolveOptions opts;
+        opts.polish = &polish_ref;
+        SolveResult result = prob->solve(&ipm, opts);
+        ASSERT_EQ(result.stages_.size(), 1u);
+        EXPECT_EQ(result.stages_.front().role_, "main");
+        EXPECT_EQ(result.status_, hven::SolveStatus::kInterrupted);
+    }
+
+    // Adaptive mesh interrupted: the mesh loop does not start another main
+    // stage.
+    {
+        auto phase = TychoTest::make_brach_phase(50, 8);
+        phase->print_mesh_info_ = false;
+        phase->set_adaptive_mesh(true);
+        phase->set_mesh_tol(1e-7);
+        phase->set_max_mesh_iters(4);
+        IpmSolver ipm;
+        quiet_ipm(ipm);
+        ipm.options().common.threads = 1;
+        stop_at_first(ipm);
+        SolveResult result = phase->solve(&ipm);
+        ASSERT_EQ(result.stages_.size(), 1u);
+        EXPECT_EQ(result.stages_.front().role_, "main");
+        EXPECT_EQ(result.status_, hven::SolveStatus::kInterrupted);
+    }
+}
+
+// The adaptive mesh loop stops on a main-stage status at least as severe as
+// mesh_abort_status_; with the default it continues after an iteration limit.
+TEST(SolvePipeline, MeshLoopStopsOnSeverity) {
+    auto build_phase = []() {
+        auto phase = TychoTest::make_brach_phase(50, 8);
+        phase->print_mesh_info_ = false;
+        phase->set_adaptive_mesh(true);
+        phase->set_mesh_tol(1e-7);
+        phase->set_max_mesh_iters(2);
+        return phase;
+    };
+
+    // An iteration-limit main stage aborts the loop when that is the abort
+    // severity: exactly one main stage runs.
+    {
+        auto phase = build_phase();
+        phase->mesh_abort_status_ = hven::SolveStatus::kIterationLimit;
+        IpmSolver ipm;
+        quiet_ipm(ipm);
+        ipm.options().common.threads = 1;
+        ipm.options().common.max_iterations = 1;
+        SolveResult result = phase->solve(&ipm);
+        ASSERT_EQ(result.stages_.size(), 1u);
+        EXPECT_EQ(result.stages_.front().role_, "main");
+        EXPECT_EQ(result.status_, hven::SolveStatus::kIterationLimit);
+    }
+
+    // The default abort severity is higher than an iteration limit, so the loop
+    // takes another mesh iteration and runs another main stage.
+    {
+        auto phase = build_phase();
+        phase->force_one_mesh_iter_ = true;
+        ASSERT_EQ(phase->mesh_abort_status_, hven::SolveStatus::kDiverging);
+        IpmSolver ipm;
+        quiet_ipm(ipm);
+        ipm.options().common.threads = 1;
+        ipm.options().common.max_iterations = 1;
+        SolveResult result = phase->solve(&ipm);
+        EXPECT_GT(result.stages_.size(), 1u);
+        EXPECT_EQ(result.stages_.front().role_, "main");
+        EXPECT_EQ(result.stages_.front().status_, hven::SolveStatus::kIterationLimit);
+    }
+}
+
+// A mesh check that throws hven::EvaluationError ends the refinement loop
+// without failing solve(): the last main stage keeps its status, carries the
+// note with the error's text, and the public converged flag stays false.
+TEST(SolvePipeline, MeshCheckEvaluationErrorEndsRefinementWithStageStatus) {
+    auto flag = std::make_shared<SolvePipelineMeshCheckFlag>();
+    auto phase = solve_pipeline_make_mesh_check_phase(flag);
+    phase->mesh_converged_ = true;
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+    solve_pipeline_arm_mesh_check_throw(ipm, flag, 1);
+
+    SolveResult result;
+    ASSERT_NO_THROW(result = phase->solve(&ipm));
+    ASSERT_FALSE(result.stages_.empty());
+    const auto &stage = result.stages_.back();
+    EXPECT_EQ(stage.status_, hven::SolveStatus::kOptimal);
+    EXPECT_EQ(result.status_, stage.status_);
+    ASSERT_EQ(stage.engine_notes_.count("mesh_check"), 1u);
+    const std::string &note = stage.engine_notes_.at("mesh_check");
+    EXPECT_EQ(note.rfind("the mesh check could not integrate the trajectory, so refinement "
+                         "stopped: ",
+                         0),
+              0u)
+        << note;
+    EXPECT_NE(note.find("mesh check dynamics unavailable"), std::string::npos) << note;
+    EXPECT_FALSE(phase->mesh_converged_);
+}
+
+// A mesh check that throws anything other than hven::EvaluationError still
+// leaves solve().
+TEST(SolvePipeline, MeshCheckInvalidArgumentLeavesSolve) {
+    auto flag = std::make_shared<SolvePipelineMeshCheckFlag>();
+    auto phase = solve_pipeline_make_mesh_check_phase(flag);
+    phase->mesh_converged_ = true;
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+    solve_pipeline_arm_mesh_check_throw(ipm, flag, 2);
+
+    try {
+        phase->solve(&ipm);
+        FAIL() << "expected std::invalid_argument";
+    } catch (const std::invalid_argument &e) {
+        EXPECT_NE(std::string(e.what()).find("mesh check dynamics invalid argument"),
+                  std::string::npos);
+    }
+    EXPECT_GT(flag->converged_iterations.load(), 0);
+    EXPECT_FALSE(phase->mesh_converged_);
+}
+
+// An iteration-limit main stage ends without a solution. A mesh check that
+// throws std::invalid_argument then ends the loop instead of the solve.
+TEST(SolvePipeline, MeshCheckInvalidArgumentAfterIterationLimitEndsRefinement) {
+    auto flag = std::make_shared<SolvePipelineMeshCheckFlag>();
+    auto phase = solve_pipeline_make_mesh_check_phase(flag, /*rough_start=*/true);
+    phase->mesh_converged_ = true;
+    flag->arm_on_accept.store(true);
+    flag->accept_throw_mode.store(2);
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+    ipm.options().common.max_iterations = 1;
+
+    SolveResult result;
+    ASSERT_NO_THROW(result = phase->solve(&ipm));
+    ASSERT_FALSE(result.stages_.empty());
+    const auto &stage = result.stages_.back();
+    EXPECT_EQ(stage.status_, hven::SolveStatus::kIterationLimit);
+    EXPECT_EQ(result.status_, stage.status_);
+    ASSERT_EQ(stage.engine_notes_.count("mesh_check"), 1u);
+    const std::string &note = stage.engine_notes_.at("mesh_check");
+    EXPECT_EQ(note.rfind("the stage ended without a solution, so its trajectory could not be "
+                         "used for the mesh: ",
+                         0),
+              0u)
+        << note;
+    EXPECT_FALSE(phase->mesh_converged_);
+}
+
+// A mesh check that throws after an unsolved stage leaves the polish stage
+// running: the check changes neither the mesh nor the transcription.
+TEST(SolvePipeline, MeshCheckErrorAfterUnsolvedStageStillRunsPolish) {
+    auto flag = std::make_shared<SolvePipelineMeshCheckFlag>();
+    auto phase = solve_pipeline_make_mesh_check_phase(flag, /*rough_start=*/true);
+    phase->mesh_converged_ = true;
+    flag->arm_on_accept.store(true);
+    flag->accept_throw_mode.store(2);
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+    ipm.options().common.max_iterations = 1;
+    IpmSolver polish;
+    quiet_ipm(polish);
+    polish.options().common.threads = 1;
+    EngineRef polish_ref = &polish;
+    SolveOptions opts;
+    opts.polish = &polish_ref;
+
+    SolveResult result;
+    ASSERT_NO_THROW(result = phase->solve(&ipm, opts));
+    ASSERT_GE(result.stages_.size(), 2u);
+    EXPECT_EQ(result.stages_.front().role_, "main");
+    EXPECT_EQ(result.stages_.front().status_, hven::SolveStatus::kIterationLimit);
+    ASSERT_EQ(result.stages_.front().engine_notes_.count("mesh_check"), 1u);
+    EXPECT_EQ(result.stages_.back().role_, "polish");
+    EXPECT_TRUE(tycho::solvers::stage_succeeded(result.stages_.back().status_));
+}
+
+// A mesh update that throws after an unsolved stage ends the loop with the
+// mesh-check note instead of escaping solve().
+TEST(SolvePipeline, MeshUpdateErrorAfterUnsolvedStageEndsRefinementWithNote) {
+    auto flag = std::make_shared<SolvePipelineMeshCheckFlag>();
+    auto phase = solve_pipeline_make_mesh_check_phase(flag, /*rough_start=*/true);
+    phase->force_one_mesh_iter_ = true;
+    flag->update_throw_mode.store(2);
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+    ipm.options().common.max_iterations = 1;
+
+    SolveResult result;
+    ASSERT_NO_THROW(result = phase->solve(&ipm));
+    ASSERT_FALSE(result.stages_.empty());
+    const auto &stage = result.stages_.back();
+    EXPECT_EQ(stage.status_, hven::SolveStatus::kIterationLimit);
+    EXPECT_EQ(result.status_, stage.status_);
+    ASSERT_EQ(stage.engine_notes_.count("mesh_check"), 1u);
+    const std::string &note = stage.engine_notes_.at("mesh_check");
+    EXPECT_EQ(note.rfind("the stage ended without a solution, so its trajectory could not be "
+                         "used for the mesh: ",
+                         0),
+              0u)
+        << note;
+    EXPECT_NE(note.find("mesh update failed"), std::string::npos) << note;
+    EXPECT_FALSE(phase->mesh_converged_);
+}
+
+// A mesh check that throws a type outside std::logic_error and
+// std::runtime_error leaves solve() with that type, even after a stage that
+// ended at its iteration limit.
+TEST(SolvePipeline, MeshCheckUncaughtExceptionLeavesSolve) {
+    auto flag = std::make_shared<SolvePipelineMeshCheckFlag>();
+    auto phase = solve_pipeline_make_mesh_check_phase(flag, /*rough_start=*/true);
+    flag->arm_on_accept.store(true);
+    flag->accept_throw_mode.store(3);
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+    ipm.options().common.max_iterations = 1;
+
+    try {
+        phase->solve(&ipm);
+        FAIL() << "expected SolvePipelineMeshCheckUncaughtError";
+    } catch (const SolvePipelineMeshCheckUncaughtError &) {
+    } catch (const std::exception &e) {
+        FAIL() << "wrong exception type: " << e.what();
+    }
+}
+
+// A re-transcription error after a mesh update that followed an unsolved stage
+// ends the loop with the mesh-check note instead of escaping solve().
+TEST(SolvePipeline, RetranscriptionErrorAfterUnsolvedStageEndsRefinement) {
+    auto flag = std::make_shared<SolvePipelineMeshCheckFlag>();
+    auto phase = solve_pipeline_make_mesh_check_phase(flag, /*rough_start=*/true);
+    phase->force_one_mesh_iter_ = true;
+    flag->arm_retranscription_throw.store(true);
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+    ipm.options().common.max_iterations = 1;
+
+    SolveResult result;
+    ASSERT_NO_THROW(result = phase->solve(&ipm));
+    ASSERT_FALSE(result.stages_.empty());
+    const auto &stage = result.stages_.back();
+    EXPECT_EQ(stage.status_, hven::SolveStatus::kIterationLimit);
+    EXPECT_EQ(result.status_, stage.status_);
+    ASSERT_EQ(stage.engine_notes_.count("mesh_check"), 1u);
+    const std::string &note = stage.engine_notes_.at("mesh_check");
+    EXPECT_EQ(note.rfind("the stage ended without a solution, so its trajectory could not be "
+                         "used for the mesh: ",
+                         0),
+              0u)
+        << note;
+    EXPECT_NE(note.find("re-transcription after mesh update failed"), std::string::npos) << note;
+}
+
+// The same re-transcription error with a polish engine: solve() returns, the
+// polish stage does not run, and the last stage says why.
+TEST(SolvePipeline, RetranscriptionErrorAfterUnsolvedStageSkipsPolish) {
+    auto flag = std::make_shared<SolvePipelineMeshCheckFlag>();
+    auto phase = solve_pipeline_make_mesh_check_phase(flag, /*rough_start=*/true);
+    phase->force_one_mesh_iter_ = true;
+    flag->arm_retranscription_throw.store(true);
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+    ipm.options().common.max_iterations = 1;
+    IpmSolver polish;
+    quiet_ipm(polish);
+    polish.options().common.threads = 1;
+    EngineRef polish_ref = &polish;
+    SolveOptions opts;
+    opts.polish = &polish_ref;
+
+    SolveResult result;
+    ASSERT_NO_THROW(result = phase->solve(&ipm, opts));
+    ASSERT_FALSE(result.stages_.empty());
+    for (const auto &stage : result.stages_) {
+        EXPECT_NE(stage.role_, "polish");
+    }
+    const auto &stage = result.stages_.back();
+    EXPECT_EQ(stage.status_, hven::SolveStatus::kIterationLimit);
+    EXPECT_EQ(result.status_, stage.status_);
+    ASSERT_EQ(stage.engine_notes_.count("mesh_check"), 1u);
+    ASSERT_EQ(stage.engine_notes_.count("polish"), 1u);
+    EXPECT_EQ(stage.engine_notes_.at("polish"),
+              "the polish stage did not run, because the mesh update or re-transcription "
+              "after a stage without a solution failed.");
+}
+
+// A forced refinement after a passed check clears the converged flag even when
+// the following main stage ends at its iteration limit.
+TEST(SolvePipeline, ForcedMeshIterationClearsConvergedFlagOnNextStageFailure) {
+    auto flag = std::make_shared<SolvePipelineMeshCheckFlag>();
+    auto phase = solve_pipeline_make_mesh_check_phase(flag);
+    phase->force_one_mesh_iter_ = true;
+    phase->mesh_abort_status_ = hven::SolveStatus::kIterationLimit;
+    flag->rough_after_update.store(true);
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+    ipm.options().common.max_iterations = 1;
+
+    SolveResult result;
+    ASSERT_NO_THROW(result = phase->solve(&ipm));
+    ASSERT_FALSE(result.stages_.empty());
+    EXPECT_EQ(result.stages_.front().status_, hven::SolveStatus::kOptimal);
+    EXPECT_EQ(result.status_, hven::SolveStatus::kIterationLimit);
+    EXPECT_FALSE(phase->mesh_converged_);
+}
+
+// A second solve whose first main stage aborts clears the mesh flags on every
+// adaptive phase, not only on the problem-level flag.
+TEST(SolvePipeline, TwoPhaseSecondSolveAbortClearsBothPhaseMeshFlags) {
+    auto phase0 = TychoTest::make_brach_phase(50, 8);
+    auto phase1 = TychoTest::make_brach_phase(50, 8);
+    OptimalControlProblemBase ocp;
+    ocp.add_phase(phase0);
+    ocp.add_phase(phase1);
+    ocp.print_mesh_info_ = false;
+    ocp.set_adaptive_mesh(true, true);
+    ocp.set_mesh_tol(1e9);
+    ocp.set_max_mesh_iters(2);
+    phase0->print_mesh_info_ = false;
+    phase1->print_mesh_info_ = false;
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+
+    SolveResult first = ocp.solve(&ipm);
+    ASSERT_TRUE(first.converged());
+    ASSERT_TRUE(phase0->mesh_converged_);
+    ASSERT_TRUE(phase1->mesh_converged_);
+
+    solve_pipeline_load_rough_brach_guess(phase0);
+    solve_pipeline_load_rough_brach_guess(phase1);
+    ocp.mesh_abort_status_ = hven::SolveStatus::kIterationLimit;
+    ipm.options().common.max_iterations = 1;
+    SolveResult second = ocp.solve(&ipm);
+    EXPECT_EQ(second.status_, hven::SolveStatus::kIterationLimit);
+    EXPECT_FALSE(phase0->mesh_converged_);
+    EXPECT_FALSE(phase1->mesh_converged_);
+}
+
+// A new solve clears the mesh state left by an earlier solve even when its
+// first main stage aborts before any mesh check runs.
+TEST(SolvePipeline, SecondSolveResetsMeshStateWhenFirstMainStageAborts) {
+    auto phase = TychoTest::make_brach_phase(50, 8);
+    phase->print_mesh_info_ = false;
+    phase->set_adaptive_mesh(true);
+    phase->set_mesh_tol(1e-4);
+    phase->set_max_mesh_iters(5);
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+
+    SolveResult first = phase->solve(&ipm, {.presolve = true});
+    ASSERT_TRUE(first.converged());
+    ASSERT_TRUE(phase->mesh_converged_);
+    ASSERT_FALSE(phase->get_mesh_iters().empty());
+
+    solve_pipeline_load_rough_brach_guess(phase);
+    phase->mesh_abort_status_ = hven::SolveStatus::kIterationLimit;
+    ipm.options().common.max_iterations = 1;
+    SolveResult second = phase->solve(&ipm);
+    EXPECT_EQ(second.status_, hven::SolveStatus::kIterationLimit);
+    EXPECT_FALSE(phase->mesh_converged_);
+    EXPECT_TRUE(phase->get_mesh_iters().empty());
+}
+
+// SQP reports constraint row values, so an adaptive-mesh solve can estimate
+// mesh error and run its mesh loop.
+TEST(SolvePipeline, AdaptiveMeshRunsWithSqp) {
+    auto phase = TychoTest::make_brach_phase(50, 8);
+    phase->print_mesh_info_ = false;
+    phase->set_adaptive_mesh(true);
+    phase->set_mesh_tol(1e-7);
+    phase->set_max_mesh_iters(2);
+    phase->force_one_mesh_iter_ = true;
+    phase->transcribe();
+    ASSERT_TRUE(phase->problem_);
+    const int coarse_variables = phase->problem_->num_variables();
+
+    SqpSolver sqp;
+    sqp.options().common.verbosity = hven::Verbosity::kSilent;
+    sqp.options().common.threads = 1;
+
+    SolveResult result;
+    ASSERT_NO_THROW(result = phase->solve(&sqp));
+    ASSERT_FALSE(result.stages_.empty());
+    EXPECT_EQ(result.stages_.front().role_, "main");
+    EXPECT_EQ(result.stages_.front().engine_name_, "SqpSolver");
+    EXPECT_GT(result.stages_.size(), 1u);
+    EXPECT_TRUE(tycho::solvers::stage_succeeded(result.stages_.back().status_));
+    ASSERT_TRUE(phase->problem_);
+    EXPECT_NE(phase->problem_->num_variables(), coarse_variables);
+}
+
+// A transcription refused after it has rewritten a phase's row count must not
+// leave the old link constraint values readable under the new layout.
+TEST(SolvePipeline, RefusedRetranscriptionInvalidatesStoredLinkValues) {
+    auto phase0 = solve_pipeline_make_probe_phase();
+    auto phase1 = solve_pipeline_make_probe_phase();
+    OptimalControlProblemBase ocp;
+    ocp.add_phase(phase0);
+    ocp.add_phase(phase1);
+    Eigen::VectorXi idx(1);
+    idx << 0;
+    const int link_index = ocp.add_direct_link_equal_con(
+        0, PhaseRegionFlags::Front, idx, 1, PhaseRegionFlags::Front, idx, ScaleModes::AUTO);
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+
+    SolveResult good = ocp.solve(&ipm);
+    ASSERT_TRUE(good.converged());
+    ASSERT_TRUE(ocp.post_opt_info_valid_);
+    ASSERT_NO_THROW((void)ocp.return_link_equal_con_vals(link_index));
+
+    Eigen::VectorXi back_idx(1);
+    back_idx << 1;
+    Eigen::VectorXd back_val(1);
+    back_val << 1.0;
+    phase0->add_boundary_value(PhaseRegionFlags::Back, back_idx, back_val, ScaleModes::AUTO);
+    phase1->add_lower_var_bound(PhaseRegionFlags::Front, idx, 5.0);
+    phase1->add_upper_var_bound(PhaseRegionFlags::Front, idx, 2.0);
+
+    EXPECT_THROW(ocp.solve(&ipm), std::invalid_argument);
+    EXPECT_THROW((void)ocp.return_link_equal_con_vals(link_index), std::invalid_argument);
+}
+
+// A transcription that throws in check_functions() after an adaptive solve
+// leaves the solved layout and its multipliers readable.
+TEST(SolvePipeline, FailedCheckTranscriptionKeepsSolvedMultipliersSinglePhase) {
+    auto phase = solve_pipeline_make_static_param_brach_phase();
+    phase->transcribe();
+    ASSERT_TRUE(phase->problem_);
+    const int coarse_vars = phase->problem_->num_variables();
+
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+    SolveResult result = phase->solve(&ipm);
+    ASSERT_TRUE(result.converged());
+    ASSERT_EQ(result.phases_.size(), 1u);
+    ASSERT_GE(result.stages_.size(), 2u);
+    ASSERT_TRUE(phase->problem_);
+    EXPECT_NE(phase->problem_->num_variables(), coarse_vars);
+
+    const int solved_vars = phase->problem_->num_variables();
+    const auto before_lmults = phase->return_equal_con_lmults(0);
+    const auto before_vals = phase->return_equal_con_vals(0);
+    ASSERT_FALSE(before_lmults.empty());
+
+    Eigen::VectorXd one_param(1);
+    one_param << 0.0;
+    phase->set_static_params(one_param);
+    EXPECT_THROW(phase->transcribe(), std::invalid_argument);
+
+    ASSERT_TRUE(phase->problem_);
+    EXPECT_EQ(phase->problem_->num_variables(), solved_vars);
+    const auto after_lmults = phase->return_equal_con_lmults(0);
+    const auto after_vals = phase->return_equal_con_vals(0);
+    ASSERT_EQ(after_lmults.size(), before_lmults.size());
+    ASSERT_EQ(after_vals.size(), before_vals.size());
+    for (std::size_t i = 0; i < after_lmults.size(); ++i) {
+        EXPECT_EQ(after_lmults[i].size(), before_lmults[i].size());
+        EXPECT_EQ(after_vals[i].size(), before_vals[i].size());
+    }
+}
+
+// The same for a two-phase problem: a transcription that throws in
+// check_functions() leaves both phases' solved layout and multipliers readable.
+TEST(SolvePipeline, FailedCheckRetranscriptionKeepsSolvedMultipliersMultiPhase) {
+    auto phase0 = solve_pipeline_make_static_param_brach_phase();
+    auto phase1 = solve_pipeline_make_static_param_brach_phase();
+    OptimalControlProblemBase ocp;
+    ocp.add_phase(phase0);
+    ocp.add_phase(phase1);
+    ocp.print_mesh_info_ = false;
+    ocp.set_adaptive_mesh(true, true);
+    ocp.set_mesh_tol(1e-7);
+    ocp.set_max_mesh_iters(2);
+    ocp.transcribe();
+    ASSERT_TRUE(ocp.problem_);
+    const int coarse_vars = ocp.problem_->num_variables();
+
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+    SolveResult result = ocp.solve(&ipm);
+    ASSERT_TRUE(result.converged());
+    ASSERT_EQ(result.phases_.size(), 2u);
+    ASSERT_GE(result.stages_.size(), 2u);
+    ASSERT_TRUE(ocp.problem_);
+    EXPECT_NE(ocp.problem_->num_variables(), coarse_vars);
+
+    const int solved_vars = ocp.problem_->num_variables();
+    const auto before0 = phase0->return_equal_con_lmults(0);
+    const auto before1 = phase1->return_equal_con_lmults(0);
+    ASSERT_FALSE(before0.empty());
+    ASSERT_FALSE(before1.empty());
+
+    Eigen::VectorXd one_param(1);
+    one_param << 0.0;
+    phase0->set_static_params(one_param);
+    EXPECT_THROW(ocp.transcribe(), std::invalid_argument);
+
+    ASSERT_TRUE(ocp.problem_);
+    EXPECT_EQ(ocp.problem_->num_variables(), solved_vars);
+    EXPECT_EQ(ocp.last_result().phases_.size(), 2u);
+    const auto after0 = phase0->return_equal_con_lmults(0);
+    const auto after1 = phase1->return_equal_con_lmults(0);
+    ASSERT_EQ(after0.size(), before0.size());
+    ASSERT_EQ(after1.size(), before1.size());
+    for (std::size_t i = 0; i < after0.size(); ++i) {
+        EXPECT_EQ(after0[i].size(), before0[i].size());
+    }
+    for (std::size_t i = 0; i < after1.size(); ++i) {
+        EXPECT_EQ(after1[i].size(), before1[i].size());
+    }
+}
+
+// A scaling refusal in the re-transcription after a mesh update ends the mesh
+// loop without touching the solved layout or its multiplier slices.
+TEST(SolvePipeline, ScalingErrorAfterMeshUpdateKeepsSolvedLayout) {
+    auto flag = std::make_shared<SolvePipelineMeshCheckFlag>();
+    auto phase = solve_pipeline_make_mesh_check_phase(flag, /*rough_start=*/true);
+    phase->set_auto_scaling(true);
+    phase->force_one_mesh_iter_ = true;
+    auto constraint = [flag](const auto * /*self*/, const auto &x, auto &fx) {
+        if (flag->throw_in_constraint.load()) {
+            throw std::invalid_argument("constraint scaling unavailable");
+        }
+        fx[0] = x[0] - 100.0;
+    };
+    using ConstraintFn = decltype(constraint);
+    Eigen::VectorXi path_idx(1);
+    path_idx << 0;
+    phase->add_inequal_con(
+        PhaseRegionFlags::Path,
+        tycho::vf::GenericFunction<-1, -1>(
+            tycho::vf::LambdaFunction<-1, -1, ConstraintFn>(
+                tycho::vf::InputOutputSize<-1, -1>{1, 1}, constraint)),
+        path_idx, ScaleModes::AUTO);
+    flag->arm_constraint_throw.store(true);
+
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+    ipm.options().common.max_iterations = 1;
+
+    SolveResult result;
+    ASSERT_NO_THROW(result = phase->solve(&ipm));
+    ASSERT_EQ(result.stages_.size(), 1u);
+    EXPECT_EQ(result.stages_.front().role_, "main");
+    EXPECT_EQ(result.stages_.front().status_, hven::SolveStatus::kIterationLimit);
+    EXPECT_EQ(result.status_, hven::SolveStatus::kIterationLimit);
+    ASSERT_EQ(result.stages_.front().engine_notes_.count("mesh_check"), 1u);
+    ASSERT_EQ(result.phases_.size(), 1u);
+    EXPECT_EQ(result.phases_[0].eq_count_, result.eq_lmults_.size());
+    EXPECT_EQ(result.phases_[0].eq_lmults_.size(), result.eq_lmults_.size());
+}
+
+// A new transcription clears the post-optimality state of a phase, whether
+// the phase is standalone or belongs to an OptimalControlProblem.
+TEST(SolvePipeline, RetranscriptionClearsPostOptimalData) {
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+
+    // Standalone phase.
+    {
+        auto phase = TychoTest::make_brach_phase(50, 8);
+        phase->print_mesh_info_ = false;
+        SolveResult result = phase->solve(&ipm);
+        ASSERT_TRUE(result.converged());
+        ASSERT_NO_THROW((void)phase->return_equal_con_lmults(0));
+        phase->transcribe();
+        try {
+            (void)phase->return_equal_con_lmults(0);
+            FAIL() << "expected std::invalid_argument";
+        } catch (const std::invalid_argument &e) {
+            EXPECT_NE(std::string(e.what()).find("No multipliers to return"), std::string::npos);
+        }
+    }
+
+    // Phase inside an OptimalControlProblem.
+    {
+        auto phase = TychoTest::make_brach_phase(50, 8);
+        phase->print_mesh_info_ = false;
+        OptimalControlProblemBase ocp;
+        ocp.add_phase(phase);
+        SolveResult result = ocp.solve(&ipm);
+        ASSERT_TRUE(result.converged());
+        ASSERT_NO_THROW((void)phase->return_equal_con_lmults(0));
+        ocp.transcribe();
+        try {
+            (void)phase->return_equal_con_lmults(0);
+            FAIL() << "expected std::invalid_argument";
+        } catch (const std::invalid_argument &e) {
+            EXPECT_NE(std::string(e.what()).find("No multipliers to return"), std::string::npos);
+        }
     }
 }

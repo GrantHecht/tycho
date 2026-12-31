@@ -343,7 +343,7 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
                     lgl.enable_vectorization_ = this->enable_vectorization_;
                     this->dynamics_func_index_ =
                         this->indexer_.add_equality(lgl, PhaseRegionFlags::DefectPath, StateT,
-                                                    OParT, empty, ThreadingFlags::ByApplication);
+                                                    OParT, empty, ThreadingFlags::kByApplication);
                 } else {
 
                     using BlockedODE = Blocked_ODE_Wrapper<decltype(ode_t)>;
@@ -352,14 +352,14 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
                     lgl.enable_vectorization_ = this->enable_vectorization_;
                     this->dynamics_func_index_ =
                         this->indexer_.add_equality(lgl, PhaseRegionFlags::BlockDefectPath, StateT,
-                                                    OParT, empty, ThreadingFlags::ByApplication);
+                                                    OParT, empty, ThreadingFlags::kByApplication);
                 }
             } else {
                 LGLType<decltype(ode_t), cs.value> lgl(ode_t);
                 lgl.enable_vectorization_ = this->enable_vectorization_;
                 this->dynamics_func_index_ =
                     this->indexer_.add_equality(lgl, PhaseRegionFlags::DefectPath, StateT, OParT,
-                                                empty, ThreadingFlags::ByApplication);
+                                                empty, ThreadingFlags::kByApplication);
             }
         };
 
@@ -372,7 +372,7 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
                     trap.enable_hessian_sparsity_ = this->enable_hessian_sparsity_;
                     this->dynamics_func_index_ =
                         this->indexer_.add_equality(trap, PhaseRegionFlags::DefectPath, StateT,
-                                                    OParT, empty, ThreadingFlags::ByApplication);
+                                                    OParT, empty, ThreadingFlags::kByApplication);
                 } else {
                     using BlockedODE = Blocked_ODE_Wrapper<decltype(ode_t)>;
 
@@ -381,7 +381,7 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
                     trap.enable_hessian_sparsity_ = this->enable_hessian_sparsity_;
                     this->dynamics_func_index_ =
                         this->indexer_.add_equality(trap, PhaseRegionFlags::BlockDefectPath, StateT,
-                                                    OParT, empty, ThreadingFlags::ByApplication);
+                                                    OParT, empty, ThreadingFlags::kByApplication);
                 }
 
             } else {
@@ -390,7 +390,7 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
                 trap.enable_hessian_sparsity_ = this->enable_hessian_sparsity_;
                 this->dynamics_func_index_ =
                     this->indexer_.add_equality(trap, PhaseRegionFlags::DefectPath, StateT, OParT,
-                                                empty, ThreadingFlags::ByApplication);
+                                                empty, ThreadingFlags::kByApplication);
             }
         };
 
@@ -434,7 +434,7 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
             auto shooter = this->make_shooter();
             this->dynamics_func_index_ =
                 this->indexer_.add_equality(shooter, PhaseRegionFlags::DefectPath, StateT, OParT,
-                                            empty, ThreadingFlags::ByApplication);
+                                            empty, ThreadingFlags::kByApplication);
 
             break;
         }

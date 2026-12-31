@@ -10,8 +10,9 @@ using namespace TychoTest;
 
 TEST_F(OptimalControlTest, MeshRefinementConvergence) {
     auto phase = make_brach_phase(50, 8); // coarse: 8 segments
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_print_level(3);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSilent;
+    ipm.options().common.threads = 1;
     phase->set_adaptive_mesh(true);
     phase->set_mesh_tol(1e-4); // relaxed tolerance
     phase->set_max_mesh_iters(5);
@@ -21,10 +22,26 @@ TEST_F(OptimalControlTest, MeshRefinementConvergence) {
     EXPECT_TRUE(phase->mesh_converged_) << "Mesh should converge with relaxed tolerance";
 }
 
+// refine_traj_auto() checks the mesh and updates it; the converged flag set
+// by the check stays true after the update.
+TEST_F(OptimalControlTest, RefineTrajAutoKeepsMeshConvergedFlag) {
+    auto phase = make_brach_phase(50, 8);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSilent;
+    ipm.options().common.threads = 1;
+    phase->set_mesh_tol(1e6);
+    phase->print_mesh_info_ = false;
+
+    phase->solve(&ipm, {.presolve = true});
+    phase->refine_traj_auto();
+    EXPECT_TRUE(phase->mesh_converged_);
+}
+
 TEST_F(OptimalControlTest, MeshRefinementIterates) {
     auto phase = make_brach_phase(50, 8); // coarse: 8 segments
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_print_level(3);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSilent;
+    ipm.options().common.threads = 1;
     phase->set_adaptive_mesh(true);
     phase->set_mesh_tol(1e-7); // tight tolerance forces refinement
     phase->set_max_mesh_iters(3);
@@ -47,8 +64,9 @@ TEST_F(OptimalControlTest, MeshRefinementIterates) {
 
 TEST_F(OptimalControlTest, CostateErrorEstimationSupportedModesDoNotThrow) {
     auto phase = make_brach_phase(50, 8); // coarse: 8 segments
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_print_level(3);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSilent;
+    ipm.options().common.threads = 1;
 
     phase->solve(&ipm, {.presolve = true});
     EXPECT_NO_THROW((void)phase->return_costate_traj());
@@ -114,8 +132,9 @@ TEST(MeshRobustness, RefinementToSingleSegmentNoCrashConverges) {
     // check_mesh() then runs the de Boor estimator with num_blocks == 1 --
     // pre-fix, an out-of-bounds read of yvecs[1]/hs[1] (§1.7).
     auto phase = make_linear_phase(/*nsegs=*/2);
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_print_level(3);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSilent;
+    ipm.options().common.threads = 1;
     phase->print_mesh_info_ = false;
     phase->set_adaptive_mesh(true);
     phase->set_mesh_error_estimator(MeshErrorEstimators::DEBOOR);

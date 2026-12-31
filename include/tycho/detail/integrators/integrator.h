@@ -50,6 +50,7 @@
 
 #include "tycho/detail/hven_namespaces.h"
 #include "tycho/detail/typedefs/eigen_types.h"
+#include "tycho/detail/utils/evaluation_error.h"
 #include "tycho/detail/utils/exception_what.h"
 #include "tycho/detail/utils/flat_map.h"
 #include "tycho/detail/utils/function_return_type.h"
@@ -549,11 +550,13 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
     /// `primary_tag` identifies which side raised the primary failure
     /// (main-thread vs. worker segment); `extras` holds the drained-future
     /// what() strings. Caps at kMaxExtras to keep the composite message
-    /// bounded under large n_parts.
+    /// bounded under large n_parts. `unevaluable` says that every failure was
+    /// an hven::EvaluationError; the composite is then one too, so a solver
+    /// still sees a point it can step back from.
     [[noreturn]] static void
     throw_aggregated_segment_failure(const char *primary_tag, const char *extras_tag,
                                      const std::string &primary_msg,
-                                     const std::vector<std::string> &extras) {
+                                     const std::vector<std::string> &extras, bool unevaluable) {
         constexpr std::size_t kMaxExtras = 5;
         std::string joined = std::string("integrate_stm_parallel: ") + primary_tag + ": " +
                              primary_msg + "; " + extras_tag + " (" +
@@ -567,6 +570,9 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
         if (extras.size() > kMaxExtras) {
             joined += " | ... and " + std::to_string(extras.size() - kMaxExtras) + " more";
         }
+        if (unevaluable) {
+            throw hven::EvaluationError(joined);
+        }
         throw std::runtime_error(joined);
     }
 
@@ -577,15 +583,28 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
         "Initial step size must be strictly positive (backward integration is driven by tf < t0, "
         "not by sign of h; zero would divide-by-zero in the fixed-step path).";
 
+    /// Wrap `f()` so an hven::EvaluationError it raises names its trajectory.
+    /// Every other exception passes unchanged: a batch runs inside a solve,
+    /// and a solver hands the caller the exception as it was thrown.
+    template <class F> static auto name_unevaluable_trajectory(int i, F &&f) {
+        try {
+            return std::forward<F>(f)();
+        } catch (const hven::EvaluationError &e) {
+            throw hven::EvaluationError("trajectory " + std::to_string(i) + ": " + e.what());
+        }
+    }
+
     /// Wrap `f()` so any std::exception it raises is rethrown with a
-    /// `"trajectory i: "` prefix; preserves the thrown type across the
-    /// four std::exception subclasses nanobind maps specifically
-    /// (invalid_argument, out_of_range, domain_error, logic_error);
-    /// anything else collapses to std::runtime_error.
+    /// `"trajectory i: "` prefix; preserves hven::EvaluationError (a solver
+    /// steps back from it) and the four std::exception subclasses nanobind
+    /// maps specifically (invalid_argument, out_of_range, domain_error,
+    /// logic_error); anything else collapses to std::runtime_error.
     template <class F> static auto decorate_trajectory(int i, F &&f) {
         auto decorate = [i](const char *w) { return "trajectory " + std::to_string(i) + ": " + w; };
         try {
             return std::forward<F>(f)();
+        } catch (const hven::EvaluationError &e) {
+            throw hven::EvaluationError(decorate(e.what()));
         } catch (const std::invalid_argument &e) {
             throw std::invalid_argument(decorate(e.what()));
         } catch (const std::out_of_range &e) {
@@ -1611,7 +1630,9 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
         if (!vectorize_batch_calls_) {
             std::vector<ODEState<double>> xfs(n);
             for (int i = 0; i < n; i++) {
-                xfs[i] = this->integrate_core(x0s[i], tfs[i], ctrls[i], nacc[i], nrej[i]);
+                xfs[i] = name_unevaluable_trajectory(i, [&] {
+                    return this->integrate_core(x0s[i], tfs[i], ctrls[i], nacc[i], nrej[i]);
+                });
             }
             return xfs;
         }
@@ -1646,7 +1667,9 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
         std::vector<STMRet> rets(n);
         if (!vectorize_batch_calls_) {
             for (int i = 0; i < n; i++) {
-                rets[i] = this->integrate_stm_core(x0s[i], tfs[i], ctrls[i], nacc[i], nrej[i]);
+                rets[i] = name_unevaluable_trajectory(i, [&] {
+                    return this->integrate_stm_core(x0s[i], tfs[i], ctrls[i], nacc[i], nrej[i]);
+                });
             }
         } else {
             std::vector<EventPack> events;
@@ -1696,9 +1719,13 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
         std::vector<std::tuple<ODEState<double>, Jacobian<double>, Hessian<double>>> rets(n);
         if (!vectorize_batch_calls_) {
             for (int i = 0; i < n; i++) {
-                auto xs = this->integrate_dense_core(x0s[i], tfs[i], ctrls[i], nacc[i], nrej[i]);
-                auto [J, H] = this->calculate_jacobian_hessian(xs, lfs[i]);
-                rets[i] = std::tuple{xs.back(), J, H};
+                rets[i] = name_unevaluable_trajectory(i, [&] {
+                    auto xs =
+                        this->integrate_dense_core(x0s[i], tfs[i], ctrls[i], nacc[i], nrej[i]);
+                    auto [J, H] = this->calculate_jacobian_hessian(xs, lfs[i]);
+                    return std::tuple<ODEState<double>, Jacobian<double>, Hessian<double>>{
+                        xs.back(), J, H};
+                });
             }
         } else {
             std::vector<EventPack> events;
@@ -1990,6 +2017,9 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
     /// @brief Dense integrate with exit predicate; stops early when exitfun returns true.
     DenseRet integrate_dense(const ODEState<double> &x0, double tf, int num_states,
                              std::function<bool(ConstEigenRef<Eigen::VectorXd>)> exitfun) const {
+        if (x0.size() != this->ode_.input_rows()) {
+            throw std::invalid_argument("Integrator: incorrectly sized input state.");
+        }
         ControllerVariant ctrl = this->make_worker_controller();
         int na = 0, nr = 0;
         CounterWriteback _writeback{*this, na, nr};
@@ -2229,6 +2259,9 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
     /// so even a single such call could hang. The returned state and STM are
     /// the same either way.
     STMRet integrate_stm_parallel(const ODEState<double> &x0, double tf, int n_parts) {
+        if (x0.size() != this->ode_.input_rows()) {
+            throw std::invalid_argument("Integrator: incorrectly sized input state.");
+        }
         if (n_parts < 1) {
             throw std::invalid_argument(
                 "integrate_stm_parallel: n_parts must be >= 1; got " + std::to_string(n_parts) +
@@ -2308,6 +2341,7 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
                 // specific lane).
                 const std::string primary_msg =
                     tycho::utils::exception_what(std::current_exception());
+                bool unevaluable = tycho::utils::is_evaluation_error(std::current_exception());
                 std::vector<std::string> extra_msgs;
                 for (int j = 0; j < submitted; j++) {
                     try {
@@ -2315,13 +2349,14 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
                     } catch (...) {
                         extra_msgs.emplace_back(
                             tycho::utils::exception_what(std::current_exception()));
+                        unevaluable &= tycho::utils::is_evaluation_error(std::current_exception());
                     }
                 }
                 if (extra_msgs.empty()) {
                     throw;
                 }
                 throw_aggregated_segment_failure("main-thread segment failure", "worker failures",
-                                                 primary_msg, extra_msgs);
+                                                 primary_msg, extra_msgs, unevaluable);
             }
             // If .get() throws, drain remaining futures before rethrowing to
             // prevent use-after-free of stack-captured references (&stm_op, etc.).
@@ -2331,6 +2366,7 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
             std::exception_ptr ex;
             std::string primary_msg;
             std::vector<std::string> extra_msgs;
+            bool unevaluable = false;
             for (int i = 0; i < n_parts; i++) {
                 try {
                     auto [xf, jx] = results[i].get();
@@ -2340,12 +2376,15 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
                 } catch (...) {
                     ex = std::current_exception();
                     primary_msg = tycho::utils::exception_what(ex);
+                    unevaluable = tycho::utils::is_evaluation_error(ex);
                     for (int j = i + 1; j < n_parts; j++) {
                         try {
                             results[j].get();
                         } catch (...) {
                             extra_msgs.emplace_back(
                                 tycho::utils::exception_what(std::current_exception()));
+                            unevaluable &=
+                                tycho::utils::is_evaluation_error(std::current_exception());
                         }
                     }
                     break;
@@ -2356,7 +2395,7 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
                     std::rethrow_exception(ex);
                 }
                 throw_aggregated_segment_failure("primary segment failure", "additional failures",
-                                                 primary_msg, extra_msgs);
+                                                 primary_msg, extra_msgs, unevaluable);
             }
         } else {
             // Non-threadpool fallback is single-threaded, so it can safely
@@ -2392,6 +2431,7 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
     inline void compute_impl(CVecRef<InType> x, CVecRef<OutType> fx_) const {
         typedef typename InType::Scalar Scalar;
         VecRef<OutType> fx = fx_.const_cast_derived();
+        tycho::utils::require_finite_input(x, "Integrator");
 
         ODEState<Scalar> x0 = x.head(this->ode_.input_rows());
         Scalar tf = x[this->ode_.input_rows()];
@@ -2411,6 +2451,7 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
         typedef typename InType::Scalar Scalar;
         VecRef<OutType> fx = fx_.const_cast_derived();
         MatRef<JacType> jx = jx_.const_cast_derived();
+        tycho::utils::require_finite_input(x, "Integrator");
 
         ODEState<Scalar> x0 = x.head(this->ode_.input_rows());
         Scalar tf = x[this->ode_.input_rows()];
@@ -2433,6 +2474,7 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
         MatRef<JacType> jx = jx_.const_cast_derived();
         VecRef<AdjGradType> adjgrad = adjgrad_.const_cast_derived();
         MatRef<AdjHessType> adjhess = adjhess_.const_cast_derived();
+        tycho::utils::require_finite_input(x, "Integrator");
 
         ODEState<Scalar> x0 = x.head(this->ode_.input_rows());
         ODEState<Scalar> lf = adjvars;
@@ -2452,13 +2494,20 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
         // drop-in .noalias() (INTEGRATORS §2.6).
         adjgrad.noalias() = jx.transpose() * adjvars;
         // jx and adjhess are guarded inside STMDriver via check_stm_finite_or_throw,
-        // but adjgrad = jx^T · adjvars can still produce NaN if the caller
-        // supplied non-finite adjvars. Localize that failure here rather than
-        // letting it propagate into the solver as a silent bad gradient.
+        // but adjgrad = jx^T · adjvars can still be non-finite when the caller
+        // supplied non-finite adjvars or the product overflowed. Localize that
+        // failure here rather than letting it propagate as a silent bad gradient.
         if (!adjgrad.allFinite()) {
-            throw std::runtime_error("Non-finite adjoint gradient in "
-                                     "compute_jacobian_adjointgradient_adjointhessian_impl; "
-                                     "adjvars contained NaN/Inf.");
+            if (!lf.allFinite()) {
+                throw hven::EvaluationError(
+                    "Non-finite adjoint gradient in "
+                    "compute_jacobian_adjointgradient_adjointhessian_impl; "
+                    "the multipliers contained NaN/Inf.");
+            }
+            throw hven::EvaluationError(
+                "Non-finite adjoint gradient in "
+                "compute_jacobian_adjointgradient_adjointhessian_impl; "
+                "the product of the Jacobian and the multipliers is not finite.");
         }
     }
 
