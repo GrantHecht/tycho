@@ -280,6 +280,9 @@ pool, so work that the generator starts itself behaves differently there:
 - A nested `Jet.map` runs its jobs inline on the worker, in order, stopping at
   the first one that fails, and prints no progress.
 
+When a `Jet.map` job raises, the pool still runs the remaining jobs and raises
+the first error in job order; an inline map stops at the first error.
+
 The solve that `Jet.map` runs on the problem a generator returns is not affected:
 it always uses one partition.
 

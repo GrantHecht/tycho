@@ -98,6 +98,22 @@ TEST_F(SolverTest, JetMapMultiGeneratorRefusesWithNoJobStaged) {
     EXPECT_THROW(Jet::map(genfuncs, args, genfidxes, false), std::logic_error);
 }
 
+TEST_F(SolverTest, JetMapNullProblemInListRejected) {
+    auto phase = make_brach_solver_phase(16);
+    IpmSolver prototype;
+    quiet_ipm(prototype);
+    phase->set_jet_job(prototype, SolveOptions{});
+    std::vector<std::shared_ptr<BackendProblemBase>> jobs = {phase, nullptr};
+
+    try {
+        Jet::map(jobs, false);
+        FAIL() << "expected std::invalid_argument for a null problem entry";
+    } catch (const std::invalid_argument &e) {
+        const std::string msg = e.what();
+        EXPECT_NE(msg.find("job 1"), std::string::npos) << msg;
+    }
+}
+
 TEST_F(SolverTest, JetRunUsesAClonedEnginePerProblem) {
     auto phase1 = make_brach_solver_phase(16);
     auto phase2 = make_brach_solver_phase(16);
