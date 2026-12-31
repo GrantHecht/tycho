@@ -46,6 +46,8 @@ junit_family = "legacy"
 cmake.build-type = "Release"
 # Pure-Python package collected from source tree; _tychopy extension installed via CMake install()
 wheel.packages = ["tychopy"]
+# The wheel contains compiled third-party code, so it carries all notices.
+wheel.license-files = ["LICENSE.txt", "notices/*"]
 # Stubs live in tychopy/_stubs/ in the source tree (review-diff friendly) but
 # PEP 561 requires them at site-packages root, next to _tychopy.cpython-*.so —
 # CMake install rules in src/bindings/CMakeLists.txt do that relocation.
