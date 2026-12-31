@@ -64,6 +64,8 @@
 
 #include "tycho/detail/utils/memory_management.h"
 
+#include <fmt/format.h>
+
 // Forward-declare GenericODE in its home namespace (tycho::oc) so that
 // the integrators namespace can reference it before ode_.h is included.
 namespace tycho::oc {
@@ -525,6 +527,19 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
     /// @brief Prototype controller; cloned per worker via make_worker_controller().
     ControllerVariant controller_variant_;
     ErrorNormType error_norm_type_ = ErrorNormType::RMS; ///< @internal Error norm variant.
+
+    /// Validate that every state in a batch has the ODE's input length.
+    template <class StateVec>
+    void check_state_rows(const std::vector<StateVec> &xs, const char *func) const {
+        const int expected = this->ode_.input_rows();
+        for (int i = 0; i < static_cast<int>(xs.size()); i++) {
+            if (xs[i].size() != expected) {
+                throw std::invalid_argument(fmt::format(
+                    "Integrator::{0}: row {1} has length {2}, expected {3}.", func, i,
+                    xs[i].size(), expected));
+            }
+        }
+    }
 
     /// Build a per-call controller for a worker (or main thread): clone the
     /// prototype and reset internal state so it starts from first-step
@@ -1607,6 +1622,7 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
     /// @brief Integrate a batch of trajectories; returns vector of final states.
     std::vector<ODEState<double>> integrate(const std::vector<ODEState<double>> &x0s,
                                             const Eigen::VectorXd &tfs) const {
+        this->check_state_rows(x0s, "integrate");
         // Validate size agreement first, so an empty x0s paired with a
         // non-empty tfs still throws rather than being masked by the empty
         // short-circuit below.
@@ -1650,6 +1666,7 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
     /// @brief Integrate a batch of trajectories with state transition matrices.
     std::vector<STMRet> integrate_stm(const std::vector<ODEState<double>> &x0s,
                                       const Eigen::VectorXd &tfs) const {
+        this->check_state_rows(x0s, "integrate_stm");
         if (static_cast<Eigen::Index>(x0s.size()) != tfs.size()) {
             throw std::invalid_argument(
                 "Integrator::integrate_stm: x0s and tfs must have the same size; got " +
@@ -1696,6 +1713,8 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
     std::vector<std::tuple<ODEState<double>, Jacobian<double>, Hessian<double>>>
     integrate_stm2(const std::vector<ODEState<double>> &x0s, const Eigen::VectorXd &tfs,
                    const std::vector<ODEState<double>> &lfs) const {
+        this->check_state_rows(x0s, "integrate_stm2");
+        this->check_state_rows(lfs, "integrate_stm2");
         if (static_cast<Eigen::Index>(x0s.size()) != tfs.size()) {
             throw std::invalid_argument(
                 "Integrator::integrate_stm2: x0s and tfs must have the same size; got " +
@@ -1957,6 +1976,7 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
     ///       integrate_stm batch entry points instead (INTEGRATORS_REVIEW §3.5).
     std::vector<IntegRet> integrate_parallel(const std::vector<ODEState<double>> &x0s,
                                              const Eigen::VectorXd &tfs, int n_parts) {
+        this->check_state_rows(x0s, "integrate_parallel");
         const int n = static_cast<int>(x0s.size());
         std::vector<int> nacc(n, 0), nrej(n, 0);
         BatchCounterWriteback _writeback{*this, nacc, nrej};
@@ -1967,6 +1987,7 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
                                                   const Eigen::VectorXd &tfs,
                                                   const std::vector<EventPack> &events,
                                                   int n_parts) {
+        this->check_state_rows(x0s, "integrate_parallel");
         const int n = static_cast<int>(x0s.size());
         std::vector<int> nacc(n, 0), nrej(n, 0);
         std::vector<int> nfailed(n, 0);
@@ -2079,6 +2100,7 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
     /// Parallel batch dense integrate. @see integrate_parallel for counters.
     std::vector<DenseRet> integrate_dense_parallel(const std::vector<ODEState<double>> &x0s,
                                                    const Eigen::VectorXd &tfs, int n_parts) {
+        this->check_state_rows(x0s, "integrate_dense_parallel");
         const int n = static_cast<int>(x0s.size());
         std::vector<int> nacc(n, 0), nrej(n, 0);
         BatchCounterWriteback _writeback{*this, nacc, nrej};
@@ -2089,6 +2111,7 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
                                                         const Eigen::VectorXd &tfs,
                                                         const std::vector<EventPack> &events,
                                                         int n_parts) {
+        this->check_state_rows(x0s, "integrate_dense_parallel");
         const int n = static_cast<int>(x0s.size());
         std::vector<int> nacc(n, 0), nrej(n, 0);
         std::vector<int> nfailed(n, 0);
@@ -2149,6 +2172,7 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
                                                         const std::vector<int> &ns,
                                                         const std::vector<EventPack> &events,
                                                         int n_parts) {
+        this->check_state_rows(x0s, "integrate_dense_parallel");
         const int n = static_cast<int>(x0s.size());
         std::vector<int> nacc(n, 0), nrej(n, 0);
         std::vector<int> nfailed(n, 0);
@@ -2161,6 +2185,7 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
     std::vector<DenseRet> integrate_dense_parallel(const std::vector<ODEState<double>> &x0s,
                                                    const Eigen::VectorXd &tfs,
                                                    const std::vector<int> &ns, int n_parts) {
+        this->check_state_rows(x0s, "integrate_dense_parallel");
         const int n = static_cast<int>(x0s.size());
         std::vector<int> nacc(n, 0), nrej(n, 0);
         BatchCounterWriteback _writeback{*this, nacc, nrej};
@@ -2222,6 +2247,7 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
     /// `get_naccept()` / `get_nreject()` contract.
     std::vector<STMRet> integrate_stm_parallel(const std::vector<ODEState<double>> &x0s,
                                                const Eigen::VectorXd &tfs, int n_parts) {
+        this->check_state_rows(x0s, "integrate_stm_parallel");
         const int n = static_cast<int>(x0s.size());
         std::vector<int> nacc(n, 0), nrej(n, 0);
         BatchCounterWriteback _writeback{*this, nacc, nrej};
@@ -2233,6 +2259,7 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
                                                     const Eigen::VectorXd &tfs,
                                                     const std::vector<EventPack> &events,
                                                     int n_parts) {
+        this->check_state_rows(x0s, "integrate_stm_parallel");
         const int n = static_cast<int>(x0s.size());
         std::vector<int> nacc(n, 0), nrej(n, 0);
         std::vector<int> nfailed(n, 0);

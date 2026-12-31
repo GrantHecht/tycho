@@ -108,7 +108,9 @@ struct InterpTable1D {
         for (int i = 0; i < Vts.size(); i++) {
             int isize = Vts[i].size();
             if (isize != Vts[0].size()) {
-                throw std::invalid_argument("All value-time vectors must have same size");
+                throw std::invalid_argument(fmt::format(
+                    "InterpTable1D: row {} has length {}, expected {}.", i, isize,
+                    int(Vts[0].size())));
             }
             int shift = 0;
             for (int j = 0; j < isize; j++) {

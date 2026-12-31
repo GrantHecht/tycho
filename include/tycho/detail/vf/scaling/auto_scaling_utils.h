@@ -70,11 +70,11 @@ Eigen::VectorXd calc_jacobian_row_scales(const Func &func, const Eigen::VectorXd
     if (test_inputs.empty()) {
         throw std::invalid_argument("calc_jacobian_row_scales: test_inputs is empty");
     }
-    for (const auto &ti : test_inputs) {
-        if (ti.size() != func.input_rows()) {
-            throw std::invalid_argument(
-                fmt::format("calc_jacobian_row_scales: test input has {} rows, function takes {}",
-                            ti.size(), func.input_rows()));
+    for (int i = 0; i < static_cast<int>(test_inputs.size()); i++) {
+        if (test_inputs[i].size() != func.input_rows()) {
+            throw std::invalid_argument(fmt::format(
+                "calc_jacobian_row_scales: test input row {} has length {}, expected {}.", i,
+                test_inputs[i].size(), func.input_rows()));
         }
     }
 

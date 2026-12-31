@@ -427,6 +427,7 @@ int tycho::oc::ODEPhaseBase::add_delta_var_objective(VarIndexType var, double sc
 }
 
 std::vector<Eigen::VectorXd> tycho::oc::ODEPhaseBase::return_costate_traj() const {
+    this->check_trajectory();
     tycho::solvers::require_post_opt_multipliers(
         this->post_opt_info_valid_, this->multipliers_loaded_,
         "No costates to return,a solve or optimize call must be made before "
@@ -491,6 +492,7 @@ std::vector<Eigen::VectorXd> tycho::oc::ODEPhaseBase::return_costate_traj() cons
 }
 
 std::vector<Eigen::VectorXd> tycho::oc::ODEPhaseBase::return_traj_error() const {
+    this->check_trajectory();
 
     if (!this->post_opt_info_valid_) {
         throw std::invalid_argument(
@@ -540,15 +542,9 @@ void tycho::oc::ODEPhaseBase::set_traj(const std::vector<Eigen::VectorXd> &mesh,
     if (mesh.size() == 0) {
         throw std::invalid_argument("Input trajectory is empty");
     }
+    this->check_traj_rows(mesh);
     if (DPB.sum() < 2) {
         throw std::invalid_argument("Phase must have least 2 segments/defects.");
-    }
-    int msize = mesh[0].size();
-    if (msize != this->table_.xtu_vars_) {
-        throw std::invalid_argument(
-            fmt::format("User Input Error in function set_traj for ODE:{0}. Dimension of Input "
-                        "States({1}) does not match expected dimensions of the ODE({2})",
-                        this->table_.ode_.name(), msize, this->table_.xtu_vars_));
     }
     if ((DBS.size() - 1) != DPB.size()) {
         throw std::invalid_argument(
@@ -618,22 +614,16 @@ void tycho::oc::ODEPhaseBase::set_traj(const std::vector<Eigen::VectorXd> &mesh,
 void tycho::oc::ODEPhaseBase::set_traj(const std::vector<Eigen::VectorXd> &mesh) {
     /// Sets phase to have same number of defects and spacing as input trajectory
 
+    if (mesh.size() == 0) {
+        throw std::invalid_argument("Input trajectory is empty");
+    }
+    this->check_traj_rows(mesh);
     int numdefects = (mesh.size() - 1) / (this->num_tran_card_states_ - 1);
     int numrem = (mesh.size() - 1) % (this->num_tran_card_states_ - 1);
 
     if (numrem != 0) {
         throw std::invalid_argument(
             "Number of states in mesh inconsistent with transcription type.");
-    }
-    if (mesh.size() == 0) {
-        throw std::invalid_argument("Input trajectory is empty");
-    }
-    int msize = mesh[0].size();
-    if (msize != this->table_.xtu_vars_) {
-        throw std::invalid_argument(
-            fmt::format("User Input Error in function set_traj for ODE:{0}. Dimension of Input "
-                        "States({1}) does not match expected dimensions of the ODE({2})",
-                        this->table_.ode_.name(), msize, this->table_.xtu_vars_));
     }
     for (auto &X : mesh) {
         if (X.hasNaN()) {
@@ -664,6 +654,7 @@ void tycho::oc::ODEPhaseBase::set_traj(const std::vector<Eigen::VectorXd> &mesh)
 }
 
 void tycho::oc::ODEPhaseBase::refine_traj_manual(VectorXd DBS, VectorXi DPB) {
+    this->check_trajectory();
     if ((DBS.size() - 1) != DPB.size()) {
         throw std::invalid_argument(fmt::format(
             "User Input Error in function refine_traj_manual for ODE:{0}. Size of Defect Bin "
@@ -681,6 +672,7 @@ void tycho::oc::ODEPhaseBase::refine_traj_manual(VectorXd DBS, VectorXi DPB) {
 }
 
 std::vector<Eigen::VectorXd> tycho::oc::ODEPhaseBase::refine_traj_equal(int n) {
+    this->check_trajectory();
     this->check_mesh();
     this->mesh_iters_.back().up_numsegs_ = n;
     Eigen::VectorXi dpb = VectorXi::Ones(n);
@@ -691,6 +683,7 @@ std::vector<Eigen::VectorXd> tycho::oc::ODEPhaseBase::refine_traj_equal(int n) {
 }
 
 void tycho::oc::ODEPhaseBase::refine_traj_auto() {
+    this->check_trajectory();
     this->check_mesh();
     this->update_mesh();
     if (this->print_mesh_info_) {
@@ -707,10 +700,8 @@ void tycho::oc::ODEPhaseBase::sub_variables(PhaseRegionFlags reg, VectorXi indic
     }
     const bool needs_traj = (reg == PhaseRegionFlags::Front || reg == PhaseRegionFlags::Back ||
                              reg == PhaseRegionFlags::Path);
-    if (needs_traj && this->active_traj_.empty()) {
-        throw std::invalid_argument(
-            "ODEPhaseBase::sub_variables: no trajectory loaded; call set_traj before "
-            "substituting Front/Back/Path variables");
+    if (needs_traj) {
+        this->check_trajectory();
     }
     switch (reg) {
     case PhaseRegionFlags::Front: {
@@ -1228,6 +1219,7 @@ Eigen::VectorXd tycho::oc::ODEPhaseBase::get_input_scale(PhaseRegionFlags flag, 
 std::vector<Eigen::VectorXd> tycho::oc::ODEPhaseBase::get_test_inputs(PhaseRegionFlags flag,
                                                                       VectorXi XtUV, VectorXi OPV,
                                                                       VectorXi SPV) const {
+    this->check_trajectory();
 
     // See the param-region note in get_input_scale: test values, like scales, are drawn
     // per index vector (XtUV from the trajectory state block, OPV from the trajectory with
@@ -1549,6 +1541,7 @@ void tycho::oc::ODEPhaseBase::transcribe_phase(int vo, int eqo, int iqo,
 }
 
 void tycho::oc::ODEPhaseBase::transcribe(bool showstats, bool showfuns) {
+    this->check_trajectory();
     // Built into locals and committed together at the end, so a transcription
     // that refuses part-way leaves the phase on the problem it already had.
     // The checks and auto-scaling run before init_indexing(): a refusal there
@@ -1597,6 +1590,7 @@ void tycho::oc::ODEPhaseBase::transcribe(bool showstats, bool showfuns) {
 }
 
 bool tycho::oc::ODEPhaseBase::check_mesh() {
+    this->check_trajectory();
     this->mesh_converged_ = false;
 
     Eigen::VectorXd tsnd;
@@ -1656,6 +1650,7 @@ bool tycho::oc::ODEPhaseBase::check_mesh() {
 }
 
 void tycho::oc::ODEPhaseBase::update_mesh() {
+    this->check_trajectory();
     double ntemp = 0;
     for (int i = 0; i < this->mesh_iters_.back().error_.size() - 1; i++) {
 
@@ -1706,6 +1701,7 @@ void tycho::oc::ODEPhaseBase::update_mesh() {
 }
 
 Eigen::VectorXd tycho::oc::ODEPhaseBase::calc_switches() {
+    this->check_trajectory();
 
     Eigen::MatrixXd uvals(this->u_vars(), this->active_traj_.size());
     Eigen::VectorXd tsnd(this->active_traj_.size());

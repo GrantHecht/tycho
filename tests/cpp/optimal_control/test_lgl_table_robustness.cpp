@@ -300,3 +300,107 @@ TEST(LGLTableRobustness, PeriodicWrapMultiPeriodSanity) {
     EXPECT_NEAR((baseline.head(1) - future.head(1)).norm(), 0.0, 1e-8);
     EXPECT_NEAR((baseline.head(1) - past.head(1)).norm(), 0.0, 1e-8);
 }
+
+TEST(LGLTableRobustness, EmptyTablePublicEntriesThrow) {
+    LGLInterpTable tab(/*xv=*/1, /*uv=*/0, TranscriptionModes::LGL3);
+    const std::string expected =
+        "LGLInterpTable: table is empty; load trajectory data first.";
+    auto expect_empty = [&](auto &&fn) {
+        try {
+            fn();
+            FAIL() << "expected std::invalid_argument";
+        } catch (const std::invalid_argument &e) {
+            EXPECT_EQ(std::string(e.what()), expected);
+        }
+    };
+
+    expect_empty([&] { (void)tab.interpolate(0.5); });
+    expect_empty([&] { (void)tab.interpolate_deriv(0.5); });
+    expect_empty([&] { tab.make_periodic(); });
+    expect_empty([&] { (void)tab.new_error_integral(); });
+    Eigen::VectorXd tsnd;
+    Eigen::MatrixXd mesh_errors;
+    Eigen::MatrixXd mesh_dist;
+    expect_empty([&] { tab.deboor_mesh_error(tsnd, mesh_errors, mesh_dist); });
+    expect_empty([&] { (void)tab.error_integral(5); });
+    expect_empty([&] { (void)tab.interp_range(4, 0.0, 1.0); });
+    expect_empty([&] { (void)tab.interp_whole_range(4); });
+    expect_empty([&] { (void)tab.nd_equidist(2, 0.0, 1.0); });
+    Eigen::VectorXd dbs(2);
+    dbs << 0.0, 1.0;
+    Eigen::VectorXi dpb(1);
+    dpb << 2;
+    expect_empty([&] { (void)tab.nd_distribute(dbs, dpb); });
+}
+
+TEST(LGLTableRobustness, EmptyTableInterpFunctionThrows) {
+    auto tab = std::make_shared<LGLInterpTable>(/*xv=*/1, /*uv=*/0,
+                                                TranscriptionModes::LGL3);
+    Eigen::VectorXi vars(1);
+    vars << 0;
+    try {
+        InterpFunction<-1> fn(tab, vars);
+        (void)fn;
+        FAIL() << "expected std::invalid_argument";
+    } catch (const std::invalid_argument &e) {
+        EXPECT_EQ(std::string(e.what()),
+                  "LGLInterpTable: table is empty; load trajectory data first.");
+    }
+    EXPECT_THROW((InterpFunction<1>(tab)), std::invalid_argument);
+}
+
+TEST(LGLTableRobustness, LoadersShortRowNamesRowAndLengths) {
+    LGLInterpTable tab(/*xv=*/1, /*uv=*/0, TranscriptionModes::LGL3);
+    Eigen::VectorXd n0(2), n1(1), n2(2);
+    n0 << 0.0, 0.0;
+    n1 << 0.5;
+    n2 << 1.0, 1.0;
+    std::vector<Eigen::VectorXd> xtudat{n0, n1, n2};
+
+    auto expect_short_traj = [&](auto &&fn) {
+        try {
+            fn();
+            FAIL() << "expected std::invalid_argument";
+        } catch (const std::invalid_argument &e) {
+            const std::string msg = e.what();
+            EXPECT_NE(msg.find("row 1"), std::string::npos) << msg;
+            EXPECT_NE(msg.find("length 1"), std::string::npos) << msg;
+            EXPECT_NE(msg.find("expected 2"), std::string::npos) << msg;
+        }
+    };
+
+    expect_short_traj([&] { tab.load_even_data(xtudat); });
+    expect_short_traj([&] { tab.load_uneven_data(4, xtudat); });
+    expect_short_traj([&] { tab.load_regular_data(4, xtudat); });
+    expect_short_traj([&] { tab.load_exact_data(xtudat); });
+    expect_short_traj([&] {
+        LGLInterpTable bad(xtudat);
+        (void)bad;
+    });
+
+    std::vector<Eigen::VectorXd> good_nodes;
+    for (int i = 0; i < 3; ++i) {
+        Eigen::VectorXd node(2);
+        node << 0.0, double(i);
+        good_nodes.push_back(node);
+    }
+    std::vector<Eigen::VectorXd> derivatives;
+    derivatives.push_back(Eigen::VectorXd::Zero(1));
+    derivatives.push_back(Eigen::VectorXd::Zero(0));
+    derivatives.push_back(Eigen::VectorXd::Zero(1));
+
+    auto expect_short_deriv = [&](auto &&fn) {
+        try {
+            fn();
+            FAIL() << "expected std::invalid_argument";
+        } catch (const std::invalid_argument &e) {
+            const std::string msg = e.what();
+            EXPECT_NE(msg.find("row 1"), std::string::npos) << msg;
+            EXPECT_NE(msg.find("length 0"), std::string::npos) << msg;
+            EXPECT_NE(msg.find("expected 1"), std::string::npos) << msg;
+        }
+    };
+
+    expect_short_deriv([&] { tab.load_even_data2(good_nodes, derivatives); });
+    expect_short_deriv([&] { tab.load_exact_data(good_nodes, derivatives); });
+}

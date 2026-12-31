@@ -306,6 +306,39 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
 
     /// @brief Default constructor; dimensions must be set before use.
     ODEPhaseBase() {}
+    /// @internal
+    /// @brief Throw unless a trajectory is set.
+    /// @param pnum  Phase index in an OptimalControlProblem, or -1 when standalone.
+    /// @throws std::invalid_argument if no trajectory is loaded.
+    /// @endinternal
+    void check_trajectory(int pnum = -1) const {
+        if (!this->active_traj_.empty()) {
+            return;
+        }
+        if (pnum >= 0) {
+            throw std::invalid_argument(
+                fmt::format("No trajectory is set: call set_traj() first. (phase {})", pnum));
+        }
+        throw std::invalid_argument("No trajectory is set: call set_traj() first.");
+    }
+
+    /// @internal
+    /// @brief Validate every node of an input trajectory against the table dimension.
+    /// @param mesh  Trajectory nodes.
+    /// @throws std::invalid_argument naming the first row whose length differs.
+    /// @endinternal
+    void check_traj_rows(const std::vector<VectorXd> &mesh) const {
+        const Eigen::Index expected = this->table_.xtu_vars_;
+        for (Eigen::Index i = 0; i < static_cast<Eigen::Index>(mesh.size()); i++) {
+            if (mesh[i].size() != expected) {
+                throw std::invalid_argument(fmt::format(
+                    "User Input Error in function set_traj for ODE:{0}. Row {1} has length {2}, "
+                    "expected {3} (dimension mismatch).",
+                    this->table_.ode_.name(), i, mesh[i].size(), expected));
+            }
+        }
+    }
+
     /// @brief Construct with the phase's ODE dimensions.
     /// @param Xv  Number of state variables.
     /// @param Uv  Number of control variables.
@@ -358,6 +391,7 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     /// @param DBS  Defect-bin spacing for the new mesh.
     /// @param DPB  Defects per bin for the new mesh.
     void switch_transcription_mode(TranscriptionModes m, VectorXd DBS, VectorXi DPB) {
+        this->check_trajectory();
         this->set_transcription_mode(m);
         this->set_traj(this->active_traj_, DBS, DPB);
     }
@@ -1498,6 +1532,7 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     /// @param th   Upper time bound.
     /// @return Interpolated trajectory samples.
     std::vector<Eigen::VectorXd> return_traj_range(int num, double tl, double th) {
+        this->check_trajectory();
         this->table_.load_regular_data(this->defs_per_bin_.sum(), this->active_traj_);
         return this->table_.interp_range(num, tl, th);
     }
@@ -1507,12 +1542,14 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     /// @param th   Upper time bound.
     /// @return Equidistributed trajectory samples.
     std::vector<Eigen::VectorXd> return_traj_range_nd(int num, double tl, double th) {
+        this->check_trajectory();
         this->table_.load_regular_data(this->defs_per_bin_.sum(), this->active_traj_);
         return this->table_.nd_equidist(num, tl, th);
     }
     /// @brief Return an interpolation table built from the current trajectory.
     /// @return An @ref LGLInterpTable loaded with the exact trajectory data.
     LGLInterpTable return_traj_table() {
+        this->check_trajectory();
         LGLInterpTable tabt = this->table_;
         tabt.load_exact_data(this->active_traj_);
         return tabt;
@@ -1863,6 +1900,7 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     /// @return The packed decision-variable vector (scaled if auto-scaling is on).
     /// @endinternal
     Eigen::VectorXd make_solver_input() const {
+        this->check_trajectory();
 
         if (this->auto_scaling_) {
             auto active_traj_tmp = this->active_traj_;
@@ -2150,6 +2188,7 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     /// @return Tuple of {node times, bin boundaries, per-segment error}.
     /// @endinternal
     auto get_mesh_info(bool integ, int n) {
+        this->check_trajectory();
 
         Eigen::VectorXd tsnd;
         Eigen::MatrixXd mesh_errors;

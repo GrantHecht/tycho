@@ -64,6 +64,10 @@ struct InterpFunction : VectorFunction<InterpFunction<OR>, 1, OR, DenseDerivativ
     ///     TempSize == OR + 1 (e.g. a control-bearing table paired with a fixed-OR
     ///     InterpFunction sized only for its state + time columns).
     InterpFunction(std::shared_ptr<LGLInterpTable> tab, Eigen::VectorXi v) {
+        if (!tab) {
+            throw std::invalid_argument("InterpFunction: table pointer is null");
+        }
+        tab->check_not_empty();
         this->table = tab;
         this->vars = v;
 
@@ -87,6 +91,10 @@ struct InterpFunction : VectorFunction<InterpFunction<OR>, 1, OR, DenseDerivativ
     /// @param tab  The trajectory table to interpolate.
     /// @throws std::invalid_argument if the table's state size != @p OR or it has controls.
     InterpFunction(std::shared_ptr<LGLInterpTable> tab) {
+        if (!tab) {
+            throw std::invalid_argument("InterpFunction: table pointer is null");
+        }
+        tab->check_not_empty();
         this->table = tab;
         if (this->table->x_vars_ != OR || this->table->u_vars_ > 0) {
             throw std::invalid_argument("Interpolation table has incorrect dimensions");

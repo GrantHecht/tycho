@@ -128,6 +128,33 @@ struct LGLInterpTable {
     Eigen::MatrixXd dx_weights_; ///< Polynomial weights for the state-derivative interpolant.
     Eigen::MatrixXd u_weights_;  ///< Polynomial weights for the control interpolant.
     VectorFunctionalX ode_;      ///< The ODE used to compute node derivatives.
+    /// @internal
+    /// @brief Throw unless trajectory data has been loaded.
+    /// @throws std::invalid_argument if the table holds no nodes.
+    /// @endinternal
+    void check_not_empty() const {
+        if (this->num_states_ == 0) {
+            throw std::invalid_argument(
+                "LGLInterpTable: table is empty; load trajectory data first.");
+        }
+    }
+    /// @internal
+    /// @brief Validate every node vector has the expected length.
+    /// @tparam VecType  Node-vector type.
+    /// @param nodes     Node vectors.
+    /// @param expected  Expected length.
+    /// @throws std::invalid_argument naming the first row whose length differs.
+    /// @endinternal
+    template <class VecType>
+    static void check_node_lengths(const std::vector<VecType> &nodes, Eigen::Index expected) {
+        for (Eigen::Index i = 0; i < static_cast<Eigen::Index>(nodes.size()); i++) {
+            if (nodes[i].size() != expected) {
+                throw std::invalid_argument(fmt::format(
+                    "LGLInterpTable: row {0} has length {1}, expected {2}.", i, nodes[i].size(),
+                    expected));
+            }
+        }
+    }
     /// @brief Construct an empty table bound to an ODE and transcription mode.
     /// @param od  The ODE used to compute node derivatives.
     /// @param xv  Number of state variables.
@@ -243,6 +270,7 @@ struct LGLInterpTable {
             throw std::invalid_argument(
                 "LGLInterpTable: input trajectory node data is empty; cannot infer dimensions.");
         }
+        check_node_lengths(xtudat, xtudat[0].size());
         this->x_vars_ = xtudat[0].size() - 1;
         this->u_vars_ = 0;
         this->axis_ = xtudat[0].size() - 1;
@@ -363,6 +391,7 @@ struct LGLInterpTable {
         if (xtudat.empty()) {
             throw std::invalid_argument("LGLInterpTable: input trajectory node data is empty.");
         }
+        check_node_lengths(xtudat, this->xtu_vars_);
 
         double t0 = xtudat.front()[this->axis_];
         double tf = xtudat.back()[this->axis_];
@@ -405,6 +434,7 @@ struct LGLInterpTable {
 
     /// @brief Mark the trajectory periodic and snap the last node to the first state.
     void make_periodic() {
+        this->check_not_empty();
         this->periodic_ = true;
 
         Eigen::VectorXd x0 = xtu_data_.col(0);
@@ -431,13 +461,7 @@ struct LGLInterpTable {
             throw std::invalid_argument(
                 "LGLInterpTable::load_even_data: input trajectory node data is empty.");
         }
-        int msize = xtudat[0].size();
-        if (msize != this->xtu_vars_) {
-            throw std::invalid_argument(fmt::format(
-                "LGLInterpTable::load_even_data: input state dimension {} does not match "
-                "table dimension {}.",
-                msize, this->xtu_vars_));
-        }
+        check_node_lengths(xtudat, this->xtu_vars_);
         check_input(xtudat);
         this->xtu_data_.resize(this->xtu_vars_, xtudat.size());
         this->xdot_data_.resize(this->x_vars_, xtudat.size());
@@ -491,13 +515,14 @@ struct LGLInterpTable {
             throw std::invalid_argument(
                 "LGLInterpTable::load_even_data2: input trajectory node data is empty.");
         }
-        int msize = xtudat[0].size();
-        if (msize != this->xtu_vars_) {
+        check_node_lengths(xtudat, this->xtu_vars_);
+        if (xdotdat.size() != xtudat.size()) {
             throw std::invalid_argument(fmt::format(
-                "LGLInterpTable::load_even_data2: input state dimension {} does not match "
-                "table dimension {}.",
-                msize, this->xtu_vars_));
+                "LGLInterpTable::load_even_data2: derivative row count {0} does not match "
+                "trajectory row count {1}.",
+                xdotdat.size(), xtudat.size()));
         }
+        check_node_lengths(xdotdat, this->x_vars_);
 
         check_input(xtudat);
 
@@ -532,13 +557,7 @@ struct LGLInterpTable {
             throw std::invalid_argument(
                 "LGLInterpTable::load_uneven_data: input trajectory node data is empty.");
         }
-        int msize = xtudat[0].size();
-        if (msize != this->xtu_vars_) {
-            throw std::invalid_argument(fmt::format(
-                "LGLInterpTable::load_uneven_data: input state dimension {} does not match "
-                "table dimension {}.",
-                msize, this->xtu_vars_));
-        }
+        check_node_lengths(xtudat, this->xtu_vars_);
         check_input(xtudat);
 
         Eigen::VectorXd myspace = this->t_spacing_;
@@ -603,6 +622,7 @@ struct LGLInterpTable {
     /// @endinternal
     void load_regular_data(int dnum, const std::vector<Eigen::VectorXd> &xtudat) {
 
+        check_node_lengths(xtudat, this->xtu_vars_);
         check_input(xtudat);
 
         this->xtu_data_.resize(this->xtu_vars_, xtudat.size());
@@ -635,6 +655,7 @@ struct LGLInterpTable {
     /// @endinternal
     void load_exact_data(const std::vector<Eigen::VectorXd> &xtudat) {
 
+        check_node_lengths(xtudat, this->xtu_vars_);
         check_input(xtudat);
 
         this->xtu_data_.resize(this->xtu_vars_, xtudat.size());
@@ -668,6 +689,14 @@ struct LGLInterpTable {
     /// @endinternal
     template <class V1, class V2>
     void load_exact_data(const std::vector<V1> &xtudat, const std::vector<V2> &xdotdat) {
+        check_node_lengths(xtudat, this->xtu_vars_);
+        if (xdotdat.size() != xtudat.size()) {
+            throw std::invalid_argument(fmt::format(
+                "LGLInterpTable::load_exact_data: derivative row count {0} does not match "
+                "trajectory row count {1}.",
+                xdotdat.size(), xtudat.size()));
+        }
+        check_node_lengths(xdotdat, this->x_vars_);
         check_input(xtudat);
         this->xtu_data_.resize(this->xtu_vars_, xtudat.size());
         this->xtu_data_.setZero();
@@ -695,6 +724,7 @@ struct LGLInterpTable {
     /// @return Resampled trajectory nodes.
     std::vector<Eigen::VectorXd> nd_equidist(Eigen::VectorXd spacing, int dnum, double low,
                                              double high) { // 0 to 1;
+        this->check_not_empty();
         Eigen::VectorXd node_space;
         node_space.setLinSpaced(dnum + 1, low, high);
         Eigen::VectorXd all_space(dnum * (spacing.size() - 1) + 1);
@@ -753,6 +783,7 @@ struct LGLInterpTable {
     /// @param thig  Upper absolute time bound.
     /// @return Resampled trajectory samples.
     std::vector<Eigen::VectorXd> interp_range(int dnum, double tlow, double thig) {
+        this->check_not_empty();
         double frac1 = (tlow - this->t0_) / this->total_t_;
         double frac2 = (thig - this->t0_) / this->total_t_;
         return this->nd_equidist(dnum, frac1, frac2);
@@ -761,6 +792,7 @@ struct LGLInterpTable {
     /// @param dnum  Number of samples to produce.
     /// @return Resampled trajectory samples.
     std::vector<Eigen::VectorXd> interp_whole_range(int dnum) {
+        this->check_not_empty();
         return this->nd_equidist(dnum, 0.0, 1.0);
     }
 
@@ -773,6 +805,7 @@ struct LGLInterpTable {
     ///         step `h = ts[1] - ts[0]` requires at least two samples).
     /// @endinternal
     std::vector<Eigen::VectorXd> error_integral(int num_samps) {
+        this->check_not_empty();
         if (!this->has_ode_) {
             throw std::invalid_argument(
                 "LGLInterpTable::error_integral: table has no ODE; cannot evaluate the "
@@ -827,6 +860,7 @@ struct LGLInterpTable {
     /// @param tglobal  Global query time.
     /// @return The interpolated packed state vector.
     template <class Scalar> VectorX<Scalar> interpolate(Scalar tglobal) const {
+        this->check_not_empty();
         VectorX<Scalar> fx(this->xtu_vars_);
         fx.setZero();
         this->interpolate_ref(tglobal, fx);
@@ -837,6 +871,7 @@ struct LGLInterpTable {
     /// @param tglobal  Global query time.
     /// @return A two-column matrix of @c [value, d/dt].
     template <class Scalar> Eigen::Matrix<Scalar, -1, 2> interpolate_deriv(Scalar tglobal) const {
+        this->check_not_empty();
         Eigen::Matrix<Scalar, -1, 2> fx(this->xtu_vars_, 2);
         fx.setZero();
         this->interpolate_deriv_ref(tglobal, fx);

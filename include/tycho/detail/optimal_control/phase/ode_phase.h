@@ -489,6 +489,7 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
     /// @return Per-state absolute end-to-end error.
     /// @endinternal
     virtual Eigen::VectorXd calc_global_error() const {
+        this->check_trajectory();
 
         auto CalcError = [&](auto &Integ, const auto &Traj) {
             ODEState<double> Xin;
@@ -542,6 +543,7 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
     /// @endinternal
     virtual void get_meshinfo_deboor(Eigen::VectorXd &tsnd, Eigen::MatrixXd &mesh_errors,
                                      Eigen::MatrixXd &mesh_dist) const {
+        this->check_trajectory();
 
         double T0 = this->active_traj_[0][this->t_var()];
         double TF = this->active_traj_.back()[this->t_var()];
@@ -696,6 +698,7 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
     /// @endinternal
     virtual void get_meshinfo_integrator(Eigen::VectorXd &tsnd, Eigen::MatrixXd &mesh_errors,
                                          Eigen::MatrixXd &mesh_dist) const {
+        this->check_trajectory();
 
         auto CalcError = [&](auto &Integ, const auto &Traj) {
             double T0 = Traj[0][this->t_var()];

@@ -91,6 +91,7 @@ std::vector<Eigen::VectorXd> tycho::oc::OptimalControlProblemBase::get_test_inpu
             auto OPV = OPVars[i];
             auto SPV = SPVars[i];
 
+            this->phases[pnum]->check_trajectory(pnum);
             VectorXd input = this->phases[pnum]->get_test_inputs(flag, XtUV, OPV, SPV)[0];
             inputs.push_back(input);
             size += input.size();
@@ -121,6 +122,10 @@ std::vector<Eigen::VectorXd> tycho::oc::OptimalControlProblemBase::get_test_inpu
 
 void tycho::oc::OptimalControlProblemBase::transcribe_phases(
     tycho::solvers::TranscriptionDeclaration &declaration) {
+
+    for (int i = 0; i < this->phases.size(); i++) {
+        this->phases[i]->check_trajectory(i);
+    }
 
     if (this->phases.size() > 0) {
 
@@ -339,6 +344,9 @@ void tycho::oc::OptimalControlProblemBase::transcribe_links(
 
 void tycho::oc::OptimalControlProblemBase::calc_auto_scales() {
     for (int i = 0; i < this->phases.size(); i++) {
+        this->phases[i]->check_trajectory(i);
+    }
+    for (int i = 0; i < this->phases.size(); i++) {
         this->phases[i]->calc_auto_scales();
     }
 
@@ -393,6 +401,10 @@ void tycho::oc::OptimalControlProblemBase::update_objective_scales(double scale)
 }
 
 void tycho::oc::OptimalControlProblemBase::transcribe(bool showstats, bool showfuns) {
+
+    for (int i = 0; i < this->phases.size(); i++) {
+        this->phases[i]->check_trajectory(i);
+    }
 
     // The new problem is committed only after the whole transcription succeeds.
     // Because transcribe_phases rewrites the per-phase row counts in place, the

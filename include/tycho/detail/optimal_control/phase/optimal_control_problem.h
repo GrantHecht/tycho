@@ -1885,6 +1885,7 @@ struct OptimalControlProblemBase : BackendProblemBase {
         VectorXd Vars(this->num_prob_vars_);
 
         for (int i = 0; i < this->phases.size(); i++) {
+            this->phases[i]->check_trajectory(i);
             int Start = 0;
             if (i > 0)
                 Start = this->num_phase_vars_.segment(0, i).sum();

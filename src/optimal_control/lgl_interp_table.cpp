@@ -111,6 +111,7 @@ void tycho::oc::LGLInterpTable::set_method(TranscriptionModes m) {
 }
 
 std::vector<Eigen::VectorXd> tycho::oc::LGLInterpTable::new_error_integral() {
+    this->check_not_empty();
 
     auto factorial = [](int n) {
         double fact = 1;
@@ -186,6 +187,7 @@ std::vector<Eigen::VectorXd> tycho::oc::LGLInterpTable::new_error_integral() {
 void tycho::oc::LGLInterpTable::deboor_mesh_error(Eigen::VectorXd &tsnd,
                                                   Eigen::MatrixXd &mesh_errors,
                                                   Eigen::MatrixXd &mesh_dist) const {
+    this->check_not_empty();
 
     auto factorial = [](int n) {
         double fact = 1;
