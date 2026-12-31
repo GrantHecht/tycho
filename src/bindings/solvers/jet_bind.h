@@ -18,11 +18,13 @@
 
 #include "function_registry.h"
 #include "tycho/detail/hven_namespaces.h"
-#include <hven/detail/interior/jet.h>
+#include "tycho/detail/solvers/jet.h"
+
+#include <functional>
 
 // Partial specialisation: when Arg = nb::args, dereference via args_proxy so
 // the genfunc receives nb::detail::args_proxy (the unpacked argument sequence).
-namespace hven::solvers::detail {
+namespace tycho::solvers::jet_detail {
 template <class T>
 struct JetInvoker<T, std::function<std::shared_ptr<T>(nb::detail::args_proxy)>, nb::args> {
     static inline std::shared_ptr<T>
@@ -30,7 +32,7 @@ struct JetInvoker<T, std::function<std::shared_ptr<T>(nb::detail::args_proxy)>, 
         return f(*a);
     }
 };
-} // namespace hven::solvers::detail
+} // namespace tycho::solvers::jet_detail
 
 namespace tycho {
 

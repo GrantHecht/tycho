@@ -2,11 +2,7 @@
 // Tycho (Copyright 2026-present Grant R. Hecht, Apache 2.0 — see LICENSE.txt)
 // =============================================================================
 //
-// Python bindings for the engine handle layer: SqpSolver (with a kwargs
-// constructor mapped onto SqpOptions' plain-value fields) and IpoptSolver.
-// InteriorPointSolver is bound separately (interior_point_solver_bind.h) --
-// it is already a tycho-visible hven type with its own settings/result
-// surface.
+// Python bindings for the engine handle layer: IpmSolver, SqpSolver and IpoptSolver.
 
 #pragma once
 #ifdef TYCHO_PYTHON_BINDINGS
@@ -19,7 +15,15 @@ namespace tycho {
 
 using namespace tycho::solvers;
 
+template <> struct TychoBind<IpmSolver> {
+    static void build(nb::module_ &m);
+};
+
 template <> struct TychoBind<SqpSolver> {
+    static void build(nb::module_ &m);
+};
+
+template <> struct TychoBind<IpoptSolver> {
     static void build(nb::module_ &m);
 };
 

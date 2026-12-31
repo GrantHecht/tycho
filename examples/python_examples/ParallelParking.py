@@ -617,15 +617,19 @@ def Main():
     phase.add_value_lock("StaticParams", [0])  # k is locked to its initial guess
 
     phase.add_delta_time_objective(1)
-    ipm = solvs.IPM()
-    ipm.set_bound_fraction(0.995)
-    ipm.set_max_iters(2000)
-    ipm.set_print_level(1)
+    ipm = solvs.IPM(
+        {
+            "common.max_iterations": 2000,
+            "common.verbosity": "kSummary",
+            "fraction_to_boundary": 0.995,
+        }
+    )
 
     phase.solve(ipm, presolve=True)
     phase.refine_traj_manual(nsegs2)
     phase.sub_variable("StaticParams", 0, k2)  # Change k to higher value
-    ipm.set_kkt_tol(1.0e-8)
+    ipm.options["common.optimality_tol"] = 1.0e-8
+    ipm.options["termination.complementarity_tol"] = 1.0e-6
 
     phase.solve(ipm)
 

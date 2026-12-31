@@ -108,17 +108,16 @@ if __name__ == "__main__":
     phase.add_lu_norm_bound("Path", [7, 8, 9], 0.001, 1, 1.0)
     phase.add_boundary_value("Back", range(0, 6), Xf[0:6])
 
-    ipm = sol.IPM()
-    ipm.set_print_level(1)
-    ipm.set_bound_fraction(0.995)
-    ipm.set_opt_ls_mode("L1")
-    ipm.set_max_ls_iters(2)
-    ipm.set_delta_h(1.0e-6)
+    ipm = sol.IPM(
+        {
+            "common.verbosity": "kSummary",
+            "fraction_to_boundary": 0.995,
+        }
+    )
     ########################################
     phase.add_delta_time_objective(1.0)
 
     phase.solve(ipm)
-    ipm.max_ls_iters = 0
 
     TimeOptimal = phase.return_traj()
     TimeCostates = phase.return_costate_traj()

@@ -27,10 +27,8 @@
 
 #include "tycho/detail/hven_namespaces.h"
 #include "tycho/detail/solvers/nlp_backend.h"
-#include "tycho/detail/solvers_vf/transcribed_aggregate.h"
+#include "tycho/detail/solvers_vf/transcribed_problem.h"
 #include "tycho/vector_functions.h"
-#include <hven/drivers/interior_point_solver.h>
-#include <hven/model/non_linear_program.h>
 
 namespace tycho::solvers {
 
@@ -73,7 +71,7 @@ struct OptimizationProblem : BackendProblemBase {
     /// Declared bounds on primal variables, verbatim and in declaration order.
     /// Repeated records on one index are intersected tightest-wins when the
     /// problem is laid out.
-    std::vector<hven::solvers::VariableBound> user_var_bounds_;
+    std::vector<hven::VariableBound> user_var_bounds_;
 
     // Defaults (partitions, QP threads) come from the base ctor's
     // init_partitions(), matching Phase/OCP behavior.
@@ -132,7 +130,7 @@ struct OptimizationProblem : BackendProblemBase {
                             index, lower, upper));
         }
         this->reset_transcription();
-        this->user_var_bounds_.push_back(hven::solvers::VariableBound{index, lower, upper});
+        this->user_var_bounds_.push_back(hven::VariableBound{index, lower, upper});
     }
 
     /// @brief Drops every declared variable bound.
@@ -214,8 +212,7 @@ struct OptimizationProblem : BackendProblemBase {
     /// @endinternal
     void jet_release() override {
         this->set_num_partitions(1);
-        this->nlp_ = std::shared_ptr<NonLinearProgram>();
-        this->provider_ = std::shared_ptr<TranscribedAggregate>();
+        this->problem_.reset();
         this->reset_transcription();
     }
 
@@ -225,15 +222,12 @@ struct OptimizationProblem : BackendProblemBase {
     // using-declaration is needed.
 
   protected:
-    /// @brief solve() hook: transcribe if needed (make_nlp + set_nlp
-    ///        wiring already lives inside transcribe()).
+    /// @brief solve() hook: transcribe if needed (the lay wiring already lives
+    ///        inside transcribe()).
     void prepare_solve() override {
         if (this->do_transcription_)
             this->transcribe();
     }
-
-    /// @brief solve() hook: mark this problem as needing transcription again.
-    void invalidate_transcription() override { this->reset_transcription(); }
 
     /// @brief solve() hook: the active variables vector.
     Eigen::VectorXd initial_primal() const override { return this->active_variables_; }

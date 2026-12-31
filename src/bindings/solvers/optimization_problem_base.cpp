@@ -15,7 +15,7 @@
 
 #include "optimization_problem_bind.h"
 #include "tycho/detail/hven_namespaces.h"
-#include <hven/warmstart/warm_start_data.h>
+#include <hven/warmstart/warm_start.h>
 
 #include <stdexcept>
 #include <string>
@@ -29,11 +29,11 @@ using namespace tycho::utils;
 
 namespace {
 
-// engine=: an InteriorPointSolver, SqpSolver, or IpoptSolver instance,
-// resolved to the non-owning EngineRef the pipeline dispatches on.
+// engine=: an IpmSolver, SqpSolver, or IpoptSolver instance, resolved to
+// the non-owning EngineRef the pipeline dispatches on.
 EngineRef engine_ref_from_pyobject(nb::handle h, const char *argname) {
-    InteriorPointSolver *ipm = nullptr;
-    if (nb::try_cast<InteriorPointSolver *>(h, ipm, false)) {
+    IpmSolver *ipm = nullptr;
+    if (nb::try_cast<IpmSolver *>(h, ipm, false)) {
         return EngineRef{ipm};
     }
     SqpSolver *sqp = nullptr;
@@ -45,8 +45,7 @@ EngineRef engine_ref_from_pyobject(nb::handle h, const char *argname) {
         return EngineRef{ipopt};
     }
     throw std::invalid_argument(
-        fmt::format("{}: expected an InteriorPointSolver, SqpSolver, or IpoptSolver instance, "
-                    "got {}",
+        fmt::format("{}: expected an IpmSolver, SqpSolver, or IpoptSolver instance, got {}",
                     argname, nb::cast<std::string>(nb::str(h.type()))));
 }
 
@@ -75,15 +74,15 @@ void TychoBind<BackendProblemBase>::build(nb::module_ &m) {
         R"doc(Number of NLP matrix partitions.
 
 Assignment routes through :meth:`set_num_partitions` and raises
-``ValueError`` for values < 1. The QP thread count is a separate setting,
-set on whichever engine is passed to :meth:`solve`.)doc");
+``ValueError`` for values < 1. The number of solver threads is an option
+of the engine, ``options["common.threads"]``.)doc");
 
     obj.def("set_num_partitions", &BackendProblemBase::set_num_partitions,
             nb::arg("num_partitions"),
             R"doc(Set the number of NLP matrix partitions (must be >= 1).
 
-The QP thread count is a separate setting, set on whichever engine is
-passed to :meth:`solve`.)doc");
+The number of solver threads is an option of the engine,
+``options["common.threads"]``.)doc");
 
     // The engine-driven staged solve(). Argument conversion
     // (engine/mode/presolve/polish/warm) runs with the GIL held; the run
@@ -120,18 +119,18 @@ passed to :meth:`solve`.)doc");
             // A SolveResult is taken through SolveOptions::set_warm(), which
             // records the mode its deciding stage ran alongside the payload:
             // a feasibility solve's multipliers price a different objective
-            // and seed no optimality stage. A bare WarmStartData carries no
+            // and seed no optimality stage. A bare WarmStart carries no
             // such record, so it is taken as given.
             if (!warm.is_none()) {
                 SolveResult *sr = nullptr;
-                hven::solvers::WarmStartData *wsd = nullptr;
+                hven::WarmStart *ws = nullptr;
                 if (nb::try_cast<SolveResult *>(warm, sr, false)) {
                     opts.set_warm(*sr);
-                } else if (nb::try_cast<hven::solvers::WarmStartData *>(warm, wsd, false)) {
-                    opts.warm = wsd;
+                } else if (nb::try_cast<hven::WarmStart *>(warm, ws, false)) {
+                    opts.warm = ws;
                 } else {
                     throw std::invalid_argument(
-                        fmt::format("warm: expected a SolveResult, WarmStartData, or None, got {}",
+                        fmt::format("warm: expected a SolveResult, WarmStart, or None, got {}",
                                     nb::cast<std::string>(nb::str(warm.type()))));
                 }
             }
@@ -151,20 +150,20 @@ in that order.
 
 Parameters
 ----------
-engine : InteriorPointSolver | SqpSolver | IpoptSolver
+engine : IpmSolver | SqpSolver | IpoptSolver
     The main-stage engine.
 mode : Mode | str, optional
     ``Mode.Optimal``/``"optimal"`` (default) or ``Mode.Feasible``/
     ``"feasible"``.
-presolve : bool | InteriorPointSolver | SqpSolver | IpoptSolver | None, optional
+presolve : bool | IpmSolver | SqpSolver | IpoptSolver | None, optional
     ``False`` (default) or ``None``: no presolve stage (``None`` is the
     same as ``False``). ``True``: run a Feasible presolve stage on
     ``engine`` itself. An engine instance: run the presolve stage on
     that engine instead (implies presolve).
-polish : InteriorPointSolver | SqpSolver | IpoptSolver | None, optional
+polish : IpmSolver | SqpSolver | IpoptSolver | None, optional
     When given, run an Optimal polish stage on this engine after the
     main stage.
-warm : SolveResult | WarmStartData | None, optional
+warm : SolveResult | WarmStart | None, optional
     Declared-space warm-start currency seeding the first stage that
     runs. A usable payload's declaration-identity stamp must match the
     current transcription's, or the call raises ValueError naming both.
@@ -174,21 +173,21 @@ warm : SolveResult | WarmStartData | None, optional
     deciding stage ran ``Mode.Feasible`` seeds the primal only -- a
     feasibility stage's multipliers price the feasibility measure it
     minimized, not this call's objective -- and says so in the same
-    note. A bare ``WarmStartData`` records no mode and is taken as
+    note. A bare ``WarmStart`` records no mode and is taken as
     given.
 
 Returns
 -------
 SolveResult
-    The deciding convergence flag, every stage that ran, every OCP
-    phase's slice, and the warm-start currency from the final deciding
-    stage.
+    The deciding status, every stage that ran, every OCP phase's slice,
+    and the warm-start currency from the final deciding stage.
 
 Raises
 ------
 ValueError
     Per the refusal matrix (mode/presolve/polish combinations, a stale
-    warm stamp, an engine already solving), if ``engine``/``presolve``/
+    warm stamp, an engine already solving), for an adaptive-mesh problem
+    with an IpoptSolver as the main engine, if ``engine``/``presolve``/
     ``polish``/``mode``/``warm`` is not one of the types listed above,
     or whatever the dispatched engine itself raises for a malformed
     problem.
@@ -237,18 +236,18 @@ ValueError
             // A SolveResult is taken through SolveOptions::set_warm(), which
             // records the mode its deciding stage ran alongside the payload:
             // a feasibility solve's multipliers price a different objective
-            // and seed no optimality stage. A bare WarmStartData carries no
+            // and seed no optimality stage. A bare WarmStart carries no
             // such record, so it is taken as given.
             if (!warm.is_none()) {
                 SolveResult *sr = nullptr;
-                hven::solvers::WarmStartData *wsd = nullptr;
+                hven::WarmStart *ws = nullptr;
                 if (nb::try_cast<SolveResult *>(warm, sr, false)) {
                     opts.set_warm(*sr);
-                } else if (nb::try_cast<hven::solvers::WarmStartData *>(warm, wsd, false)) {
-                    opts.warm = wsd;
+                } else if (nb::try_cast<hven::WarmStart *>(warm, ws, false)) {
+                    opts.warm = ws;
                 } else {
                     throw std::invalid_argument(
-                        fmt::format("warm: expected a SolveResult, WarmStartData, or None, got {}",
+                        fmt::format("warm: expected a SolveResult, WarmStart, or None, got {}",
                                     nb::cast<std::string>(nb::str(warm.type()))));
                 }
             }
@@ -276,30 +275,28 @@ the staged options against the clones; none of the staged engines is
 ever run itself, so several problems in one ``Jet.map`` batch can
 safely share any of them.
 
-Every ``InteriorPointSolver`` clone jet_run() makes is pinned to
-``qp_threads=1`` (the shared thread pool already parallelizes across
-jobs) and forced to a silent ``print_level`` UNLESS the staged engine
-had already moved it off the class default of 0 -- so a batch is quiet
-by default, and you opt into per-job console output by setting
-``print_level`` explicitly on whichever engine you stage.
+Each clone jet_run() makes of an ``IpmSolver`` or ``SqpSolver`` runs
+with one solver thread and prints nothing (the shared thread pool
+already parallelizes across jobs). To see a problem's iterations, solve
+it alone.
 
 Parameters
 ----------
-prototype : InteriorPointSolver | SqpSolver | IpoptSolver
+prototype : IpmSolver | SqpSolver | IpoptSolver
     Non-owning; kept alive for as long as this problem is (so a caller
     need not hold its own reference past this call).
 mode : Mode | str, optional
     ``Mode.Optimal``/``"optimal"`` (default) or ``Mode.Feasible``/
     ``"feasible"``.
-presolve : bool | InteriorPointSolver | SqpSolver | IpoptSolver | None, optional
+presolve : bool | IpmSolver | SqpSolver | IpoptSolver | None, optional
     ``False`` (default) or ``None``: no presolve stage. ``True``: run a
     Feasible presolve stage on a clone of ``prototype``. An engine
     instance: run the presolve stage on a clone of that engine instead
     (implies presolve); kept alive the same way as ``prototype``.
-polish : InteriorPointSolver | SqpSolver | IpoptSolver | None, optional
+polish : IpmSolver | SqpSolver | IpoptSolver | None, optional
     When given, run an Optimal polish stage (on a clone) after the main
     stage. Kept alive the same way as ``presolve``.
-warm : SolveResult | WarmStartData | None, optional
+warm : SolveResult | WarmStart | None, optional
     Declared-space warm-start currency seeding the first stage that
     runs on every jet_run() call. The payload is copied into this
     problem's own storage at staging time, so (unlike ``prototype``/

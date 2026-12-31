@@ -15,6 +15,9 @@
 
 #include "ode_phase_bind.h"
 
+#include <string>
+#include <variant>
+
 using namespace tycho;
 using namespace tycho::vf;
 using namespace tycho::oc;
@@ -58,7 +61,7 @@ Notes
 -----
 :meth:`solve` is inherited from the shared optimization-problem base. The
 solver is not owned by the phase: construct one (e.g.
-``ipm = tychopy.solvers.IPM(print_level=0)``) and pass it to
+``ipm = tychopy.solvers.IPM({"common.verbosity": "kSilent"})``) and pass it to
 ``phase.solve(ipm)``, optionally with ``mode=``, ``presolve=``, ``polish=``
 and ``warm=``.
 
@@ -158,7 +161,8 @@ bin_segments : numpy.ndarray of int, optional
 Notes
 -----
 If ``bin_times`` and ``bin_segments`` are omitted the current mesh spacing is
-preserved. Invalidates the cached transcription and post-solve data.
+preserved. Invalidates the cached transcription and post-solve data. If the
+switch fails, the phase keeps its transcription and control modes.
 )doc");
     obj.def("switch_transcription_mode",
             nb::overload_cast<TranscriptionModes>(&ODEPhaseBase::switch_transcription_mode), "");
@@ -379,12 +383,16 @@ Solve the phase and read back the optimized trajectory::
     traj = phase.return_traj()
 )doc");
     obj.def("return_traj_range", &ODEPhaseBase::return_traj_range,
-            R"doc(Return the trajectory resampled to ``num`` points over a time range.
+            R"doc(Resample the trajectory over a time range.
+
+Resamples the trajectory into ``num`` equally-spaced segments spanning the
+time range ``[tl, th]``. Nodes within each segment follow the
+transcription's LGL node spacing, so the returned list is longer than ``num``.
 
 Parameters
 ----------
 num : int
-    Number of output samples.
+    Number of equally-spaced segments to divide the range into.
 tl : float
     Lower time bound.
 th : float
@@ -393,7 +401,7 @@ th : float
 Returns
 -------
 list of numpy.ndarray
-    ``num`` interpolated node vectors spanning ``[tl, th]``.
+    The resampled node vectors spanning ``[tl, th]``.
 )doc");
     obj.def("return_traj_range_nd", &ODEPhaseBase::return_traj_range_nd,
             R"doc(Resample the trajectory over a non-dimensional (fractional) time range.
@@ -439,7 +447,8 @@ list of numpy.ndarray
     dynamics-defect Lagrange multipliers, which are defined at the defect
     points and then linearly interpolated (extrapolated at the endpoints) onto
     the trajectory nodes. Only meaningful after a successful
-    :meth:`solve`.
+    :meth:`solve`. With automatic scaling the returned costates are in
+    scaled units.
 )doc");
     obj.def("return_traj_error", &ODEPhaseBase::return_traj_error,
             R"doc(Return the discretization-error estimate of the current trajectory.
@@ -450,8 +459,9 @@ list of numpy.ndarray
     One error vector per interior collocation point (``num_card_states - 1``
     per defect interval, so the count is the number of trajectory nodes minus
     one). Each vector has length ``x_vars + 1`` -- the ``x_vars`` per-state
-    error components plus a time entry. Only available after a successful
-    :meth:`solve` (raises ``RuntimeError`` otherwise).
+    error components plus a time entry. Available after any solve whose engine
+    measured constraint values, including an infeasible one (raises
+    ``ValueError`` otherwise).
 )doc");
 
     obj.def("return_u_spline_con_lmults", &ODEPhaseBase::return_u_spline_con_lmults,
@@ -462,7 +472,8 @@ Returns
 list of numpy.ndarray
     Per-node multiplier vectors for the control-spline continuity constraint,
     or an empty list if no control-spline constraint is active. Only meaningful
-    after a successful :meth:`solve`.
+    after a successful :meth:`solve`. With automatic scaling these multipliers
+    are in scaled units.
 )doc");
     obj.def("return_u_spline_con_vals", &ODEPhaseBase::return_u_spline_con_vals,
             R"doc(Return the control-spline constraint residual values from the last solve.
@@ -471,8 +482,9 @@ Returns
 -------
 list of numpy.ndarray
     Per-node residual vectors for the control-spline continuity constraint,
-    or an empty list if no control-spline constraint is active. Only meaningful
-    after a successful :meth:`solve`.
+    or an empty list if no control-spline constraint is active. Available
+    after any solve whose engine measured constraint values, including an
+    infeasible one.
 )doc");
 
     obj.def("return_equal_con_lmults", &ODEPhaseBase::return_equal_con_lmults,
@@ -488,7 +500,8 @@ Returns
 -------
 list of numpy.ndarray
     Per-application multiplier vectors for the constraint. Only meaningful
-    after a successful :meth:`solve`.
+    after a successful :meth:`solve`. With automatic scaling these
+    multipliers are in scaled units.
 )doc");
     obj.def("return_equal_con_vals", &ODEPhaseBase::return_equal_con_vals,
             R"doc(Return the residual values of an equality constraint from the last solve.
@@ -501,8 +514,8 @@ index : int
 Returns
 -------
 list of numpy.ndarray
-    Per-application residual vectors. Only meaningful after a successful
-    :meth:`solve`.
+    Per-application residual vectors. Available after any solve whose engine
+    measured constraint values, including an infeasible one.
 )doc");
     obj.def("return_equal_con_scales", &ODEPhaseBase::return_equal_con_scales,
             R"doc(Return the output scales of a registered equality constraint.
@@ -533,7 +546,8 @@ Returns
 -------
 list of numpy.ndarray
     Per-application multiplier vectors. Only meaningful after a successful
-    :meth:`solve`.
+    :meth:`solve`. With automatic scaling these multipliers are in scaled
+    units.
 )doc");
     obj.def("return_inequal_con_vals", &ODEPhaseBase::return_inequal_con_vals,
             R"doc(Return the residual values of an inequality constraint from the last solve.
@@ -546,8 +560,8 @@ index : int
 Returns
 -------
 list of numpy.ndarray
-    Per-application residual vectors. Only meaningful after a successful
-    :meth:`solve`.
+    Per-application residual vectors. Available after any solve whose engine
+    measured constraint values, including an infeasible one.
 )doc");
     obj.def("return_inequal_con_scales", &ODEPhaseBase::return_inequal_con_scales,
             R"doc(Return the output scales of a registered inequality constraint.
@@ -622,23 +636,6 @@ Returns
 numpy.ndarray
     The active static-parameter values. After a successful
     :meth:`solve` this reflects the optimized values.
-)doc");
-
-    obj.def("test_partitions", &ODEPhaseBase::test_partitions,
-            R"doc(Benchmark threaded function partitioning over a range of thread counts.
-
-.. note::
-   Internal diagnostic / benchmarking helper. Not part of the normal
-   problem-solving workflow; most users never need to call it.
-
-Parameters
-----------
-i : int
-    First partition count to test.
-j : int
-    Last partition count to test.
-n : int
-    Number of timing repetitions per count.
 )doc");
 
     obj.def("remove_equal_con", &ODEPhaseBase::remove_equal_con,
@@ -1762,19 +1759,28 @@ When ``True``, :meth:`solve` runs the automatic mesh-refinement
 loop until the per-interval error falls below :attr:`mesh_tol` or
 :attr:`max_mesh_iters` is reached.
 )doc");
-    obj.def_rw("auto_scaling", &ODEPhaseBase::auto_scaling_,
-               R"doc(Enable automatic variable/equation scaling (bool, default ``False``).
+    obj.def_prop_rw(
+        "auto_scaling", [](const ODEPhaseBase &self) { return self.auto_scaling_; },
+        [](ODEPhaseBase &self, bool value) { self.set_auto_scaling(value); },
+        R"doc(Enable automatic variable/equation scaling (bool, default ``False``).
 
 When ``True``, the transcription scales each decision variable and constraint
-by values derived from the current trajectory. Writing this attribute directly
-sets the flag only; use :meth:`set_auto_scaling` to update it and reset the
-cached transcription in one step.
+by values derived from the current trajectory. Setting this attribute resets
+the cached transcription and discards stored constraint values and multipliers.
 )doc");
-    obj.def_rw("sync_objective_scales", &ODEPhaseBase::sync_objective_scales_,
-               R"doc(Synchronize objective scales with auto-scaling (bool, default ``True``).
+    obj.def_prop_rw(
+        "sync_objective_scales",
+        [](const ODEPhaseBase &self) { return self.sync_objective_scales_; },
+        [](ODEPhaseBase &self, bool value) { self.set_sync_objective_scales(value); },
+        R"doc(Use one scale factor for all automatically scaled objectives
+(bool, default ``True``).
 
-When ``True`` and :attr:`auto_scaling` is enabled, objective scale factors are
-updated together with the variable/constraint scales.
+When ``True`` and :attr:`auto_scaling` is enabled, all automatically scaled
+objectives get one common factor, the mean of their own factors. When
+``False``, each keeps its own factor. Setting this attribute resets the cached
+transcription and discards stored constraint values and multipliers. A phase's
+own ``sync_objective_scales`` has no effect while the phase is solved as part of
+an optimal control problem, where the problem's flag decides.
 )doc");
 
     obj.def("set_auto_scaling", &ODEPhaseBase::set_auto_scaling, nb::arg("auto_scaling") = true,
@@ -2046,9 +2052,12 @@ without ``presolve=``.
                "Relative tolerance for control-switch detection (float, default 0.3).");
     obj.def_rw("abs_switch_tol", &ODEPhaseBase::abs_switch_tol_,
                "Absolute tolerance for control-switch detection (float, default 1e-6).");
-    obj.def_rw("mesh_abort_flag", &ODEPhaseBase::mesh_abort_flag_,
-               "Solver convergence flag that aborts the mesh-refinement loop early "
-               "(ConvergenceFlags, default ``DIVERGING``).");
+    obj.def_rw("mesh_abort_status", &ODEPhaseBase::mesh_abort_status_,
+               "The mesh loop stops when a solve ends with a status at least this severe "
+               "(SolveStatus, default kDiverging). The order is kOptimal, kAcceptable, "
+               "kInterrupted, kIterationLimit, kWorkLimit, kTimeLimit, kStalled, kInfeasible, "
+               "kDiverging, kNumericalError. An interrupted solve or a main stage that ends at "
+               "its time limit always stops the loop.");
 
     obj.def_rw("num_extra_segs", &ODEPhaseBase::num_extra_segs_,
                "Extra segments added when refining a mesh interval (int, default 4).");

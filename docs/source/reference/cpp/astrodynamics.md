@@ -17,8 +17,7 @@ whose instances serve as the ODE of a phase.
 
 Templated free functions that convert between element sets.  Each accepts a
 `Vector6<Scalar>` (an `Eigen::Matrix<Scalar, 6, 1>`) and returns the converted
-vector; `Scalar` may be `double` or an `Eigen::Array` SuperScalar type for
-batched evaluation.
+vector; `Scalar` is the floating-point scalar type (`double`).
 
 ```{eval-rst}
 .. doxygenfunction:: tycho::astro::cartesian_to_classic

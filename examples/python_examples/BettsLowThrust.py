@@ -543,11 +543,13 @@ if __name__ == "__main__":
     phase.add_lower_var_bound("Back", 6, 0.05)
     phase.add_value_objective("Back", 6, -1.0)
     phase.set_num_partitions(8)
-    ipm = solvs.IPM()
-    ipm.qp_threads = 8
-    ipm.print_level = 1
-    ipm.set_eq_con_tol(1.0e-9)
-    # ipm.set_qp_ordering_mode("MTMETIS")
+    ipm = solvs.IPM(
+        {
+            "common.feasibility_tol": 1.0e-9,
+            "common.verbosity": "kSummary",
+            "common.threads": 8,
+        }
+    )
 
     phase.set_adaptive_mesh(True)
     phase.set_mesh_error_estimator(oc.MeshErrorEstimators.INTEGRATOR)
@@ -575,7 +577,7 @@ if __name__ == "__main__":
     FinalTime = Traj[-1][7] * Tstar
     ThrottleParam = Traj[-1][-1]
 
-    print(f"LGL5 solve flag             : {result.flag}")
+    print(f"LGL5 solve flag             : {result.status}")
     print(f"Wall-clock                  : {elapsed:.2f} s")
     print(f"Final Weight                : {FinalWeight:.6f} lb")
     print(f"Final Time                  : {FinalTime:.6f} s")

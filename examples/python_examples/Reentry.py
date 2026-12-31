@@ -246,12 +246,13 @@ if __name__ == "__main__":
     phase.add_delta_var_objective("theta", -1.0)
 
     phase.set_num_partitions(8)
-    ipm = solvs.IPM()
-    ipm.qp_threads = 8
-
-    ipm.set_soe_ls_mode("L1")
-    ipm.set_opt_ls_mode("L1")
-    ipm.set_print_level(1)
+    ipm = solvs.IPM(
+        {
+            "common.verbosity": "kSummary",
+            "common.threads": 8,
+            "advanced.solve_line_search_mode": "kL1",
+        }
+    )
 
     ## All error estimates and tolerances are in reference to the scaled ODE system
     phase.set_adaptive_mesh(True)

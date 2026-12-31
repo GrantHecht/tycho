@@ -2,10 +2,11 @@
 # VectorFunction
 
 The Python API for Tycho's VectorFunction subsystem, exposed through the
-`tychopy.vector_functions` module. Every symbol below is a thin re-export of
-a nanobind-bound C++ type or function; C++ users should consult the
-{doc}`C++ reference </reference/cpp/vector_functions>` for the underlying
-templates.
+`tychopy.vector_functions` module. Most symbols below are thin re-exports of
+nanobind-bound C++ types or functions; the Chebyshev construction helpers,
+`ChebConvergenceWarning` and `FDDerivChecker` are pure Python. C++ users
+should consult the {doc}`C++ reference </reference/cpp/vector_functions>` for
+the underlying templates.
 
 ```{eval-rst}
 .. currentmodule:: tychopy.vector_functions
@@ -241,8 +242,8 @@ Input/output scaling wrappers used to non-dimensionalize a VectorFunction.
 
 ## Interpolation tables
 
-Lookup-table VectorFunctions that interpolate tabulated data of one to four
-dimensions.
+Lookup tables that interpolate tabulated data: the `InterpTable` types over one
+to four inputs, and the Chebyshev table.
 
 ```{eval-rst}
 .. autoclass:: InterpType

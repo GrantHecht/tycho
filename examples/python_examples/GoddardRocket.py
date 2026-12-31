@@ -173,8 +173,11 @@ if __name__ == "__main__":
     ocp.set_auto_scaling(True, True)
 
     ocp.set_num_partitions(8)
-    ipm = solvs.IPM()
-    ipm.qp_threads = 8
+    ipm = solvs.IPM(
+        {
+            "common.threads": 8,
+        }
+    )
 
     # This multi-phase formulation confines the throttle to a bang-bang /
     # singular arc via phase2's PathCon equality constraint, so an SQP
@@ -183,7 +186,7 @@ if __name__ == "__main__":
     sqp = solvs.SQP()
     # Pinned tighter than the main stage's achieved residual, so the polish
     # must actually improve it.
-    sqp.kkt_tol = 1e-9
+    sqp.options["common.optimality_tol"] = 1e-9
     result = ocp.solve(ipm, polish=sqp)
 
     main_kkt = result.stages[0].kkt_residual

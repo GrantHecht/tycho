@@ -92,18 +92,18 @@ int main() {
     phase->add_delta_time_objective(1.0, ScaleModes::AUTO);
 
     // Suppress optimizer output
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_print_level(3);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSilent;
 
     // ---- Solve (timed) -----------------------------------------------------
     auto start = std::chrono::high_resolution_clock::now();
-    const auto status = phase->solve(&ipm, {.presolve = true}).flag_;
+    const auto status = phase->solve(&ipm, {.presolve = true}).status_;
     auto end = std::chrono::high_resolution_clock::now();
 
     auto duration = std::chrono::duration<double>(end - start).count();
     std::cout << duration << std::endl;
 
-    if (status != tycho::ConvergenceFlags::CONVERGED) {
+    if (status != hven::SolveStatus::kOptimal) {
         std::cerr << "FAIL" << std::endl;
         return 1;
     }

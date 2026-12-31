@@ -2,9 +2,9 @@
 # Utilities
 
 The C++ API for Tycho's utilities subsystem, declared in the
-``tycho::utils`` namespace and exposed through the ``include/tycho/utils.h``
-umbrella header. Python users should consult the
-{doc}`Python reference </reference/python/utilities>`.
+``tycho::utils`` namespace in headers under ``include/tycho/detail/utils/``
+and included by the ``include/tycho/tycho.h`` umbrella header. Python users
+should consult the {doc}`Python reference </reference/python/utilities>`.
 
 This page documents the **user-facing** subset: threading functions, the bump
 allocator, a wall-clock timer, a flat associative map, compile-time factorial
@@ -55,7 +55,7 @@ buffers that self-tune upward after overflow.
 
 ### ``Timer``
 
-Lightweight wall-clock timer backed by ``std::chrono::high_resolution_clock``.
+Lightweight wall-clock timer backed by ``std::chrono::steady_clock``.
 Useful for instrumenting integration and solver calls.
 
 ```{eval-rst}
@@ -68,9 +68,9 @@ Useful for instrumenting integration and solver calls.
 
 ### ``FlatMap``
 
-Sorted flat associative container (``std::vector``-backed). Provides
-``O(log n)`` lookup with cache-friendly iteration; useful for small key–value
-maps where insert order matters less than traversal speed.
+Insertion-ordered flat associative container (``std::vector``-backed). Lookup is
+an ``O(N)`` linear scan; intended for small key–value maps (fewer than about 20
+entries) where cache locality outweighs tree or hash overhead.
 
 ```{eval-rst}
 .. doxygenclass:: tycho::utils::FlatMap
@@ -94,6 +94,6 @@ inside RK tableau and scaling computations.
 ## Type introspection
 
 ```{eval-rst}
-.. doxygenfunction:: type_name
+.. doxygenfunction:: tycho::utils::type_name
    :project: tycho
 ```

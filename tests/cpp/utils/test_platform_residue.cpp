@@ -1,29 +1,22 @@
 ///////////////////////////////////////////////////////////////////////////////
 // Platform residue regression tests (CODEBASE_REVIEW.md §1.3, PR 7 task 8).
 //
-// Covers four independently-fixed correctness/robustness bugs:
+// Covers three independently-fixed correctness/robustness bugs:
 //   P5 — tycho::utils::get_core_count() Windows failure-path fallback +
 //        hardware_concurrency()==0 propagation guard (get_core_count.cpp).
-//   P6 — tycho::solvers::SolverIndexingData ctor/setter dimension validation
-//        and thread_split(Threads<=0) guard (indexing_data.h).
-//   P7 — tycho::solvers::ensure_solver_initialized() one-shot return-value
+//   P7 — hven::detail::ensure_solver_initialized() one-shot return-value
 //        contract: nonzero only for the call that actually ran the
-//        initializer, 0.0 on every call thereafter (solver_init.cpp).
+//        initializer, 0.0 on every call thereafter.
 //   P8 — tycho::utils::factorial() range guard: throws std::invalid_argument
 //        outside [0, 12] instead of infinite-recursing (negative input) or
 //        silently overflowing int (13! and above) (math_functions.h).
 ///////////////////////////////////////////////////////////////////////////////
 
-#include "tycho/detail/hven_namespaces.h"
-#include <hven/detail/interior/indexing_data.h>
-#include <hven/detail/drivers/solver_init.h>
-#include <hven/detail/interior/utils/get_core_count.h>
-#include <hven/detail/interior/utils/math_functions.h>
+#include "tycho/detail/utils/get_core_count.h"
+#include "tycho/detail/utils/math_functions.h"
+#include <hven/detail/ipm/solver_init.h>
 
 #include <gtest/gtest.h>
-
-using tycho::solvers::SolverIndexingData;
-using MatrixXi = Eigen::MatrixXi;
 
 // -----------------------------------------------------------------------------
 // P5 — get_core_count()
@@ -56,55 +49,6 @@ TEST(PlatformResidueTest, FactorialOverflowThrows) {
 }
 
 // -----------------------------------------------------------------------------
-// P6 — SolverIndexingData
-// -----------------------------------------------------------------------------
-
-TEST(PlatformResidueTest, SolverIndexingDataGoodDimsConstructs) {
-    // input_size_=3, output_size_=2, one function application (1 column).
-    MatrixXi vindex(3, 1);
-    vindex << 0, 1, 2;
-    MatrixXi cindex(2, 1);
-    cindex << 0, 1;
-
-    SolverIndexingData data(3, 2, vindex, cindex);
-    EXPECT_EQ(data.input_size_, 3);
-    EXPECT_EQ(data.output_size_, 2);
-    EXPECT_EQ(data.num_appl(), 1);
-}
-
-TEST(PlatformResidueTest, SolverIndexingDataMismatchedVIndexRowsThrows) {
-    // vindex has 2 rows but input_size_ is declared as 3 -> invariant
-    // violated (v_loc(i, V) for i in [0, input_size_) would read OOB /
-    // garbage columns downstream). Must throw rather than silently store.
-    MatrixXi bad_vindex(2, 1);
-    bad_vindex << 0, 1;
-    MatrixXi cindex(2, 1);
-    cindex << 0, 1;
-    EXPECT_THROW(SolverIndexingData(3, 2, bad_vindex, cindex), std::invalid_argument);
-}
-
-TEST(PlatformResidueTest, SolverIndexingDataMismatchedCIndexRowsThrows) {
-    // cindex has 1 row but output_size_ is declared as 2.
-    MatrixXi vindex(3, 1);
-    vindex << 0, 1, 2;
-    MatrixXi bad_cindex(1, 1);
-    bad_cindex << 0;
-    EXPECT_THROW(SolverIndexingData(3, 2, vindex, bad_cindex), std::invalid_argument);
-}
-
-TEST(PlatformResidueTest, SolverIndexingDataThreadSplitZeroThrows) {
-    MatrixXi vindex(3, 1);
-    vindex << 0, 1, 2;
-    MatrixXi cindex(2, 1);
-    cindex << 0, 1;
-    SolverIndexingData data(3, 2, vindex, cindex);
-
-    // Previously a SIGFPE (integer division by zero); now a catchable
-    // exception. Reachable from Python via prob.num_partitions = 0.
-    EXPECT_THROW(data.thread_split(0), std::invalid_argument);
-}
-
-// -----------------------------------------------------------------------------
 // P7 — ensure_solver_initialized()
 //
 // The once_flag guarding the real initializer is process-global (a function-
@@ -122,9 +66,9 @@ TEST(PlatformResidueTest, SolverIndexingDataThreadSplitZeroThrows) {
 // -----------------------------------------------------------------------------
 
 TEST(PlatformResidueTest, EnsureSolverInitializedOneShotContract) {
-    double first_call = tycho::solvers::ensure_solver_initialized();
+    double first_call = hven::detail::ensure_solver_initialized();
     EXPECT_GE(first_call, 0.0); // may be 0.0 if an earlier test already initialized
 
-    double second_call = tycho::solvers::ensure_solver_initialized();
+    double second_call = hven::detail::ensure_solver_initialized();
     EXPECT_EQ(second_call, 0.0); // never the process-wide first call -> exactly 0.0
 }

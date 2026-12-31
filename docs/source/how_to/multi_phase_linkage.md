@@ -81,8 +81,9 @@ ocp.add_phase(dphase);
 ::::
 
 The registered phases are available afterward as `ocp.phases`. Phases can be
-referred to in link calls by their integer index, by the phase object itself,
-or by name.
+referred to in link calls by their integer index or by the phase object itself.
+In C++, `ocp.add_phase(phase, name)` also gives the phase a name, which the link
+methods of `ocp.base()` accept in place of the index.
 
 ## Link adjacent phases
 
@@ -140,13 +141,13 @@ region/variable set of another.
 
 Beyond equality seams, you can add an objective term that *depends* on
 variables drawn from two phases at once with `add_link_objective`. It adds the
-scalar value of a VectorFunction evaluated on
+value of a ScalarFunction evaluated on
 selected variables from a region of `phase0` and a region of `phase1` (and,
 optionally, the shared link-parameter vector). Use it for costs that span a
 seam — for example penalizing a mismatch or rewarding a combined quantity:
 
 The block below is illustrative pseudocode: `func` is your link-objective
-VectorFunction and `v0`/`v1` are the linked variable indices — supply your own.
+ScalarFunction and `v0`/`v1` are the linked variable indices — supply your own.
 
 ```python
 # func reads v0 from the Back of phase0 and v1 from the Front of phase1.
@@ -172,7 +173,7 @@ ocp.solve(ipm)               # or ocp.solve(ipm, presolve=True) for a rough-gues
 :::
 :::{tab-item} C++
 ```cpp
-InteriorPointSolver ipm;
+IpmSolver ipm;
 ocp.solve(ipm);              // or {.presolve = true} for a rough-guess presolve stage
 ```
 :::

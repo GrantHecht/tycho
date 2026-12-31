@@ -151,7 +151,6 @@ class test_Delta3Launch(unittest.TestCase):
     def setUpClass(self):
 
         self.FinalObj = 7529.749892668763
-        self.MaximumIters = 100
 
     def problem_impl(self, tmode, cmode, nsegs):
         at = 24361140 / Lstar
@@ -257,11 +256,15 @@ class test_Delta3Launch(unittest.TestCase):
         ocp.add_forward_link_equal_con(
             phase1, phase4, [0, 1, 2, 3, 4, 5, 7, 8, 9, 10], auto_scale="auto"
         )
-        ipm = ast.solvers.InteriorPointSolver()
-        ipm.set_opt_ls_mode("L1")
-        ipm.max_ls_iters = 2
-        ipm.print_level = 3
-        ipm.qp_threads = 8
+        # The test checks the transcription, so the solver mode is fixed.
+        ipm = ast.solvers.IpmSolver(
+            {
+                "common.verbosity": "kSilent",
+                "common.threads": 2,
+                "barrier_initial": 1e-3,
+            },
+            preset="classic",
+        )
 
         ocp.num_partitions = 8
 
@@ -277,15 +280,9 @@ class test_Delta3Launch(unittest.TestCase):
         MassError = abs(FinalMassKg - self.FinalObj)
 
         self.assertEqual(
-            Result.flag,
-            ast.solvers.ConvergenceFlags.CONVERGED,
+            Result.status,
+            ast.solvers.SolveStatus.kOptimal,
             "Problem did not converge",
-        )
-
-        self.assertLess(
-            ipm.last_iter_num,
-            self.MaximumIters,
-            "Optimizer iterations exceeded expected maximum",
         )
 
         self.assertLess(

@@ -5,7 +5,7 @@
 #pragma once
 
 #include "tycho/detail/hven_namespaces.h"
-#include <hven/detail/interior/typedefs/eigen_types.h>
+#include "tycho/detail/typedefs/eigen_types.h"
 #include "tycho/detail/vf/type_erasure/generic_function.h"
 #include <Eigen/Core>
 #include <algorithm>
@@ -14,6 +14,8 @@
 #include <string>
 #include <tuple>
 #include <vector>
+
+#include <hven/core/errors.h>
 
 namespace tycho::integrators {
 
@@ -39,7 +41,7 @@ inline void check_stm_finite_or_throw(const Eigen::MatrixBase<Derived> &m, const
            "passed through a singularity (division by near-zero, sqrt of "
            "negative, pole in gravity model, etc.). Check the transcription "
            "dense-output states for the offending step.";
-    throw std::runtime_error(msg);
+    throw hven::EvaluationError(msg);
 }
 
 } // namespace detail

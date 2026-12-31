@@ -19,8 +19,9 @@ from ``compareWind()``, with ``A = [0, -1]``, ``B = [1, 1]``,
 would be neither self-contained in spirit nor fast). The ODE class, the
 ``uniformWind`` wind function, the straight-line-initial-guess
 construction, ``num_partitions``, path bound, objective, and optimizer
-tolerances (``eq_con_tol``/``kkt_tol`` = 1e-12) are all copied verbatim
-from the parent's ``Zermelo`` class and ``navigate()`` function.
+tolerances (``common.optimality_tol``/``common.feasibility_tol`` = 1e-12)
+are all copied verbatim from the parent's ``Zermelo`` class and
+``navigate()`` function.
 
 Perturbation: the initial guess heading is rotated 180° (``ang + pi``)
 relative to the parent's straight-line-towards-B heading, while the
@@ -127,9 +128,8 @@ def build():
     return phase
 
 
-def configure(engine):
-    """Problem-owned engine tuning (was baked into ``build()``'s
-    ``phase.optimizer`` before the engine was detached from the problem --
-    see tests/corpus/README.md for the contract)."""
-    engine.set_eq_con_tol(_TOL)
-    engine.set_kkt_tol(_TOL)
+OPTIONS = {
+    "common.optimality_tol": _TOL,
+    "termination.complementarity_tol": 1.0e-6,
+    "common.feasibility_tol": _TOL,
+}

@@ -60,18 +60,21 @@ if __name__ == "__main__":
     phase.add_integral_objective((Args(1)[0] ** 2) / 2, [3])
     phase.add_boundary_value("Back", range(0, 3), [0, -1, 1])
 
-    ipm = solvs.IPM()
-    ipm.set_opt_ls_mode("L1")
-    ipm.set_kkt_tol(1.0e-10)
-    ipm.set_print_level(0)
+    ipm = solvs.IPM(
+        {
+            "common.optimality_tol": 1.0e-10,
+            "termination.complementarity_tol": 1.0e-6,
+            "common.threads": 1,
+        }
+    )
     phase.set_num_partitions(1)
-    ipm.qp_threads = 1
 
     # Bryson-Denham has an active state-path bound (x <= 1/9), the shape an
-    # SQP polish stage is expected to help on. Measured: the tight kkt_tol
-    # above already drives the IPM main stage to ~1e-14, past what an SQP
-    # polish stage can improve on (it measured ~1e-7 here) -- so this example
-    # is kept plain rather than showcasing a polish stage that doesn't help.
+    # SQP polish stage is expected to help on. Measured: the tight
+    # optimality_tol above already drives the IPM main stage to ~1e-14, past
+    # what an SQP polish stage can improve on (it measured ~1e-7 here) -- so
+    # this example is kept plain rather than showcasing a polish stage that
+    # doesn't help.
     phase.solve(ipm)
 
     Traj = phase.return_traj()

@@ -594,7 +594,7 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
     -----
     :meth:`solve` is inherited from the shared optimization-problem base. The
     solver is not owned by the phase: construct one (e.g.
-    ``ipm = tychopy.solvers.IPM(print_level=0)``) and pass it to
+    ``ipm = tychopy.solvers.IPM({"common.verbosity": "kSilent"})``) and pass it to
     ``phase.solve(ipm)``, optionally with ``mode=``, ``presolve=``, ``polish=``
     and ``warm=``.
 
@@ -668,7 +668,8 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
         Notes
         -----
         If ``bin_times`` and ``bin_segments`` are omitted the current mesh spacing is
-        preserved. Invalidates the cached transcription and post-solve data.
+        preserved. Invalidates the cached transcription and post-solve data. If the
+        switch fails, the phase keeps its transcription and control modes.
         """
 
     @overload
@@ -913,12 +914,16 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
 
     def return_traj_range(self, arg0: int, arg1: float, arg2: float, /) -> list[numpy.ndarray]:
         """
-        Return the trajectory resampled to ``num`` points over a time range.
+        Resample the trajectory over a time range.
+
+        Resamples the trajectory into ``num`` equally-spaced segments spanning the
+        time range ``[tl, th]``. Nodes within each segment follow the
+        transcription's LGL node spacing, so the returned list is longer than ``num``.
 
         Parameters
         ----------
         num : int
-            Number of output samples.
+            Number of equally-spaced segments to divide the range into.
         tl : float
             Lower time bound.
         th : float
@@ -927,7 +932,7 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
         Returns
         -------
         list of numpy.ndarray
-            ``num`` interpolated node vectors spanning ``[tl, th]``.
+            The resampled node vectors spanning ``[tl, th]``.
         """
 
     def return_traj_range_nd(self, arg0: int, arg1: float, arg2: float, /) -> list[numpy.ndarray]:
@@ -978,7 +983,8 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
             dynamics-defect Lagrange multipliers, which are defined at the defect
             points and then linearly interpolated (extrapolated at the endpoints) onto
             the trajectory nodes. Only meaningful after a successful
-            :meth:`solve`.
+            :meth:`solve`. With automatic scaling the returned costates are in
+            scaled units.
         """
 
     def return_traj_error(self) -> list[numpy.ndarray]:
@@ -991,8 +997,9 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
             One error vector per interior collocation point (``num_card_states - 1``
             per defect interval, so the count is the number of trajectory nodes minus
             one). Each vector has length ``x_vars + 1`` -- the ``x_vars`` per-state
-            error components plus a time entry. Only available after a successful
-            :meth:`solve` (raises ``RuntimeError`` otherwise).
+            error components plus a time entry. Available after any solve whose engine
+            measured constraint values, including an infeasible one (raises
+            ``ValueError`` otherwise).
         """
 
     def return_u_spline_con_lmults(self) -> list[numpy.ndarray]:
@@ -1004,7 +1011,8 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
         list of numpy.ndarray
             Per-node multiplier vectors for the control-spline continuity constraint,
             or an empty list if no control-spline constraint is active. Only meaningful
-            after a successful :meth:`solve`.
+            after a successful :meth:`solve`. With automatic scaling these multipliers
+            are in scaled units.
         """
 
     def return_u_spline_con_vals(self) -> list[numpy.ndarray]:
@@ -1015,8 +1023,9 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
         -------
         list of numpy.ndarray
             Per-node residual vectors for the control-spline continuity constraint,
-            or an empty list if no control-spline constraint is active. Only meaningful
-            after a successful :meth:`solve`.
+            or an empty list if no control-spline constraint is active. Available
+            after any solve whose engine measured constraint values, including an
+            infeasible one.
         """
 
     def return_equal_con_lmults(self, arg: int, /) -> list[numpy.ndarray]:
@@ -1033,7 +1042,8 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
         -------
         list of numpy.ndarray
             Per-application multiplier vectors for the constraint. Only meaningful
-            after a successful :meth:`solve`.
+            after a successful :meth:`solve`. With automatic scaling these
+            multipliers are in scaled units.
         """
 
     def return_equal_con_vals(self, arg: int, /) -> list[numpy.ndarray]:
@@ -1048,8 +1058,8 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
         Returns
         -------
         list of numpy.ndarray
-            Per-application residual vectors. Only meaningful after a successful
-            :meth:`solve`.
+            Per-application residual vectors. Available after any solve whose engine
+            measured constraint values, including an infeasible one.
         """
 
     def return_equal_con_scales(self, arg: int, /) -> numpy.ndarray:
@@ -1083,7 +1093,8 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
         -------
         list of numpy.ndarray
             Per-application multiplier vectors. Only meaningful after a successful
-            :meth:`solve`.
+            :meth:`solve`. With automatic scaling these multipliers are in scaled
+            units.
         """
 
     def return_inequal_con_vals(self, arg: int, /) -> list[numpy.ndarray]:
@@ -1098,8 +1109,8 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
         Returns
         -------
         list of numpy.ndarray
-            Per-application residual vectors. Only meaningful after a successful
-            :meth:`solve`.
+            Per-application residual vectors. Available after any solve whose engine
+            measured constraint values, including an infeasible one.
         """
 
     def return_inequal_con_scales(self, arg: int, /) -> numpy.ndarray:
@@ -1183,24 +1194,6 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
         numpy.ndarray
             The active static-parameter values. After a successful
             :meth:`solve` this reflects the optimized values.
-        """
-
-    def test_partitions(self, arg0: int, arg1: int, arg2: int, /) -> None:
-        """
-        Benchmark threaded function partitioning over a range of thread counts.
-
-        .. note::
-           Internal diagnostic / benchmarking helper. Not part of the normal
-           problem-solving workflow; most users never need to call it.
-
-        Parameters
-        ----------
-        i : int
-            First partition count to test.
-        j : int
-            Last partition count to test.
-        n : int
-            Number of timing repetitions per count.
         """
 
     def remove_equal_con(self, arg: int, /) -> None:
@@ -2242,9 +2235,8 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
         Enable automatic variable/equation scaling (bool, default ``False``).
 
         When ``True``, the transcription scales each decision variable and constraint
-        by values derived from the current trajectory. Writing this attribute directly
-        sets the flag only; use :meth:`set_auto_scaling` to update it and reset the
-        cached transcription in one step.
+        by values derived from the current trajectory. Setting this attribute resets
+        the cached transcription and discards stored constraint values and multipliers.
         """
 
     @auto_scaling.setter
@@ -2253,10 +2245,15 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
     @property
     def sync_objective_scales(self) -> bool:
         """
-        Synchronize objective scales with auto-scaling (bool, default ``True``).
+        Use one scale factor for all automatically scaled objectives
+        (bool, default ``True``).
 
-        When ``True`` and :attr:`auto_scaling` is enabled, objective scale factors are
-        updated together with the variable/constraint scales.
+        When ``True`` and :attr:`auto_scaling` is enabled, all automatically scaled
+        objectives get one common factor, the mean of their own factors. When
+        ``False``, each keeps its own factor. Setting this attribute resets the cached
+        transcription and discards stored constraint values and multipliers. A phase's
+        own ``sync_objective_scales`` has no effect while the phase is solved as part of
+        an optimal control problem, where the problem's flag decides.
         """
 
     @sync_objective_scales.setter
@@ -2550,13 +2547,13 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
     def abs_switch_tol(self, arg: float, /) -> None: ...
 
     @property
-    def mesh_abort_flag(self) -> _tychopy.solvers.ConvergenceFlags:
+    def mesh_abort_status(self) -> _tychopy.solvers.SolveStatus:
         """
-        Solver convergence flag that aborts the mesh-refinement loop early (ConvergenceFlags, default ``DIVERGING``).
+        The mesh loop stops when a solve ends with a status at least this severe (SolveStatus, default kDiverging). The order is kOptimal, kAcceptable, kInterrupted, kIterationLimit, kWorkLimit, kTimeLimit, kStalled, kInfeasible, kDiverging, kNumericalError. An interrupted solve or a main stage that ends at its time limit always stops the loop.
         """
 
-    @mesh_abort_flag.setter
-    def mesh_abort_flag(self, arg: _tychopy.solvers.ConvergenceFlags, /) -> None: ...
+    @mesh_abort_status.setter
+    def mesh_abort_status(self, arg: _tychopy.solvers.SolveStatus, /) -> None: ...
 
     @property
     def num_extra_segs(self) -> int:
@@ -2609,9 +2606,9 @@ class OptimalControlProblem(_tychopy.solvers.OptimizationProblemBase):
     solves all phases together.
 
     Phases are referenced by an integer index (assigned in :meth:`add_phase`
-    order), by the phase object itself, or by a registered name. Solve the whole
-    problem with :meth:`solve`, inherited from the shared optimization-problem
-    base; the solver is not owned by the problem, it is passed to that call.
+    order) or by the phase object itself. Solve the whole problem with
+    :meth:`solve`, inherited from the shared optimization-problem base; the solver
+    is not owned by the problem, it is passed to that call.
 
     Examples
     --------
@@ -3098,6 +3095,8 @@ class OptimalControlProblem(_tychopy.solvers.OptimizationProblemBase):
         -------
         list of numpy.ndarray
             Per-application residual vectors (one entry per application of the constraint).
+            Available after any solve whose engine measured constraint values, including
+            an infeasible one.
         """
 
     def return_link_equal_con_lmults(self, arg: int, /) -> list[numpy.ndarray]:
@@ -3112,7 +3111,8 @@ class OptimalControlProblem(_tychopy.solvers.OptimizationProblemBase):
         Returns
         -------
         list of numpy.ndarray
-            Per-application Lagrange multiplier vectors.
+            Per-application Lagrange multiplier vectors. With automatic scaling these
+            multipliers are in scaled units.
         """
 
     def return_link_inequal_con_vals(self, arg: int, /) -> list[numpy.ndarray]:
@@ -3127,7 +3127,8 @@ class OptimalControlProblem(_tychopy.solvers.OptimizationProblemBase):
         Returns
         -------
         list of numpy.ndarray
-            Per-application residual vectors.
+            Per-application residual vectors. Available after any solve whose engine
+            measured constraint values, including an infeasible one.
         """
 
     def return_link_inequal_con_lmults(self, arg: int, /) -> list[numpy.ndarray]:
@@ -3142,7 +3143,8 @@ class OptimalControlProblem(_tychopy.solvers.OptimizationProblemBase):
         Returns
         -------
         list of numpy.ndarray
-            Per-application Lagrange multiplier vectors.
+            Per-application Lagrange multiplier vectors. With automatic scaling these
+            multipliers are in scaled units.
         """
 
     def return_link_equal_con_scales(self, arg: int, /) -> numpy.ndarray:
@@ -3192,14 +3194,34 @@ class OptimalControlProblem(_tychopy.solvers.OptimizationProblemBase):
 
     @property
     def auto_scaling(self) -> bool:
-        """Enable automatic output scaling for link functions and phases."""
+        """
+        Enable automatic output scaling for link functions (bool, default ``False``).
+
+        Setting this attribute sets the problem's own flag only and leaves the phases'
+        flags unchanged; it resets the cached transcription and discards stored
+        constraint values and multipliers. Use :meth:`set_auto_scaling` with its
+        ``auto_scaling`` and ``apply_to_phases`` arguments to set the problem and its
+        phases together.
+        """
 
     @auto_scaling.setter
     def auto_scaling(self, arg: bool, /) -> None: ...
 
     @property
     def sync_objective_scales(self) -> bool:
-        """Keep link-objective scales in sync when automatic scaling is updated."""
+        """
+        Use one scale factor for the automatically scaled objectives of all phases and
+        links (bool, default ``True``).
+
+        When ``True``, all automatically scaled objectives get one common factor, the
+        mean of their own factors. If automatic scaling is off for the phase of such an
+        objective, or off for the problem in case of a link objective, the common factor
+        is 1. When ``False``, each keeps its own factor. The phases' own
+        ``sync_objective_scales`` have no effect here.
+
+        Setting this attribute sets the problem's own flag, resets the cached
+        transcription and discards stored constraint values and multipliers.
+        """
 
     @sync_objective_scales.setter
     def sync_objective_scales(self, arg: bool, /) -> None: ...
@@ -3246,20 +3268,17 @@ class OptimalControlProblem(_tychopy.solvers.OptimizationProblemBase):
     def solve_only_first(self, arg: bool, /) -> None: ...
 
     @property
-    def mesh_abort_flag(self) -> _tychopy.solvers.ConvergenceFlags:
+    def mesh_abort_status(self) -> _tychopy.solvers.SolveStatus:
         """
-        Severity threshold at which the adaptive mesh-refinement loop aborts early.
-
-        The loop aborts as soon as the solver's convergence flag is at or above this
-        severity (the check is ``flag >= mesh_abort_flag``). The flag ordering is
-        ``CONVERGED < ACCEPTABLE < NOTCONVERGED < DIVERGING < SINGULAR_KKT``. Default
-        is ``DIVERGING`` (divergence or a persistently singular KKT system aborts);
-        set it to ``NOTCONVERGED`` to also abort when a mesh iteration fails to
-        converge.
+        The mesh loop stops when a solve ends with a status at least this severe
+        (SolveStatus, default kDiverging). The order is kOptimal, kAcceptable,
+        kInterrupted, kIterationLimit, kWorkLimit, kTimeLimit, kStalled, kInfeasible,
+        kDiverging, kNumericalError. An interrupted solve or a main stage that ends at its time
+        limit always stops the loop.
         """
 
-    @mesh_abort_flag.setter
-    def mesh_abort_flag(self, arg: _tychopy.solvers.ConvergenceFlags, /) -> None: ...
+    @mesh_abort_status.setter
+    def mesh_abort_status(self, arg: _tychopy.solvers.SolveStatus, /) -> None: ...
 
     def set_adaptive_mesh(self, adaptive_mesh: bool = True, apply_to_phases: bool = True) -> None:
         """
@@ -3525,10 +3544,11 @@ class LGLInterpTable:
         Parameters
         ----------
         dnum : int
-            Number of evenly-spaced segments to resample the trajectory onto.
+            Number of evenly-spaced segments to resample the trajectory onto, at
+            least 1.
         xtudat : list of numpy.ndarray
-            Trajectory nodes, each packed as ``[x, t, u, p]``, in strictly
-            increasing time order.
+            At least two trajectory nodes, each packed as ``[x, t, u, p]``, in
+            strictly increasing time order.
         """
 
     def interpolate(self, arg: float, /) -> numpy.ndarray:
@@ -3600,16 +3620,22 @@ class LGLInterpTable:
     def make_periodic(self) -> None:
         """
         Mark the trajectory periodic, snapping the last node onto the first state.
+
+        Loading new data into the table clears the mark.
         """
 
     def interp_range(self, arg0: int, arg1: float, arg2: float, /) -> list[numpy.ndarray]:
         """
-        Interpolate the trajectory at evenly-spaced samples over a time range.
+        Resample the trajectory over a time range.
+
+        Resamples the trajectory into ``num`` equally-spaced segments spanning the
+        time range ``[tl, th]``. Nodes within each segment follow the table's LGL
+        node spacing, so the returned list is longer than ``num``.
 
         Parameters
         ----------
         num : int
-            Number of output samples.
+            Number of equally-spaced segments to divide the range into.
         tl : float
             Lower time bound.
         th : float
@@ -3618,22 +3644,26 @@ class LGLInterpTable:
         Returns
         -------
         list of numpy.ndarray
-            ``num`` interpolated node vectors spanning ``[tl, th]``.
+            The resampled node vectors spanning ``[tl, th]``.
         """
 
     def interp_whole_range(self, arg: int, /) -> list[numpy.ndarray]:
         """
-        Interpolate the trajectory at evenly-spaced samples over ``[t0, tf]``.
+        Resample the trajectory over ``[t0, tf]``.
+
+        Resamples the trajectory into ``num`` equally-spaced segments spanning the
+        full table range ``[t0, tf]``. Nodes within each segment follow the table's
+        LGL node spacing, so the returned list is longer than ``num``.
 
         Parameters
         ----------
         num : int
-            Number of output samples.
+            Number of equally-spaced segments to divide the range into.
 
         Returns
         -------
         list of numpy.ndarray
-            ``num`` interpolated node vectors spanning the full table range.
+            The resampled node vectors spanning the full table range.
         """
 
     def error_integral(self, arg: int, /) -> list[numpy.ndarray]:
@@ -3785,7 +3815,7 @@ class InterpFunction:
         """
         Whether this VectorFunction is known to be linear.
 
-        A linear function has a constant Jacobian and zero Hessian.  InteriorPointSolver uses
+        A linear function has a constant Jacobian and zero Hessian.  The solvers use
         this flag to skip second-derivative computations for linear expressions.
         For type-erased ``GenericFunction`` objects this value is determined at
         construction time and cached; for concrete (statically-typed) functions
@@ -4003,7 +4033,7 @@ class InterpFunction:
 
         All four quantities are computed together, sharing internal buffers, which is
         more efficient than invoking them separately.  This is the entry point used
-        by InteriorPointSolver during second-order optimization.
+        by the solvers during second-order optimization.
 
         Parameters
         ----------
@@ -4144,7 +4174,7 @@ class InterpFunction_1:
         """
         Whether this VectorFunction is known to be linear.
 
-        A linear function has a constant Jacobian and zero Hessian.  InteriorPointSolver uses
+        A linear function has a constant Jacobian and zero Hessian.  The solvers use
         this flag to skip second-derivative computations for linear expressions.
         For type-erased ``GenericFunction`` objects this value is determined at
         construction time and cached; for concrete (statically-typed) functions
@@ -4362,7 +4392,7 @@ class InterpFunction_1:
 
         All four quantities are computed together, sharing internal buffers, which is
         more efficient than invoking them separately.  This is the entry point used
-        by InteriorPointSolver during second-order optimization.
+        by the solvers during second-order optimization.
 
         Parameters
         ----------
@@ -4517,7 +4547,7 @@ class InterpFunction_3:
         """
         Whether this VectorFunction is known to be linear.
 
-        A linear function has a constant Jacobian and zero Hessian.  InteriorPointSolver uses
+        A linear function has a constant Jacobian and zero Hessian.  The solvers use
         this flag to skip second-derivative computations for linear expressions.
         For type-erased ``GenericFunction`` objects this value is determined at
         construction time and cached; for concrete (statically-typed) functions
@@ -4735,7 +4765,7 @@ class InterpFunction_3:
 
         All four quantities are computed together, sharing internal buffers, which is
         more efficient than invoking them separately.  This is the entry point used
-        by InteriorPointSolver during second-order optimization.
+        by the solvers during second-order optimization.
 
         Parameters
         ----------
@@ -4876,7 +4906,7 @@ class InterpFunction_6:
         """
         Whether this VectorFunction is known to be linear.
 
-        A linear function has a constant Jacobian and zero Hessian.  InteriorPointSolver uses
+        A linear function has a constant Jacobian and zero Hessian.  The solvers use
         this flag to skip second-derivative computations for linear expressions.
         For type-erased ``GenericFunction`` objects this value is determined at
         construction time and cached; for concrete (statically-typed) functions
@@ -5094,7 +5124,7 @@ class InterpFunction_6:
 
         All four quantities are computed together, sharing internal buffers, which is
         more efficient than invoking them separately.  This is the entry point used
-        by InteriorPointSolver during second-order optimization.
+        by the solvers during second-order optimization.
 
         Parameters
         ----------
@@ -5322,7 +5352,7 @@ class ODEArguments(_tychopy.vector_functions.Arguments):
         """
         Whether this VectorFunction is known to be linear.
 
-        A linear function has a constant Jacobian and zero Hessian.  InteriorPointSolver uses
+        A linear function has a constant Jacobian and zero Hessian.  The solvers use
         this flag to skip second-derivative computations for linear expressions.
         For type-erased ``GenericFunction`` objects this value is determined at
         construction time and cached; for concrete (statically-typed) functions
@@ -5520,7 +5550,7 @@ class ODEArguments(_tychopy.vector_functions.Arguments):
 
         All four quantities are computed together, sharing internal buffers, which is
         more efficient than invoking them separately.  This is the entry point used
-        by InteriorPointSolver during second-order optimization.
+        by the solvers during second-order optimization.
 
         Parameters
         ----------

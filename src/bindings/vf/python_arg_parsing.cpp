@@ -17,6 +17,8 @@
 
 #include <fmt/format.h>
 
+#include <string>
+
 #include "function_registry.h"
 #include "tycho/detail/vf/common/common_functions.h"
 #include "tycho/detail/vf/core/vector_function.h"

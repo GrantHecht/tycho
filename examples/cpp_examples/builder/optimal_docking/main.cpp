@@ -243,11 +243,16 @@ static bool run_form2() {
 
     phase.add_delta_time_objective(1.0);
 
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_bound_fraction(0.995);
-    ipm.set_print_level(1);
+    tycho::solvers::IpmSolver ipm;
+    // With the classic search and this starting barrier both forms of the problem
+    // reach the same final time. With the other settings we tried, one of them
+    // stopped at a time about 1 % longer.
+    ipm.options() = hven::ipm_preset("classic");
+    ipm.options().barrier_initial = 1.0e-3;
+    ipm.options().fraction_to_boundary = 0.995;
+    ipm.options().common.verbosity = hven::Verbosity::kSummary;
 
-    auto flag = phase.solve(ipm).flag_;
+    auto flag = phase.solve(ipm).status_;
 
     auto traj = phase.return_traj();
     double tf_final = traj.back()[13] * Tstar;
@@ -255,7 +260,7 @@ static bool run_form2() {
     std::cout << "\n=== Form2 Results ===\n";
     std::cout << "  Final Time: " << std::fixed << std::setprecision(2) << tf_final << " s\n";
 
-    if (flag <= tycho::ConvergenceFlags::ACCEPTABLE) {
+    if (tycho::solvers::stage_succeeded(flag)) {
         std::cout << "  Form2: PASSED\n\n";
         return true;
     } else {
@@ -317,11 +322,16 @@ static bool run_form1() {
 
     phase.add_delta_time_objective(1.0);
 
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_bound_fraction(0.995);
-    ipm.set_print_level(1);
+    tycho::solvers::IpmSolver ipm;
+    // With the classic search and this starting barrier both forms of the problem
+    // reach the same final time. With the other settings we tried, one of them
+    // stopped at a time about 1 % longer.
+    ipm.options() = hven::ipm_preset("classic");
+    ipm.options().barrier_initial = 1.0e-3;
+    ipm.options().fraction_to_boundary = 0.995;
+    ipm.options().common.verbosity = hven::Verbosity::kSummary;
 
-    auto flag = phase.solve(ipm).flag_;
+    auto flag = phase.solve(ipm).status_;
 
     auto traj = phase.return_traj();
     double tf_final = traj.back()[20] * Tstar;
@@ -329,7 +339,7 @@ static bool run_form1() {
     std::cout << "\n=== Form1 Results ===\n";
     std::cout << "  Final Time: " << std::fixed << std::setprecision(2) << tf_final << " s\n";
 
-    if (flag <= tycho::ConvergenceFlags::ACCEPTABLE) {
+    if (tycho::solvers::stage_succeeded(flag)) {
         std::cout << "  Form1: PASSED\n\n";
         return true;
     } else {

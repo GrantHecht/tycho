@@ -77,8 +77,11 @@ def solvePeriodic(ig, tf, ode, odeItg, fixInit=[0, 1, 2]):
 
     # 4: Solve
     tol = 1e-12
-    ipm = solvs.IPM()
-    ipm.set_eq_con_tol(tol)  # Equality constraint tolerance
+    ipm = solvs.IPM(
+        {
+            "common.feasibility_tol": tol,  # Feasibility tolerance
+        }
+    )
     odePhase.solve(ipm, mode="feasible")
 
     # 5: Get solution and return

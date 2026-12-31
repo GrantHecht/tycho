@@ -7,6 +7,7 @@
 // registered family below is named together with its registration.
 #include "tycho/detail/optimal_control/transcription/mesh_spacing_constraints.h"
 #include <gtest/gtest.h>
+#include <type_traits>
 #include <typeinfo>
 
 using namespace tycho;
@@ -27,6 +28,16 @@ TEST_F(SolverTest, ConstraintInterfaceFromScalar) {
     ConstraintInterface ci(gf);
     EXPECT_EQ(ci.input_rows(), 3);
     EXPECT_EQ(ci.output_rows(), 1);
+}
+
+TEST_F(SolverTest, ConstraintInterfaceFromComposedExpressionStoresExpression) {
+    using ConcreteExpr = std::decay_t<decltype(2.0 * Arguments<3>())>;
+
+    ConstraintInterface ci(2.0 * Arguments<3>());
+
+    EXPECT_EQ(typeid(ci.storage.get()), typeid(ConstraintModel<ConcreteExpr>));
+    EXPECT_EQ(ci.input_rows(), 3);
+    EXPECT_EQ(ci.output_rows(), 3);
 }
 
 TEST_F(SolverTest, ObjectiveInterfaceFromScalar) {
@@ -66,8 +77,8 @@ TEST_F(SolverTest, GenericFunctionStoresItsWrappedFunctionAsAConstraint) {
     GenericFunction<-1, -1> gf(expr);
     ConstraintInterface ci(gf);
 
-    EXPECT_EQ(typeid(ci.storage_.get()), typeid(ConstraintModel<ConcreteExpr>));
-    EXPECT_NE(typeid(ci.storage_.get()), typeid(ConstraintModel<GenericFunction<-1, -1>>));
+    EXPECT_EQ(typeid(ci.storage.get()), typeid(ConstraintModel<ConcreteExpr>));
+    EXPECT_NE(typeid(ci.storage.get()), typeid(ConstraintModel<GenericFunction<-1, -1>>));
     EXPECT_EQ(ci.input_rows(), 3);
     EXPECT_EQ(ci.output_rows(), 3);
 }
@@ -80,8 +91,8 @@ TEST_F(SolverTest, GenericFunctionStoresItsWrappedFunctionAsAnObjective) {
     GenericFunction<-1, 1> gf(expr);
     ObjectiveInterface oi(gf);
 
-    EXPECT_EQ(typeid(oi.storage_.get()), typeid(ObjectiveModel<ConcreteExpr>));
-    EXPECT_NE(typeid(oi.storage_.get()), typeid(ObjectiveModel<GenericFunction<-1, 1>>));
+    EXPECT_EQ(typeid(oi.storage.get()), typeid(ObjectiveModel<ConcreteExpr>));
+    EXPECT_NE(typeid(oi.storage.get()), typeid(ObjectiveModel<GenericFunction<-1, 1>>));
     EXPECT_EQ(oi.input_rows(), 3);
     EXPECT_EQ(oi.output_rows(), 1);
 }
@@ -96,8 +107,8 @@ TEST_F(SolverTest, WrappingAComposedExpressionStoresTheExpressionItself) {
 
     ConstraintInterface ci{GenericFunction<-1, -1>(expr)};
 
-    EXPECT_EQ(typeid(ci.storage_.get()), typeid(ConstraintModel<ConcreteExpr>));
-    EXPECT_NE(typeid(ci.storage_.get()), typeid(ConstraintModel<GenericFunction<-1, -1>>));
+    EXPECT_EQ(typeid(ci.storage.get()), typeid(ConstraintModel<ConcreteExpr>));
+    EXPECT_NE(typeid(ci.storage.get()), typeid(ConstraintModel<GenericFunction<-1, -1>>));
 }
 
 // The same hatch on the objective side: this is the route the phase-integral
@@ -109,8 +120,8 @@ TEST_F(SolverTest, WrappingAComposedExpressionStoresTheExpressionItselfAsAnObjec
 
     ObjectiveInterface oi{GenericFunction<-1, 1>(expr)};
 
-    EXPECT_EQ(typeid(oi.storage_.get()), typeid(ObjectiveModel<ConcreteExpr>));
-    EXPECT_NE(typeid(oi.storage_.get()), typeid(ObjectiveModel<GenericFunction<-1, 1>>));
+    EXPECT_EQ(typeid(oi.storage.get()), typeid(ObjectiveModel<ConcreteExpr>));
+    EXPECT_NE(typeid(oi.storage.get()), typeid(ObjectiveModel<GenericFunction<-1, 1>>));
     EXPECT_EQ(oi.output_rows(), 1);
 }
 
@@ -118,7 +129,7 @@ TEST_F(SolverTest, WrappingAComposedExpressionStoresTheExpressionItselfAsAnObjec
 TEST_F(SolverTest, RegisteredFamilyIsStoredAsItself) {
     ConstraintInterface ci(oc::SingleMeshSpacing(0.5));
 
-    EXPECT_EQ(typeid(ci.storage_.get()), typeid(ConstraintModel<oc::SingleMeshSpacing>));
+    EXPECT_EQ(typeid(ci.storage.get()), typeid(ConstraintModel<oc::SingleMeshSpacing>));
     EXPECT_EQ(ci.input_rows(), 3);
     EXPECT_EQ(ci.output_rows(), 1);
 }

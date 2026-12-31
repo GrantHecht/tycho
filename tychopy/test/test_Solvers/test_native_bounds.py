@@ -1,21 +1,7 @@
-"""Coverage for the native-bounds Settings surface: InteriorPointSolver's
-``fixed_variable_treatment``, ``bound_relax_factor``, and
-``bound_interval_push`` properties (bound onto ``InteriorPointSolver::Settings::
-fixed_variable_treatment_`` / ``bound_relax_factor_`` / ``bound_interval_push_``
-in ``include/tycho/detail/solvers/interior_point_solver.h``, validated through
-``set_fixed_variable_treatment`` / ``set_bound_relax_factor`` /
-``set_bound_interval_push`` in ``src/solvers/interior_point_solver_settings.cpp``), the
-``FixedVariableTreatments`` enum, and the phase-level variable-bound
-declarations (``add_lu_var_bound``/``add_lower_var_bound``/
-``add_upper_var_bound``), which are staged onto the solver's variable-bound
-contract by ``ODEPhaseBase::transcribe_var_bounds`` in
-``src/optimal_control/ode_phase_base.cpp`` rather than becoming inequality
-rows.
-
-Each property round-trips within its documented range and rejects an
-out-of-range value with ``ValueError`` (the validated setter raises
-immediately on assignment, mirroring every other validated Settings field --
-see test_interior_point_solver_globalization_settings.py's ``test_MaxSocRoundTrip`` etc.).
+"""Coverage for the bounds options ``fixed_variable_treatment``,
+``bound_relax_factor`` and ``bound_interval_push`` through the IPM options
+view, and the phase-level variable-bound declarations
+(``add_lu_var_bound``, ``add_lower_var_bound``, ``add_upper_var_bound``).
 """
 
 import numpy as np
@@ -33,98 +19,88 @@ solvs = typy.solvers
 # =============================================================================
 
 
+def _ipm_options():
+    return solvs.IPM({"common.verbosity": "kSilent"}).options
+
+
 def test_fixed_variable_treatment_default_is_make_parameter():
-    opt = solvs.InteriorPointSolver()
-    assert opt.fixed_variable_treatment == solvs.FixedVariableTreatments.MakeParameter
+    assert _ipm_options()["fixed_variable_treatment"] == "kMakeParameter"
 
 
 def test_fixed_variable_treatment_round_trip():
-    opt = solvs.InteriorPointSolver()
-    opt.fixed_variable_treatment = solvs.FixedVariableTreatments.MakeConstraint
-    assert opt.fixed_variable_treatment == solvs.FixedVariableTreatments.MakeConstraint
-    opt.fixed_variable_treatment = solvs.FixedVariableTreatments.RelaxBounds
-    assert opt.fixed_variable_treatment == solvs.FixedVariableTreatments.RelaxBounds
-    opt.fixed_variable_treatment = solvs.FixedVariableTreatments.MakeParameter
-    assert opt.fixed_variable_treatment == solvs.FixedVariableTreatments.MakeParameter
-
-
-def test_fixed_variable_treatment_enum_importable():
-    # The three values named in the brief must exist under solvers and be
-    # distinct.
-    values = {
-        solvs.FixedVariableTreatments.MakeParameter,
-        solvs.FixedVariableTreatments.MakeConstraint,
-        solvs.FixedVariableTreatments.RelaxBounds,
-    }
-    assert len(values) == 3
+    options = _ipm_options()
+    for name in ("kMakeConstraint", "kRelaxBounds", "kMakeParameter"):
+        options["fixed_variable_treatment"] = name
+        assert options["fixed_variable_treatment"] == name
 
 
 def test_fixed_variable_treatment_rejects_raw_int_assignment():
-    opt = solvs.InteriorPointSolver()
+    options = _ipm_options()
     with pytest.raises(TypeError):
-        opt.fixed_variable_treatment = 7
+        options["fixed_variable_treatment"] = 7
+    assert options["fixed_variable_treatment"] == "kMakeParameter"
 
 
-def test_fixed_variable_treatment_invalid_raw_value_rejected():
-    with pytest.raises(ValueError):
-        solvs.FixedVariableTreatments(99)
+def test_fixed_variable_treatment_rejects_unknown_enumerator():
+    options = _ipm_options()
+    with pytest.raises(ValueError, match="fixed_variable_treatment"):
+        options["fixed_variable_treatment"] = "kBogus"
+    assert options["fixed_variable_treatment"] == "kMakeParameter"
 
 
 def test_bound_relax_factor_default():
-    opt = solvs.InteriorPointSolver()
-    assert opt.bound_relax_factor == pytest.approx(1.0e-8)
+    assert _ipm_options()["bound_relax_factor"] == pytest.approx(1.0e-8)
 
 
 def test_bound_relax_factor_round_trip():
-    opt = solvs.InteriorPointSolver()
-    opt.bound_relax_factor = 1.0e-4
-    assert opt.bound_relax_factor == pytest.approx(1.0e-4)
+    options = _ipm_options()
+    options["bound_relax_factor"] = 1.0e-4
+    assert options["bound_relax_factor"] == pytest.approx(1.0e-4)
     # Both ends of the closed range [0, 1e-2] are accepted.
-    opt.bound_relax_factor = 0.0
-    assert opt.bound_relax_factor == 0.0
-    opt.bound_relax_factor = 1.0e-2
-    assert opt.bound_relax_factor == pytest.approx(1.0e-2)
+    options["bound_relax_factor"] = 0.0
+    assert options["bound_relax_factor"] == 0.0
+    options["bound_relax_factor"] = 1.0e-2
+    assert options["bound_relax_factor"] == pytest.approx(1.0e-2)
 
 
 def test_bound_relax_factor_rejects_out_of_range():
-    opt = solvs.InteriorPointSolver()
+    options = _ipm_options()
     with pytest.raises(ValueError, match="bound_relax_factor"):
-        opt.bound_relax_factor = -1.0e-9
+        options["bound_relax_factor"] = -1.0e-9
     # Rejected write must not clobber the prior valid (default) value.
-    assert opt.bound_relax_factor == pytest.approx(1.0e-8)
+    assert options["bound_relax_factor"] == pytest.approx(1.0e-8)
 
     with pytest.raises(ValueError, match="bound_relax_factor"):
-        opt.bound_relax_factor = 2.0e-2
-    assert opt.bound_relax_factor == pytest.approx(1.0e-8)
+        options["bound_relax_factor"] = 2.0e-2
+    assert options["bound_relax_factor"] == pytest.approx(1.0e-8)
 
 
 def test_bound_interval_push_default():
-    opt = solvs.InteriorPointSolver()
-    assert opt.bound_interval_push == pytest.approx(1.0e-2)
+    assert _ipm_options()["bound_interval_push"] == pytest.approx(1.0e-2)
 
 
 def test_bound_interval_push_round_trip():
-    opt = solvs.InteriorPointSolver()
-    opt.bound_interval_push = 0.25
-    assert opt.bound_interval_push == pytest.approx(0.25)
-    opt.bound_interval_push = 1.0e-2
-    assert opt.bound_interval_push == pytest.approx(1.0e-2)
+    options = _ipm_options()
+    options["bound_interval_push"] = 0.25
+    assert options["bound_interval_push"] == pytest.approx(0.25)
+    options["bound_interval_push"] = 1.0e-2
+    assert options["bound_interval_push"] == pytest.approx(1.0e-2)
 
 
 def test_bound_interval_push_rejects_out_of_range():
-    opt = solvs.InteriorPointSolver()
+    options = _ipm_options()
     # The interval is open, so both endpoints (0.0 and 0.5) are rejected too.
     with pytest.raises(ValueError, match="bound_interval_push"):
-        opt.bound_interval_push = 0.0
-    assert opt.bound_interval_push == pytest.approx(1.0e-2)
+        options["bound_interval_push"] = 0.0
+    assert options["bound_interval_push"] == pytest.approx(1.0e-2)
 
     with pytest.raises(ValueError, match="bound_interval_push"):
-        opt.bound_interval_push = 0.5
-    assert opt.bound_interval_push == pytest.approx(1.0e-2)
+        options["bound_interval_push"] = 0.5
+    assert options["bound_interval_push"] == pytest.approx(1.0e-2)
 
     with pytest.raises(ValueError, match="bound_interval_push"):
-        opt.bound_interval_push = -0.1
-    assert opt.bound_interval_push == pytest.approx(1.0e-2)
+        options["bound_interval_push"] = -0.1
+    assert options["bound_interval_push"] == pytest.approx(1.0e-2)
 
 
 # =============================================================================
@@ -211,10 +187,9 @@ def _make_bounded_brachistochrone_phase():
 
 def test_bounded_phase_solves_and_returns_in_bounds_trajectory():
     phase = _make_bounded_brachistochrone_phase()
-    ipm = solvs.IPM()
-    ipm.print_level = 3  # fully silent
+    ipm = solvs.IPM({"common.verbosity": "kSilent"})
     result = phase.solve(ipm)
-    assert result.flag == solvs.ConvergenceFlags.CONVERGED
+    assert result.status == solvs.SolveStatus.kOptimal
 
     traj = np.array(phase.return_traj())
     control = traj[:, 4]  # packed layout is [x, y, v, t, theta]

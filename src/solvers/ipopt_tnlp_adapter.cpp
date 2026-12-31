@@ -24,6 +24,8 @@
 #include <IpRegOptions.hpp>
 #include <IpSolveStatistics.hpp>
 
+#include <hven/core/errors.h>
+
 #include "tycho/detail/solvers/nlp_backend.h"
 
 namespace tycho::solvers {
@@ -89,20 +91,30 @@ std::string application_status_name(Ipopt::ApplicationReturnStatus status) {
     return "Unknown_Status";
 }
 
-/// Normalized outcome name plus the convergence flag the solve dispatch returns.
-std::pair<std::string, ConvergenceFlags> normalize_status(Ipopt::ApplicationReturnStatus status) {
+/// Normalized outcome name plus the solve status the backend reports.
+std::pair<std::string, hven::SolveStatus> normalize_status(Ipopt::ApplicationReturnStatus status) {
     switch (status) {
     case Ipopt::Solve_Succeeded:
     case Ipopt::Feasible_Point_Found:
-        return {"converged", ConvergenceFlags::CONVERGED};
+        return {"converged", hven::SolveStatus::kOptimal};
     case Ipopt::Solved_To_Acceptable_Level:
-        return {"acceptable", ConvergenceFlags::ACCEPTABLE};
+        return {"acceptable", hven::SolveStatus::kAcceptable};
     case Ipopt::Infeasible_Problem_Detected:
-        return {"infeasible", ConvergenceFlags::NOTCONVERGED};
+        return {"infeasible", hven::SolveStatus::kInfeasible};
     case Ipopt::Diverging_Iterates:
-        return {"diverged", ConvergenceFlags::DIVERGING};
+        return {"diverged", hven::SolveStatus::kDiverging};
+    case Ipopt::Maximum_Iterations_Exceeded:
+        return {"failed", hven::SolveStatus::kIterationLimit};
+    case Ipopt::Maximum_CpuTime_Exceeded:
+    case Ipopt::Maximum_WallTime_Exceeded:
+        return {"failed", hven::SolveStatus::kTimeLimit};
+    case Ipopt::User_Requested_Stop:
+        return {"failed", hven::SolveStatus::kInterrupted};
+    case Ipopt::Search_Direction_Becomes_Too_Small:
+    case Ipopt::Restoration_Failed:
+        return {"failed", hven::SolveStatus::kStalled};
     default:
-        return {"failed", ConvergenceFlags::NOTCONVERGED};
+        return {"failed", hven::SolveStatus::kNumericalError};
     }
 }
 
@@ -176,197 +188,14 @@ void apply_user_option(Ipopt::IpoptApplication &app, const std::string &key,
 // TychoTNLP
 // -----------------------------------------------------------------------------
 
-TychoTNLP::TychoTNLP(std::shared_ptr<NonLinearProgram> nlp, Eigen::VectorXd x0, double obj_scale)
-    : nlp_(std::move(nlp)), x0_(std::move(x0)), obj_scale_(obj_scale) {
-
-    if (!nlp_) {
-        throw std::invalid_argument("TychoTNLP: NonLinearProgram pointer must not be null");
-    }
-
-    primal_vars_ = nlp_->primal_vars_;
-    slack_vars_ = nlp_->slack_vars_;
-    equal_cons_ = nlp_->equal_cons_;
-    inequal_cons_ = nlp_->inequal_cons_;
-
-    if (primal_vars_ < 1) {
-        throw std::invalid_argument(fmt::format(
-            "TychoTNLP: NLP has {0} primal variables; at least one is required", primal_vars_));
-    }
-    if (nlp_->is_reduced()) {
-        // A prior InteriorPointSolver solve with fixed_variable_treatment=MakeParameter left this
-        // NLP on its reduced variable space (fixed variables eliminated). This
-        // adapter sizes over the full space and hands fixed variables to Ipopt as
-        // equal bounds, so it cannot consume the reduced layout.
-        throw std::invalid_argument(
-            "TychoTNLP: this NLP was left on its reduced variable space by a prior "
-            "InteriorPointSolver solve with fixed_variable_treatment=MakeParameter. Solve with the "
-            "ipopt backend on a freshly transcribed problem, or re-transcribe before "
-            "switching backends; Ipopt applies its own fixed-variable treatment.");
-    }
-    if (nlp_->kkt_dim_ != primal_vars_ + slack_vars_ + equal_cons_ + inequal_cons_) {
-        throw std::logic_error(
-            fmt::format("TychoTNLP: NLP kkt_dim ({0}) != primal_vars ({1}) + slack_vars ({2}) + "
-                        "equal_cons ({3}) + inequal_cons ({4})",
-                        nlp_->kkt_dim_, primal_vars_, slack_vars_, equal_cons_, inequal_cons_));
-    }
-    if (x0_.size() != primal_vars_) {
-        throw std::invalid_argument(
-            fmt::format("TychoTNLP: starting point has {0} entries, expected {1} (primal_vars)",
-                        x0_.size(), primal_vars_));
-    }
-
-    x_cache_.setZero(primal_vars_);
-    pgx_cache_.setZero(primal_vars_);
-    fxe_cache_.setZero(equal_cons_);
-    fxi_cache_.setZero(inequal_cons_);
-
-    pgx_scratch_.setZero(primal_vars_);
-    agx_scratch_.setZero(primal_vars_);
-    fxe_scratch_.setZero(equal_cons_);
-    fxi_scratch_.setZero(inequal_cons_);
-    le_scratch_.setZero(equal_cons_);
-    li_scratch_.setZero(inequal_cons_);
-
-    // A run that never reaches finalize_solution (an early Ipopt abort) still
-    // hands the caller a well-formed iterate: the point it started from.
-    x_final_ = x0_;
-    eq_lmults_final_.setZero(equal_cons_);
-    iq_lmults_final_.setZero(inequal_cons_);
-
-    // Same matrix preparation the built-in solver performs when it takes
-    // ownership of an NLP: size the KKT matrix, then let the NLP compute its
-    // sparsity pattern and scatter locations into it.
-    kkt_.resize(nlp_->kkt_dim_, nlp_->kkt_dim_);
-    nlp_->analyze_sparsity(kkt_);
-
-    build_slot_maps();
-}
-
-void TychoTNLP::build_slot_maps() {
-    // The assembled KKT matrix stores one triangle: every entry sits at
-    // (min(row, col), max(row, col)) over the [primals | slacks | equalities |
-    // inequalities] index layout. Classifying by that pair splits the stored
-    // entries into the Hessian block (both endpoints primal), the constraint
-    // Jacobian (one primal endpoint, one constraint endpoint), and the solver's
-    // own slack/pivot bookkeeping, which is not part of the NLP Ipopt sees.
-    const int cons_start = primal_vars_ + slack_vars_;
-
-    jac_slots_.clear();
-    hess_slots_.clear();
-    jac_rows_.clear();
-    jac_cols_.clear();
-    hess_rows_.clear();
-    hess_cols_.clear();
-
-    // Every stored KKT entry is classified into at most one of these six
-    // vectors, so nonZeros() is a safe (if loose, since it also bounds the
-    // solver-bookkeeping entries none of these vectors receive) upper bound
-    // that avoids reallocation growth during the walk below.
-    const std::size_t nnz = static_cast<std::size_t>(kkt_.nonZeros());
-    jac_slots_.reserve(nnz);
-    hess_slots_.reserve(nnz);
-    jac_rows_.reserve(nnz);
-    jac_cols_.reserve(nnz);
-    hess_rows_.reserve(nnz);
-    hess_cols_.reserve(nnz);
-
-    const auto *outer = kkt_.outerIndexPtr();
-    const auto *inner = kkt_.innerIndexPtr();
-
-    for (int r = 0; r < kkt_.outerSize(); ++r) {
-        for (int k = outer[r]; k < outer[r + 1]; ++k) {
-            const int c = static_cast<int>(inner[k]);
-            const int lo = std::min(r, c);
-            const int hi = std::max(r, c);
-
-            if (hi < primal_vars_) {
-                // Hessian of the Lagrangian. Ipopt takes the lower triangle
-                // (row >= col), so the larger index is the row.
-                hess_slots_.push_back(k);
-                hess_rows_.push_back(static_cast<Index>(hi));
-                hess_cols_.push_back(static_cast<Index>(lo));
-            } else if (lo < primal_vars_ && hi >= cons_start) {
-                // Constraint Jacobian. Constraint rows run [equalities;
-                // inequalities] immediately after the slack block, which is the
-                // order eval_g reports them in.
-                jac_slots_.push_back(k);
-                jac_rows_.push_back(static_cast<Index>(hi - cons_start));
-                jac_cols_.push_back(static_cast<Index>(lo));
-            }
-            // Everything else is solver bookkeeping (slack Jacobian, slack
-            // Hessian diagonal, constraint-row pivots) and has no counterpart
-            // in the NLP handed to Ipopt.
-        }
-    }
-}
-
-void TychoTNLP::prepare_kkt_assembly() {
-    std::fill_n(kkt_.valuePtr(), kkt_.nonZeros(), 0.0);
-
-    pgx_scratch_.setZero();
-    agx_scratch_.setZero();
-    fxe_scratch_.setZero();
-    fxi_scratch_.setZero();
-
-    // Every KKT assembly also scatters the NLP's solver-supplied coefficients.
-    // Those are zero at rest, but the primal-diagonal block lands on Hessian
-    // slots this adapter gathers from, so the resting state is asserted rather
-    // than assumed.
-    nlp_->set_primal_diags(0.0);
-    nlp_->set_e_pivots(0.0);
-    nlp_->set_i_pivots(0.0);
-}
-
-void TychoTNLP::refresh_point(const Number *x, bool new_x) {
-    Eigen::Map<const Eigen::VectorXd> xv(x, primal_vars_);
-
-    if (point_valid_ && !new_x && (x_cache_.array() == xv.array()).all()) {
-        return;
-    }
-
-    x_cache_ = xv;
-    obj_cache_ = 0.0;
-    pgx_cache_.setZero();
-    fxe_cache_.setZero();
-    fxi_cache_.setZero();
-    point_valid_ = false;
-
-    nlp_->eval_ogc(obj_scale_, x_cache_, obj_cache_, pgx_cache_, fxe_cache_, fxi_cache_);
-
-    point_valid_ = true;
-}
-
-double TychoTNLP::constraint_violation(const Eigen::VectorXd &x) {
-    if (x.size() != primal_vars_) {
-        throw std::invalid_argument(fmt::format(
-            "TychoTNLP::constraint_violation: point has {0} entries, expected {1} (primal_vars)",
-            x.size(), primal_vars_));
-    }
-
-    double val = 0.0;
-    fxe_scratch_.setZero();
-    fxi_scratch_.setZero();
-    nlp_->eval_occ(obj_scale_, x, val, fxe_scratch_, fxi_scratch_);
-
-    double violation = 0.0;
-    if (equal_cons_ > 0) {
-        violation = std::max(violation, fxe_scratch_.cwiseAbs().maxCoeff());
-    }
-    if (inequal_cons_ > 0) {
-        violation = std::max(violation, fxi_scratch_.maxCoeff());
-    }
-    return std::max(violation, 0.0);
-}
-
-bool TychoTNLP::get_nlp_info(Index &n, Index &m, Index &nnz_jac_g, Index &nnz_h_lag,
-                             IndexStyleEnum &index_style) {
+template <class Body> bool TychoTNLP::guarded(Body &&body) noexcept {
     try {
-        n = static_cast<Index>(primal_vars_);
-        m = static_cast<Index>(equal_cons_ + inequal_cons_);
-        nnz_jac_g = static_cast<Index>(jac_slots_.size());
-        nnz_h_lag = static_cast<Index>(hess_slots_.size());
-        index_style = TNLP::C_STYLE;
+        std::forward<Body>(body)();
         return true;
+    } catch (const hven::EvaluationError &e) {
+        ++evaluation_errors_;
+        last_evaluation_error_ = e.what();
+        return false;
     } catch (const std::exception &e) {
         if (latched_error_.empty()) {
             latched_error_ = e.what();
@@ -380,9 +209,104 @@ bool TychoTNLP::get_nlp_info(Index &n, Index &m, Index &nnz_jac_g, Index &nnz_h_
     }
 }
 
+TychoTNLP::TychoTNLP(std::shared_ptr<hven::Nlp> nlp, int equality_rows, Eigen::VectorXd x0)
+    : nlp_(std::move(nlp)), x0_(std::move(x0)) {
+
+    if (!nlp_) {
+        throw std::invalid_argument("TychoTNLP: hven::Nlp pointer must not be null");
+    }
+
+    const hven::NlpDimensions dims = nlp_->dimensions();
+
+    if (equality_rows < 0 || static_cast<hven::Index>(equality_rows) > dims.m) {
+        throw std::invalid_argument(
+            fmt::format("TychoTNLP: equality_rows {0} is outside [0, {1}]", equality_rows, dims.m));
+    }
+    if (x0_.size() != dims.n) {
+        throw std::invalid_argument(fmt::format(
+            "TychoTNLP: starting point has {0} entries, expected {1} (n)", x0_.size(), dims.n));
+    }
+
+    primal_vars_ = static_cast<int>(dims.n);
+    equal_cons_ = equality_rows;
+    inequal_cons_ = static_cast<int>(dims.m) - equality_rows;
+
+    x_lower_.resize(dims.n);
+    x_upper_.resize(dims.n);
+    g_lower_.resize(dims.m);
+    g_upper_.resize(dims.m);
+    nlp_->bounds(x_lower_, x_upper_, g_lower_, g_upper_);
+
+    hven::IndexVec jac_row_buf(dims.jacobian_nonzeros);
+    hven::IndexVec jac_col_buf(dims.jacobian_nonzeros);
+    nlp_->jacobian_structure(jac_row_buf, jac_col_buf);
+    jac_rows_.resize(static_cast<std::size_t>(dims.jacobian_nonzeros));
+    jac_cols_.resize(static_cast<std::size_t>(dims.jacobian_nonzeros));
+    for (hven::Index i = 0; i < dims.jacobian_nonzeros; ++i) {
+        const auto k = static_cast<std::size_t>(i);
+        jac_rows_[k] = static_cast<Index>(jac_row_buf[i]);
+        jac_cols_[k] = static_cast<Index>(jac_col_buf[i]);
+    }
+
+    hven::IndexVec hess_row_buf(dims.hessian_nonzeros);
+    hven::IndexVec hess_col_buf(dims.hessian_nonzeros);
+    nlp_->hessian_structure(hess_row_buf, hess_col_buf);
+    hess_rows_.resize(static_cast<std::size_t>(dims.hessian_nonzeros));
+    hess_cols_.resize(static_cast<std::size_t>(dims.hessian_nonzeros));
+    for (hven::Index i = 0; i < dims.hessian_nonzeros; ++i) {
+        const auto k = static_cast<std::size_t>(i);
+        hess_rows_[k] = static_cast<Index>(hess_row_buf[i]);
+        hess_cols_[k] = static_cast<Index>(hess_col_buf[i]);
+    }
+
+    // A run that never reaches finalize_solution still hands the caller a
+    // well-formed iterate: the point it started from. The multiplier vectors
+    // stay empty until finalize_solution fills them.
+    x_final_ = x0_;
+    obj_final_ = std::numeric_limits<double>::quiet_NaN();
+}
+
+double TychoTNLP::constraint_violation(const Eigen::VectorXd &x) {
+    if (x.size() != primal_vars_) {
+        throw std::invalid_argument(
+            fmt::format("TychoTNLP::constraint_violation: point has {0} entries, expected {1} (n)",
+                        x.size(), primal_vars_));
+    }
+
+    const int rows = equal_cons_ + inequal_cons_;
+    if (rows == 0) {
+        return 0.0;
+    }
+
+    Eigen::VectorXd g(rows);
+    nlp_->eval_g(x, g);
+
+    double violation = 0.0;
+    for (int i = 0; i < rows; ++i) {
+        const double v = g[i];
+        if (!std::isfinite(v)) {
+            return std::numeric_limits<double>::quiet_NaN();
+        }
+        violation = std::max(violation, g_lower_[i] - v);
+        violation = std::max(violation, v - g_upper_[i]);
+    }
+    return std::max(violation, 0.0);
+}
+
+bool TychoTNLP::get_nlp_info(Index &n, Index &m, Index &nnz_jac_g, Index &nnz_h_lag,
+                             IndexStyleEnum &index_style) {
+    return guarded([&] {
+        n = static_cast<Index>(primal_vars_);
+        m = static_cast<Index>(equal_cons_ + inequal_cons_);
+        nnz_jac_g = static_cast<Index>(jac_rows_.size());
+        nnz_h_lag = static_cast<Index>(hess_rows_.size());
+        index_style = TNLP::C_STYLE;
+    });
+}
+
 bool TychoTNLP::get_bounds_info(Index n, Number *x_l, Number *x_u, Index m, Number *g_l,
                                 Number *g_u) {
-    try {
+    return guarded([&] {
         if (n != static_cast<Index>(primal_vars_) ||
             m != static_cast<Index>(equal_cons_ + inequal_cons_)) {
             throw std::logic_error(
@@ -390,43 +314,20 @@ bool TychoTNLP::get_bounds_info(Index n, Number *x_l, Number *x_u, Index m, Numb
                             primal_vars_, equal_cons_ + inequal_cons_));
         }
 
-        // Forward the NLP's dense variable bounds, clamped to the magnitude
-        // Ipopt treats as infinite. nlp_->x_lower_/x_upper_ are materialized
-        // by make_nlp from whatever the transcription layer staged via
-        // set_variable_bound; where nothing was staged for a variable, both
-        // vectors carry +-inf and this loop reproduces the previous
-        // unconditionally-unbounded behavior.
         for (Index i = 0; i < n; ++i) {
-            x_l[i] = std::max(nlp_->x_lower_[i], -kIpoptInfinity);
-            x_u[i] = std::min(nlp_->x_upper_[i], kIpoptInfinity);
+            x_l[i] = std::max(x_lower_[i], -kIpoptInfinity);
+            x_u[i] = std::min(x_upper_[i], kIpoptInfinity);
         }
-
-        // Equalities h(x) = 0 first, then inequalities g(x) <= 0.
-        for (int i = 0; i < equal_cons_; ++i) {
-            g_l[i] = 0.0;
-            g_u[i] = 0.0;
+        for (Index i = 0; i < m; ++i) {
+            g_l[i] = std::max(g_lower_[i], -kIpoptInfinity);
+            g_u[i] = std::min(g_upper_[i], kIpoptInfinity);
         }
-        for (int i = 0; i < inequal_cons_; ++i) {
-            g_l[equal_cons_ + i] = -kIpoptInfinity;
-            g_u[equal_cons_ + i] = 0.0;
-        }
-        return true;
-    } catch (const std::exception &e) {
-        if (latched_error_.empty()) {
-            latched_error_ = e.what();
-        }
-        return false;
-    } catch (...) {
-        if (latched_error_.empty()) {
-            latched_error_ = kUnknownCallbackError;
-        }
-        return false;
-    }
+    });
 }
 
 bool TychoTNLP::get_starting_point(Index n, bool init_x, Number *x, bool init_z, Number *z_L,
                                    Number *z_U, Index m, bool init_lambda, Number *lambda) {
-    try {
+    return guarded([&] {
         if (n != static_cast<Index>(primal_vars_) ||
             m != static_cast<Index>(equal_cons_ + inequal_cons_)) {
             throw std::logic_error(
@@ -446,134 +347,77 @@ bool TychoTNLP::get_starting_point(Index n, bool init_x, Number *x, bool init_z,
         if (init_lambda) {
             std::fill_n(lambda, equal_cons_ + inequal_cons_, 0.0);
         }
-        return true;
-    } catch (const std::exception &e) {
-        if (latched_error_.empty()) {
-            latched_error_ = e.what();
-        }
-        return false;
-    } catch (...) {
-        if (latched_error_.empty()) {
-            latched_error_ = kUnknownCallbackError;
-        }
-        return false;
-    }
+    });
 }
 
 bool TychoTNLP::eval_f(Index n, const Number *x, bool new_x, Number &obj_value) {
-    try {
+    (void)new_x;
+    return guarded([&] {
         if (n != static_cast<Index>(primal_vars_)) {
             throw std::logic_error(
                 fmt::format("eval_f called with n={0}, expected {1}", n, primal_vars_));
         }
-        refresh_point(x, new_x);
-        obj_value = obj_cache_;
-        return true;
-    } catch (const std::exception &e) {
-        if (latched_error_.empty()) {
-            latched_error_ = e.what();
-        }
-        return false;
-    } catch (...) {
-        if (latched_error_.empty()) {
-            latched_error_ = kUnknownCallbackError;
-        }
-        return false;
-    }
+        Eigen::Map<const Eigen::VectorXd> xv(x, primal_vars_);
+        obj_value = nlp_->eval_f(xv);
+    });
 }
 
 bool TychoTNLP::eval_grad_f(Index n, const Number *x, bool new_x, Number *grad_f) {
-    try {
+    (void)new_x;
+    return guarded([&] {
         if (n != static_cast<Index>(primal_vars_)) {
             throw std::logic_error(
                 fmt::format("eval_grad_f called with n={0}, expected {1}", n, primal_vars_));
         }
-        refresh_point(x, new_x);
-        Eigen::Map<Eigen::VectorXd>(grad_f, primal_vars_) = pgx_cache_;
-        return true;
-    } catch (const std::exception &e) {
-        if (latched_error_.empty()) {
-            latched_error_ = e.what();
-        }
-        return false;
-    } catch (...) {
-        if (latched_error_.empty()) {
-            latched_error_ = kUnknownCallbackError;
-        }
-        return false;
-    }
+        Eigen::Map<const Eigen::VectorXd> xv(x, primal_vars_);
+        Eigen::Map<Eigen::VectorXd> out(grad_f, primal_vars_);
+        nlp_->eval_grad_f(xv, out);
+    });
 }
 
 bool TychoTNLP::eval_g(Index n, const Number *x, bool new_x, Index m, Number *g) {
-    try {
+    (void)new_x;
+    return guarded([&] {
         if (n != static_cast<Index>(primal_vars_) ||
             m != static_cast<Index>(equal_cons_ + inequal_cons_)) {
             throw std::logic_error(fmt::format("eval_g called with n={0}, m={1}; expected n={2}, "
                                                "m={3}",
                                                n, m, primal_vars_, equal_cons_ + inequal_cons_));
         }
-        refresh_point(x, new_x);
-        if (equal_cons_ > 0) {
-            Eigen::Map<Eigen::VectorXd>(g, equal_cons_) = fxe_cache_;
+        if (m > 0) {
+            Eigen::Map<const Eigen::VectorXd> xv(x, primal_vars_);
+            Eigen::Map<Eigen::VectorXd> out(g, static_cast<Eigen::Index>(m));
+            nlp_->eval_g(xv, out);
         }
-        if (inequal_cons_ > 0) {
-            Eigen::Map<Eigen::VectorXd>(g + equal_cons_, inequal_cons_) = fxi_cache_;
-        }
-        return true;
-    } catch (const std::exception &e) {
-        if (latched_error_.empty()) {
-            latched_error_ = e.what();
-        }
-        return false;
-    } catch (...) {
-        if (latched_error_.empty()) {
-            latched_error_ = kUnknownCallbackError;
-        }
-        return false;
-    }
+    });
 }
 
 bool TychoTNLP::eval_jac_g(Index n, const Number *x, bool new_x, Index m, Index nele_jac,
                            Index *iRow, Index *jCol, Number *values) {
     (void)new_x;
-    try {
+    return guarded([&] {
         if (n != static_cast<Index>(primal_vars_) ||
             m != static_cast<Index>(equal_cons_ + inequal_cons_) ||
-            nele_jac != static_cast<Index>(jac_slots_.size())) {
+            nele_jac != static_cast<Index>(jac_rows_.size())) {
             throw std::logic_error(fmt::format(
                 "eval_jac_g called with n={0}, m={1}, nele_jac={2}; expected n={3}, "
                 "m={4}, nele_jac={5}",
-                n, m, nele_jac, primal_vars_, equal_cons_ + inequal_cons_, jac_slots_.size()));
+                n, m, nele_jac, primal_vars_, equal_cons_ + inequal_cons_, jac_rows_.size()));
         }
 
         if (values == nullptr) {
-            std::copy(jac_rows_.begin(), jac_rows_.end(), iRow);
-            std::copy(jac_cols_.begin(), jac_cols_.end(), jCol);
-            return true;
+            if (!jac_rows_.empty()) {
+                std::copy(jac_rows_.begin(), jac_rows_.end(), iRow);
+                std::copy(jac_cols_.begin(), jac_cols_.end(), jCol);
+            }
+            return;
         }
-
-        Eigen::Map<const Eigen::VectorXd> xv(x, primal_vars_);
-        prepare_kkt_assembly();
-        double val = 0.0;
-        nlp_->eval_soe(obj_scale_, xv, le_scratch_, li_scratch_, val, pgx_scratch_, agx_scratch_,
-                       fxe_scratch_, fxi_scratch_, kkt_);
-
-        const double *kkt_values = kkt_.valuePtr();
-        for (std::size_t i = 0; i < jac_slots_.size(); ++i) {
-            values[i] = kkt_values[jac_slots_[i]];
+        if (!jac_rows_.empty()) {
+            Eigen::Map<const Eigen::VectorXd> xv(x, primal_vars_);
+            Eigen::Map<Eigen::VectorXd> out(values, static_cast<Eigen::Index>(jac_rows_.size()));
+            nlp_->eval_jacobian(xv, out);
         }
-        return true;
-    } catch (const std::exception &e) {
-        if (latched_error_.empty()) {
-            latched_error_ = e.what();
-        }
-        return false;
-    } catch (...) {
-        if (latched_error_.empty()) {
-            latched_error_ = kUnknownCallbackError;
-        }
-        return false;
-    }
+    });
 }
 
 bool TychoTNLP::eval_h(Index n, const Number *x, bool new_x, Number obj_factor, Index m,
@@ -581,55 +425,36 @@ bool TychoTNLP::eval_h(Index n, const Number *x, bool new_x, Number obj_factor, 
                        Index *jCol, Number *values) {
     (void)new_x;
     (void)new_lambda;
-    try {
+    return guarded([&] {
         if (n != static_cast<Index>(primal_vars_) ||
             m != static_cast<Index>(equal_cons_ + inequal_cons_) ||
-            nele_hess != static_cast<Index>(hess_slots_.size())) {
+            nele_hess != static_cast<Index>(hess_rows_.size())) {
             throw std::logic_error(fmt::format(
                 "eval_h called with n={0}, m={1}, nele_hess={2}; expected n={3}, "
                 "m={4}, nele_hess={5}",
-                n, m, nele_hess, primal_vars_, equal_cons_ + inequal_cons_, hess_slots_.size()));
+                n, m, nele_hess, primal_vars_, equal_cons_ + inequal_cons_, hess_rows_.size()));
         }
 
         if (values == nullptr) {
-            std::copy(hess_rows_.begin(), hess_rows_.end(), iRow);
-            std::copy(hess_cols_.begin(), hess_cols_.end(), jCol);
-            return true;
+            if (!hess_rows_.empty()) {
+                std::copy(hess_rows_.begin(), hess_rows_.end(), iRow);
+                std::copy(hess_cols_.begin(), hess_cols_.end(), jCol);
+            }
+            return;
         }
-
-        // Multiplier convention: Ipopt's Lagrangian is
-        // obj_factor*f + sum_i lambda_i*g_i, and the NLP's KKT Hessian block is
-        // ObjScale*grad^2 f + sum_i L_i*grad^2 c_i with the same sign on the
-        // multipliers, so lambda maps onto (LE, LI) unchanged.
-        if (equal_cons_ > 0) {
-            le_scratch_ = Eigen::Map<const Eigen::VectorXd>(lambda, equal_cons_);
+        if (!hess_rows_.empty()) {
+            Eigen::Map<const Eigen::VectorXd> xv(x, primal_vars_);
+            Eigen::Map<Eigen::VectorXd> out(values, static_cast<Eigen::Index>(hess_rows_.size()));
+            const int rows = equal_cons_ + inequal_cons_;
+            if (rows > 0) {
+                Eigen::Map<const Eigen::VectorXd> lambdav(lambda, rows);
+                nlp_->eval_hessian(xv, obj_factor, lambdav, out);
+            } else {
+                const Eigen::VectorXd lambdav;
+                nlp_->eval_hessian(xv, obj_factor, lambdav, out);
+            }
         }
-        if (inequal_cons_ > 0) {
-            li_scratch_ = Eigen::Map<const Eigen::VectorXd>(lambda + equal_cons_, inequal_cons_);
-        }
-
-        Eigen::Map<const Eigen::VectorXd> xv(x, primal_vars_);
-        prepare_kkt_assembly();
-        double val = 0.0;
-        nlp_->eval_kkt(obj_factor * obj_scale_, xv, le_scratch_, li_scratch_, val, pgx_scratch_,
-                       agx_scratch_, fxe_scratch_, fxi_scratch_, kkt_);
-
-        const double *kkt_values = kkt_.valuePtr();
-        for (std::size_t i = 0; i < hess_slots_.size(); ++i) {
-            values[i] = kkt_values[hess_slots_[i]];
-        }
-        return true;
-    } catch (const std::exception &e) {
-        if (latched_error_.empty()) {
-            latched_error_ = e.what();
-        }
-        return false;
-    } catch (...) {
-        if (latched_error_.empty()) {
-            latched_error_ = kUnknownCallbackError;
-        }
-        return false;
-    }
+    });
 }
 
 void TychoTNLP::finalize_solution(Ipopt::SolverReturn status, Index n, const Number *x,
@@ -644,11 +469,8 @@ void TychoTNLP::finalize_solution(Ipopt::SolverReturn status, Index n, const Num
     (void)ip_data;
     (void)ip_cq;
 
-    // finalize_solution returns void, so an evaluation error latches into
-    // latched_error_ the same as the bool-returning callbacks rather than
-    // unwinding through Ipopt's C++ stack; a bad_alloc from the Eigen::Map
-    // assignments below must not cross the Ipopt ABI either.
-    try {
+    finalize_called_ = true;
+    (void)guarded([&] {
         if (x != nullptr && n == static_cast<Index>(primal_vars_)) {
             x_final_ = Eigen::Map<const Eigen::VectorXd>(x, primal_vars_);
         } else if (x != nullptr) {
@@ -656,7 +478,8 @@ void TychoTNLP::finalize_solution(Ipopt::SolverReturn status, Index n, const Num
                 fmt::format("finalize_solution called with n={0}, expected {1}", n, primal_vars_));
         }
         if (lambda != nullptr && m == static_cast<Index>(equal_cons_ + inequal_cons_)) {
-            // Same sign mapping as eval_h: no negation between the two conventions.
+            multipliers_received_ = true;
+            // Same sign mapping as eval_h: no negation between the conventions.
             if (equal_cons_ > 0) {
                 eq_lmults_final_ = Eigen::Map<const Eigen::VectorXd>(lambda, equal_cons_);
             }
@@ -669,15 +492,7 @@ void TychoTNLP::finalize_solution(Ipopt::SolverReturn status, Index n, const Num
                                                m, equal_cons_ + inequal_cons_));
         }
         obj_final_ = obj_value;
-    } catch (const std::exception &e) {
-        if (latched_error_.empty()) {
-            latched_error_ = e.what();
-        }
-    } catch (...) {
-        if (latched_error_.empty()) {
-            latched_error_ = kUnknownCallbackError;
-        }
-    }
+    });
 }
 
 // -----------------------------------------------------------------------------
@@ -688,15 +503,16 @@ namespace ipopt_backend {
 
 bool available() { return true; }
 
-IpoptSolveOutput solve(const std::shared_ptr<NonLinearProgram> &nlp, const Eigen::VectorXd &x0,
+IpoptSolveOutput solve(const std::shared_ptr<hven::Nlp> &nlp, int equality_rows,
+                       const Eigen::VectorXd &x0,
                        const std::map<std::string, std::string> &ipopt_options,
-                       const InteriorPointSolver::Settings &tolerance_baseline) {
+                       const hven::IpmOptions &tolerance_baseline) {
     if (!nlp) {
         throw std::runtime_error(
             "no transcribed NLP; transcribe before dispatching a solve to the ipopt backend");
     }
 
-    Ipopt::SmartPtr<TychoTNLP> adapter = new TychoTNLP(nlp, x0, tolerance_baseline.obj_scale_);
+    Ipopt::SmartPtr<TychoTNLP> adapter = new TychoTNLP(nlp, equality_rows, x0);
 
     Ipopt::SmartPtr<Ipopt::IpoptApplication> app = IpoptApplicationFactory();
     Ipopt::SmartPtr<Ipopt::OptionsList> options = app->Options();
@@ -717,13 +533,19 @@ IpoptSolveOutput solve(const std::shared_ptr<NonLinearProgram> &nlp, const Eigen
         }
     };
 
-    set_baseline_numeric("tol", tolerance_baseline.kkt_tol_);
-    set_baseline_numeric("constr_viol_tol",
-                         std::max(tolerance_baseline.econ_tol_, tolerance_baseline.icon_tol_));
-    set_baseline_numeric("acceptable_tol", tolerance_baseline.acc_kkt_tol_);
-    set_baseline_numeric("acceptable_constr_viol_tol", std::max(tolerance_baseline.acc_econ_tol_,
-                                                                tolerance_baseline.acc_icon_tol_));
-    set_baseline_integer("max_iter", tolerance_baseline.max_iters_);
+    const long long raw_max_iter = static_cast<long long>(tolerance_baseline.common.max_iterations);
+    const int max_iter = static_cast<int>(
+        std::clamp<long long>(raw_max_iter, static_cast<long long>(std::numeric_limits<int>::min()),
+                              static_cast<long long>(std::numeric_limits<int>::max())));
+
+    set_baseline_numeric("tol", tolerance_baseline.common.optimality_tol);
+    set_baseline_numeric("constr_viol_tol", tolerance_baseline.common.feasibility_tol);
+    set_baseline_numeric("acceptable_tol",
+                         tolerance_baseline.termination.acceptable_stationarity_tol);
+    set_baseline_numeric("acceptable_constr_viol_tol",
+                         std::max(tolerance_baseline.termination.acceptable_equality_tol,
+                                  tolerance_baseline.termination.acceptable_inequality_tol));
+    set_baseline_integer("max_iter", max_iter);
     set_baseline_integer("print_level", 0);
     // Banner suppression is an advanced Ipopt option; a build that does not
     // register it simply prints its banner.
@@ -752,15 +574,30 @@ IpoptSolveOutput solve(const std::shared_ptr<NonLinearProgram> &nlp, const Eigen
             fmt::format("Ipopt run aborted by evaluation error: {0}", adapter->latched_error()));
     }
 
-    const auto [normalized, flag] = normalize_status(status);
+    const auto [normalized, solve_status] = normalize_status(status);
+    const bool finalized = adapter->finalize_called();
 
     IpoptRunInfo info;
     info.ran_ = true;
     info.status_ = application_status_name(status);
     info.normalized_ = normalized;
-    info.converge_flag_ = flag;
-    info.objective_ = adapter->final_objective();
+    info.solve_status_ = solve_status;
+    if (!finalized) {
+        info.status_ += " (Ipopt delivered no solution)";
+        info.normalized_ = "failed";
+        info.solve_status_ = hven::SolveStatus::kNumericalError;
+    }
+    // Ipopt reports objective 0 and zero multipliers after an invalid number.
+    info.objective_ = status == Ipopt::Invalid_Number_Detected
+                          ? std::numeric_limits<double>::quiet_NaN()
+                          : adapter->final_objective();
     info.wall_time_s_ = wall_time;
+    info.multipliers_are_prices_ =
+        finalized && adapter->multipliers_received() &&
+        status != Ipopt::Infeasible_Problem_Detected && status != Ipopt::Restoration_Failed &&
+        status != Ipopt::Invalid_Number_Detected;
+    info.evaluation_errors_ = adapter->evaluation_errors();
+    info.last_evaluation_error_ = adapter->last_evaluation_error();
 
     Ipopt::SmartPtr<Ipopt::SolveStatistics> stats = app->Statistics();
     if (Ipopt::IsValid(stats)) {
@@ -769,20 +606,26 @@ IpoptSolveOutput solve(const std::shared_ptr<NonLinearProgram> &nlp, const Eigen
         Ipopt::Number constr_viol = 0.0;
         Ipopt::Number varbounds_viol = 0.0;
         Ipopt::Number complementarity = 0.0;
-        Ipopt::Number kkt_error = 0.0;
-        stats->Infeasibilities(dual_inf, constr_viol, varbounds_viol, complementarity, kkt_error);
+        Ipopt::Number kkt = 0.0;
+        stats->Infeasibilities(dual_inf, constr_viol, varbounds_viol, complementarity, kkt);
         info.constraint_violation_ = constr_viol;
     } else {
         // An early abort leaves no statistics object; the iteration count keeps
         // its sentinel and the violation is measured directly at the iterate.
-        info.constraint_violation_ = adapter->constraint_violation(adapter->solution());
+        try {
+            info.constraint_violation_ = adapter->constraint_violation(adapter->solution());
+        } catch (const hven::EvaluationError &) {
+            info.constraint_violation_ = std::numeric_limits<double>::quiet_NaN();
+        }
     }
 
     IpoptSolveOutput out;
     out.variables_ = adapter->solution();
-    out.eq_lmults_ = adapter->eq_lmults();
-    out.iq_lmults_ = adapter->iq_lmults();
-    out.flag_ = flag;
+    if (finalized) {
+        out.eq_lmults_ = adapter->eq_lmults();
+        out.iq_lmults_ = adapter->iq_lmults();
+    }
+    out.status_ = info.solve_status_;
     out.info_ = info;
     return out;
 }

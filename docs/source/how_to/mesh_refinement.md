@@ -34,20 +34,21 @@ phase.set_mesh_tol(1.0e-7)
 # Keep the equality-constraint tolerance at least as tight as the mesh
 # tolerance; otherwise the engine can satisfy its optimality conditions
 # before the mesh-error criterion is met.
-ipm = slv.IPM(eq_con_tol=1.0e-8)
+ipm = slv.IPM({"common.feasibility_tol": 1.0e-8})
 ```
 :::
 :::{tab-item} C++
 ```cpp
 using namespace tycho;
 using namespace tycho::oc;
+using namespace tycho::solvers;
 
 phase.set_adaptive_mesh(true);
 phase.set_mesh_tol(1.0e-7);
 
 // Keep the equality-constraint tolerance at least as tight as the mesh tolerance.
-InteriorPointSolver ipm;
-ipm.set_econ_tol(1.0e-8);
+IpmSolver ipm;
+ipm.options().common.feasibility_tol = 1.0e-8;
 ```
 :::
 ::::
@@ -55,9 +56,18 @@ ipm.set_econ_tol(1.0e-8);
 With adaptive mesh enabled, `phase.solve(ipm)` (or `phase.solve(ipm,
 presolve=True)` when your initial guess is poor) runs the refinement loop
 automatically: it solves, estimates the error, refines the mesh, and repeats
-up to `set_max_mesh_iters` times or until the tolerance is met. The boolean
-state is also exposed as the read/write attribute `phase.adaptive_mesh`, and
-the tolerance as `phase.mesh_tol`.
+up to `set_max_mesh_iters` times or until the tolerance is met, a main stage
+reaches its time limit, or the stage status reaches `mesh_abort_status`. The
+boolean state is also exposed as the read/write attribute `phase.adaptive_mesh`,
+and the tolerance as `phase.mesh_tol`.
+
+If the mesh check cannot use the trajectory, refinement stops and the solve
+returns the last main stage's status rather than raising; the reason is in that
+stage's `engine_notes["mesh_check"]` and `mesh_converged` is left false. After a
+stage that solved (`kOptimal` or `kAcceptable`), only an `hven::EvaluationError`
+from the check is handled this way; after any other stage status, any
+`std::logic_error` or `std::runtime_error` from the check, mesh update, or
+re-transcription is.
 
 If you want to drive the loop by hand instead, call
 `phase.refine_traj_auto()` to perform a single estimate-and-redistribute step

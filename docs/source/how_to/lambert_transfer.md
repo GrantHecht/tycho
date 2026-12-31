@@ -213,12 +213,20 @@ The scalar overloads raise `RuntimeError` if Izzo's iteration does not
 converge within 20 iterations.  This can happen when the problem is
 ill-conditioned — for example, when `R1` and `R2` are nearly collinear (the
 transfer angle is very close to 0° or 180°), or when `dt` is shorter than the
-minimum possible flight time for the requested geometry.  In those cases adjust
+minimum possible flight time for the requested number of revolutions
+(`Nrevs ≥ 1`).  In those cases adjust
 the geometry or time of flight.
 
-The vectorized batch overload (`lambert_izzo` with matrix arguments) does
-**not** raise on non-convergence; instead it returns a per-problem integer exit
-code (0 = converged, 1 = not converged) that you should inspect.
+The vectorized batch overload
+`lambert_izzo(R1s, R2s, dts, mu, longways, V1s, V2s, axis, vectorize)` writes
+the velocity results into the pre-allocated matrices `V1s` and `V2s` in place.
+All arguments are positional.  For `N` problems the four matrices have the shape
+`(3, N)` with `axis=0` and `(N, 3)` with `axis=1`; `V1s` and `V2s` must be
+`float64` arrays in C order, as `np.zeros` makes them, and `longways` is a list
+of `bool`.  The call returns an array of integer exit codes, one per problem: 0
+means converged; 1 means the iteration did not converge within 20 iterations or
+a collinear geometry produced a non-finite result.  It does **not** raise on
+those failures, so inspect the exit codes.
 
 ## See also
 

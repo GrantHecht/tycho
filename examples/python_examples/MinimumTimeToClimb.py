@@ -211,10 +211,13 @@ if __name__ == "__main__":
     phase.add_boundary_value("Last", ["h", "v", "fpa"], [htf, vtf, fpatf])
     phase.add_delta_time_objective(1.0)
 
-    ipm = solvs.IPM()
-    ipm.print_level = 1
+    ipm = solvs.IPM(
+        {
+            "common.verbosity": "kSummary",
+            "common.threads": 8,
+        }
+    )
     phase.set_num_partitions(8)
-    ipm.qp_threads = 8
 
     ## All error estimates and tolerances are in reference to the scaled ODE system
     phase.set_adaptive_mesh(True)

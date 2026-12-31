@@ -25,6 +25,19 @@ TEST_F(CwiseProductFDTest, VFTimesEigenVectorJacobianMatchesFD) {
     verify_jacobian_fd(gf, x, 1e-6);
 }
 
+TEST_F(CwiseProductFDTest, SizeMismatchMessageReportsSizes) {
+    auto a = Arguments<2>();
+    auto b = Arguments<3>();
+    try {
+        CwiseFunctionProduct<decltype(a), decltype(b)> prod(a, b);
+        FAIL() << "Expected std::invalid_argument";
+    } catch (const std::invalid_argument &e) {
+        const std::string msg = e.what();
+        EXPECT_NE(msg.find("Output Size of Func1 ( 2 )"), std::string::npos) << msg;
+        EXPECT_NE(msg.find("Output Size of Func2 ( 3 )"), std::string::npos) << msg;
+    }
+}
+
 TEST_F(CwiseProductFDTest, EigenVectorTimesVFJacobianMatchesFD) {
     auto args = Arguments<4>();
     Eigen::VectorXd v(4);

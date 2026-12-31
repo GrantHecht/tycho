@@ -18,7 +18,7 @@ It uses a custom implementation of vector math formalisms to enable rapid
 implementation of dynamical systems and automatic differentiation. The phase object 
 is the core of the optimal control functionality, and by linking multiple phases 
 together, the user can construct scenarios of arbitrary complexity. A high performance 
-interior-point optimizer (hven's InteriorPointSolver) is included with the library, which enables quick 
+interior-point optimizer (from the hven solver library) is included with the library, which enables quick 
 turnaround from concept to solution.
 
 ## Origin
@@ -35,7 +35,7 @@ Original ASSET development was funded by NASA under Grant No. 80NSSC19K1643.
 
 Tycho is a C++20 / Python library built with CMake and nanobind. The build
 produces a native extension module (`_tychopy`) and installs it alongside the
-pure-Python `tychopy` package into your active Python environment.
+pure-Python `tychopy` package where your active Python finds it.
 
 Full, per-platform install and build instructions (macOS, Linux/WSL2, Windows),
 prerequisites, CMake options, and build verification live in the documentation:

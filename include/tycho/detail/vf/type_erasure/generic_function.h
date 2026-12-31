@@ -28,6 +28,7 @@
 
 #include <fmt/format.h>
 #include <stdexcept>
+#include <string>
 
 namespace tycho::vf {
 

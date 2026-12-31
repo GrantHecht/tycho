@@ -108,9 +108,11 @@ the piecewise linear interpolant hugs the straight chords between them.
 ```
 
 :::{tip}
-Outside the sample grid, `InterpTable1D` **extrapolates** along the boundary
-polynomial. That is convenient near the edges but grows without bound far from the
-data — if you need bounded behavior outside the domain, see Chebyshev tables below.
+Outside the sample grid, `InterpTable1D` raises an error: a direct query raises
+`ValueError`, a VectorFunction made from the table raises `RuntimeError`. In a
+solve the start point must lie inside the grid; at a trial point outside it the
+engine tries a shorter step. If you need values outside the domain, use a
+Chebyshev table below, which clamps to the nearest endpoint.
 :::
 
 ## Multi-dimensional tables: `InterpTable2D` / `3D` / `4D`
@@ -146,7 +148,8 @@ high fidelity.
 Like the 1-D table, a 2-D table composes into a VectorFunction when called on
 arguments, e.g. `field(a[0], a[1])`. `InterpTable3D` and `InterpTable4D` extend the
 same pattern to three and four input axes with value arrays shaped
-`(Nz, Ny, Nx)` and `(Nw, Nz, Ny, Nx)` respectively.
+`(Nx, Ny, Nz)` and `(Nx, Ny, Nz, Nw)` respectively, in NumPy `meshgrid` `ij`
+order.
 
 ## Chebyshev tables: `ChebTable` (global spectral)
 
@@ -179,8 +182,9 @@ True
 (16, 1)
 ```
 
-`cheb_adaptive` doubles the order until the trailing spectral coefficients fall
-below `rtol` (default `1e-12`), so you do not have to guess the order. This is the
+`cheb_adaptive` doubles the order until the trailing-coefficient norm falls
+below `rtol` times the function scale (default `rtol=1e-12`), so you do not
+have to guess the order. This is the
 Runge-free payoff: on the classic Runge function $1/(1+25x^2)$ — where equally
 spaced polynomial interpolation diverges at the edges — the adaptive Chebyshev fit
 converges:
@@ -239,9 +243,9 @@ noise floor in just a handful of additional nodes (spectral convergence).
 
 ### Clamping and composition
 
-Unlike `InterpTable1D`, a `ChebTable` **clamps** out-of-domain queries to the
-nearest endpoint rather than extrapolating — querying past `ub` returns the value
-at `ub`:
+Unlike `InterpTable1D`, a `ChebTable` accepts out-of-domain queries. It **clamps**
+them to the nearest endpoint and does not extrapolate — querying past `ub` returns
+the value at `ub`:
 
 ```{doctest}
 >>> bool(float(rt.eval(2.0)[0]) == float(rt.eval(1.0)[0]))
@@ -268,9 +272,10 @@ call it on an argument, or use `.vf()`:
 ```
 
 :::{note}
-The `nthreads` argument on the constructors and `from_values` parallelizes the
-**fit/construction** step only (default `1`; `0` selects an automatic count). It
-has no effect on later evaluation, which is always serial per call.
+The `nthreads` argument on the construction helpers and `from_values`
+parallelizes the **fit/construction** step only (default `1`; `0` uses all
+available cores). It has no effect on later evaluation, which is always serial
+per call.
 :::
 
 ### N-D tensor-product Chebyshev tables
@@ -372,7 +377,7 @@ the {py:class}`~tychopy.optimal_control.LGLInterpTable` and
 | **Locality** | Local — a sample affects only nearby region | Global — every node affects every point | Piecewise on collocation segments |
 | **Best data** | General / noisy / non-smooth, any sampling | Smooth, analytic functions on a fixed domain | A solved phase's state/control history |
 | **Accuracy on smooth data** | Algebraic (cubic ≈ O(h⁴)) | Spectral (super-algebraic), Runge-free | Order of the LGL scheme used |
-| **Outside the domain** | Extrapolates (unbounded) | **Clamps** to the endpoint | Defined on the trajectory's time span |
+| **Outside the domain** | Raises an error (query must lie in the grid) | **Clamps** to the endpoint | Defined on the trajectory's time span |
 | **Derivatives** | Analytic from the piecewise polynomial | Exact analytic from the spectral fit | Analytic from the LGL polynomial |
 | **Sampling required** | Arbitrary grid you provide | Chebyshev nodes (helpers sample for you) | Collocation nodes from the solve |
 | **Typical use** | Aero/gravity lookup tables, mission data | Smooth coefficient or basis functions | Re-using a solved trajectory as a VF |

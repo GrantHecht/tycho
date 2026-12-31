@@ -22,7 +22,7 @@
 # Prerequisites the caller must set before invoking (all read from caller
 # scope; the macro sets none of them itself):
 #
-#   TYCHO_FP_MODE   STRICT | SAFER_FAST | FAST. Selects FP_FLAGS. An unset or
+#   TYCHO_FP_MODE   STRICT | SAFER_FAST. Selects FP_FLAGS. An unset or
 #                   unrecognized value silently yields no FP flags, so callers
 #                   should validate it first (the root listfile does).
 #   _TYCHO_WINDOWS_CLANG_NO_FINITE_MATH_ONLY_FLAG
@@ -185,12 +185,6 @@ elseif(TYCHO_FP_MODE STREQUAL "SAFER_FAST")
     else()
         list(APPEND FP_FLAGS "-ffast-math")
         list(APPEND FP_FLAGS "-fno-finite-math-only")
-    endif()
-elseif(TYCHO_FP_MODE STREQUAL "FAST")
-    if(WIN32)
-        list(APPEND FP_FLAGS "/fp:fast")
-    else()
-        list(APPEND FP_FLAGS "-ffast-math")
     endif()
 endif()
 

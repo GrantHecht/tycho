@@ -105,18 +105,15 @@ int main() {
     phase.add_value_objective(PhaseRegionFlags::Back, "m", -1.0);
 
     phase.set_num_partitions(8);
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_qp_threads(8);
-    ipm.set_opt_ls_mode("AUGLANG");
-    ipm.set_max_ls_iters(2);
-    ipm.set_max_acc_iters(200);
-    ipm.set_bound_fraction(0.997);
-    ipm.set_print_level(1);
-    ipm.set_delta_h(1.0e-6);
-    ipm.set_econ_tol(1.0e-9);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.threads = 8;
+    ipm.options().termination.acceptable_iterations = 200;
+    ipm.options().fraction_to_boundary = 0.997;
+    ipm.options().common.verbosity = hven::Verbosity::kSummary;
+    ipm.options().common.feasibility_tol = 1.0e-9;
 
     std::cout << "=== Dionysus Low Thrust: Earth-to-Asteroid Mass-Optimal Transfer ===\n";
-    auto flag = phase.solve(ipm).flag_;
+    auto flag = phase.solve(ipm).status_;
 
     auto traj = phase.return_traj();
     double final_mass_nd = traj.back()[6];
@@ -133,8 +130,8 @@ int main() {
     // matching IG/mesh/tolerance. Update both sides if the Python example
     // changes.
     constexpr double kPythonFinalMassKg = 2716.62;
-    const bool converged = flag <= tycho::ConvergenceFlags::ACCEPTABLE &&
-                           std::abs(final_mass_kg - kPythonFinalMassKg) < 1.0;
+    const bool converged =
+        tycho::solvers::stage_succeeded(flag) && std::abs(final_mass_kg - kPythonFinalMassKg) < 1.0;
 
     if (converged) {
         std::cout << "\nDionysusLowThrust: PASSED\n";

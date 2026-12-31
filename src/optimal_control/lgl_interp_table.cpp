@@ -111,6 +111,7 @@ void tycho::oc::LGLInterpTable::set_method(TranscriptionModes m) {
 }
 
 std::vector<Eigen::VectorXd> tycho::oc::LGLInterpTable::new_error_integral() {
+    this->check_not_empty();
 
     auto factorial = [](int n) {
         double fact = 1;
@@ -141,11 +142,11 @@ std::vector<Eigen::VectorXd> tycho::oc::LGLInterpTable::new_error_integral() {
 
         yvec.setZero();
         double powh = std::pow(hs[i], this->order_);
+        const auto dxblk = this->block_xdot_cols(i);
 
         for (int j = 0; j < this->block_size_; j++) {
             yvec += this->xtu_data_.col(start + j).head(this->x_vars_) * XerrWeights[j] / powh;
-            yvec += this->xdot_data_.col(start + j).head(this->x_vars_) * DXerrWeights[j] * hs[i] /
-                    powh;
+            yvec += dxblk.col(j).head(this->x_vars_) * DXerrWeights[j] * hs[i] / powh;
         }
 
         yvecs.col(i) = yvec;
@@ -186,6 +187,7 @@ std::vector<Eigen::VectorXd> tycho::oc::LGLInterpTable::new_error_integral() {
 void tycho::oc::LGLInterpTable::deboor_mesh_error(Eigen::VectorXd &tsnd,
                                                   Eigen::MatrixXd &mesh_errors,
                                                   Eigen::MatrixXd &mesh_dist) const {
+    this->check_not_empty();
 
     auto factorial = [](int n) {
         double fact = 1;
@@ -215,11 +217,11 @@ void tycho::oc::LGLInterpTable::deboor_mesh_error(Eigen::VectorXd &tsnd,
 
         yvec.setZero();
         double powh = std::pow(hs[i], this->order_);
+        const auto dxblk = this->block_xdot_cols(i);
 
         for (int j = 0; j < this->block_size_; j++) {
             yvec += this->xtu_data_.col(start + j).head(this->x_vars_) * XerrWeights[j] / powh;
-            yvec += this->xdot_data_.col(start + j).head(this->x_vars_) * DXerrWeights[j] * hs[i] /
-                    powh;
+            yvec += dxblk.col(j).head(this->x_vars_) * DXerrWeights[j] * hs[i] / powh;
         }
 
         yvecs.col(i) = yvec;

@@ -16,7 +16,6 @@
 #include "tycho/detail/optimal_control/core/optimal_control_flags.h"
 #include "tycho/detail/optimal_control/phase/ode_phase_base.h"
 #include <fmt/format.h>
-#include <hven/drivers/interior_point_solver.h>
 #include <initializer_list>
 #include <memory>
 #include <string>
@@ -32,7 +31,7 @@ using oc::ScaleType;
 using oc::VarIndexType;
 using vf::GenericFunction;
 // Solvers types
-using tycho::solvers::InteriorPointSolver;
+using tycho::solvers::IpmSolver;
 
 /// @ingroup optimal_control
 /// @brief Builder-API optimal control phase with named-variable overloads.
@@ -820,10 +819,10 @@ class Phase {
     void set_mesh_err_factor(double factor) { phase_->set_mesh_err_factor(factor); }
 
     /// @brief Set the number of solver partitions.
-    /// @param nparts  Number of NLP partitions for the parallel InteriorPointSolver solver.
+    /// @param nparts  Number of NLP partitions for the parallel interior-point solver.
     ///
     /// The per-partition linear-system thread count is a separate setting,
-    /// set on whichever InteriorPointSolver engine is passed to solve().
+    /// set on whichever IpmSolver is passed to solve().
     void set_num_partitions(int nparts) { phase_->set_num_partitions(nparts); }
 
     /// @brief Set the variable scaling units.
@@ -1226,9 +1225,9 @@ class Phase {
     // ── Solve / optimize ──────────────────────────────────────────────────────
 
     /// @brief Run the engine-driven staged solve on the wrapped phase.
-    /// @param engine The main-stage engine (InteriorPointSolver, SqpSolver, or IpoptSolver).
-    /// @param opts   Mode/presolve/polish/warm options; see @ref
-    ///               tycho::solvers::BackendProblemBase::solve.
+    /// @param engine The main-stage engine (IpmSolver, SqpSolver, or IpoptSolver).
+    /// @param opts   Mode/presolve/polish/warm options; see
+    ///               @c tycho::solvers::BackendProblemBase::solve.
     /// @return The staged solve's result.
     tycho::solvers::SolveResult solve(tycho::solvers::EngineRef engine,
                                       const tycho::solvers::SolveOptions &opts = {}) {
@@ -1238,21 +1237,28 @@ class Phase {
     /// @brief Convenience overloads: the same call, taking a concrete engine
     ///        by lvalue reference so a caller can write `phase.solve(ipm,
     ///        opts)` directly instead of forming an EngineRef.
-    tycho::solvers::SolveResult solve(InteriorPointSolver &e,
-                                      const tycho::solvers::SolveOptions &opts = {}) {
+    tycho::solvers::SolveResult solve(IpmSolver &e, const tycho::solvers::SolveOptions &opts = {}) {
         return phase_->solve(e, opts);
     }
+    /// @brief Run the staged solve with an SQP engine.
+    /// @param e     SQP engine to run.
+    /// @param opts  Mode/presolve/polish/warm options.
+    /// @return The staged solve's result.
     tycho::solvers::SolveResult solve(tycho::solvers::SqpSolver &e,
                                       const tycho::solvers::SolveOptions &opts = {}) {
         return phase_->solve(e, opts);
     }
+    /// @brief Run the staged solve with an Ipopt engine.
+    /// @param e     Ipopt engine to run.
+    /// @param opts  Mode/presolve/polish/warm options.
+    /// @return The staged solve's result.
     tycho::solvers::SolveResult solve(tycho::solvers::IpoptSolver &e,
                                       const tycho::solvers::SolveOptions &opts = {}) {
         return phase_->solve(e, opts);
     }
 
-    /// @brief Stage a batched (Jet) solve on the wrapped phase; see @ref
-    ///        tycho::solvers::BackendProblemBase::set_jet_job.
+    /// @brief Stage a batched (Jet) solve on the wrapped phase; see
+    ///        @c tycho::solvers::BackendProblemBase::set_jet_job.
     /// @param prototype Non-owning; the caller keeps it alive for the
     ///        duration of any Jet::map call this phase participates in.
     /// @param opts      Copied by value; passed to the per-jet-call clone's
@@ -1264,12 +1270,18 @@ class Phase {
     /// @brief Convenience overloads: the same call, taking a concrete engine
     ///        by lvalue reference so a caller can write `phase.set_jet_job(
     ///        ipm, opts)` directly instead of forming an EngineRef.
-    void set_jet_job(InteriorPointSolver &e, tycho::solvers::SolveOptions opts) {
+    void set_jet_job(IpmSolver &e, tycho::solvers::SolveOptions opts) {
         phase_->set_jet_job(e, std::move(opts));
     }
+    /// @brief Stage a batched (Jet) solve on the wrapped phase with an SQP engine.
+    /// @param e     SQP engine to run.
+    /// @param opts  Copied by value; passed to the per-jet-call clone's solve().
     void set_jet_job(tycho::solvers::SqpSolver &e, tycho::solvers::SolveOptions opts) {
         phase_->set_jet_job(e, std::move(opts));
     }
+    /// @brief Stage a batched (Jet) solve on the wrapped phase with an Ipopt engine.
+    /// @param e     Ipopt engine to run.
+    /// @param opts  Copied by value; passed to the per-jet-call clone's solve().
     void set_jet_job(tycho::solvers::IpoptSolver &e, tycho::solvers::SolveOptions opts) {
         phase_->set_jet_job(e, std::move(opts));
     }

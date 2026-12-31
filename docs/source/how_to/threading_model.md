@@ -36,8 +36,14 @@ A few facts about the threading model explain the behavior of the calls below:
   trajectories across cores. Orthogonally, Tycho's SuperScalar (SIMD)
   vectorization packs several trajectories' arithmetic into one wide instruction
   inside a single worker — the batched state-transition-matrix paths use this.
-  The two compose, and SIMD is automatic where the dynamics support it; there is
-  no knob to set.
+  The two compose, and SIMD is automatic where the dynamics support it. In Python,
+  `integ.vectorize_batch_calls = False` turns it off for batches of trajectories,
+  and `integ.enable_vectorization = False` for the state-transition matrix of a
+  single trajectory.
+- **A problem or phase solves alone.** A `solve()` latches its problem object —
+  an `OptimalControlProblem` also latches each of its phases — so a second solve
+  of the same problem or phase from another thread, or from a callback of its
+  own solve, raises `ValueError`; use a copy for each thread.
 
 ## Query and set the thread count
 
@@ -76,7 +82,8 @@ region or from a worker thread.
 Passing `n <= 1` (including zero or negative values) selects single-threaded
 mode: the pool stays alive but all work runs inline on the calling thread. This
 is useful for reproducible profiling and for checking whether a result changes
-under serial execution:
+under serial execution — see
+{ref}`Get identical results from run to run <identical-results-from-run-to-run>`:
 
 ::::{tab-set}
 :::{tab-item} Python
@@ -193,15 +200,15 @@ resources and are set independently. Set the latter on the engine you pass to
 from tychopy import solvers as slv
 
 phase.set_num_partitions(4)
-ipm = slv.IPM(qp_threads=2)
+ipm = slv.IPM({"common.threads": 2})
 phase.solve(ipm)
 ```
 :::
 :::{tab-item} C++
 ```cpp
 phase.set_num_partitions(4);
-InteriorPointSolver ipm;
-ipm.set_qp_threads(2);
+IpmSolver ipm;
+ipm.options().common.threads = 2;
 phase.solve(ipm);
 ```
 :::
@@ -209,6 +216,72 @@ phase.solve(ipm);
 
 The partition count is also available as the read-write attribute
 `phase.num_partitions`.
+
+(identical-results-from-run-to-run)=
+## Get identical results from run to run
+
+With several threads, the last digits of a solve can differ from one run to the
+next, because sums are formed in a different order. This holds for Tycho's
+threads and for the threads of the linear solver, each on its own. On most
+problems only the last digits of the result change. On a sensitive problem, the
+number of iterations can change too, and a solve can even end with another
+status.
+
+To remove this cause on the same machine and the same build, use one thread in
+both places: call `utils.set_num_threads(1)` and set the engine option
+`common.threads` to 1. Keep environment variables such as `MKL_NUM_THREADS` the
+same in all runs you compare, because their values can change the last digits too.
+On macOS the factorization stores `common.threads` and does not apply it, so set
+`VECLIB_MAXIMUM_THREADS=1` in the environment before the program starts. Even
+with one thread, the runs are not guaranteed to be identical: the last digits,
+and in rare cases a counter, can still differ.
+
+::::{tab-set}
+:::{tab-item} Python
+```python
+from tychopy import solvers as slv, utils
+
+utils.set_num_threads(1)
+ipm = slv.IPM({"common.threads": 1})
+phase.solve(ipm)
+```
+:::
+:::{tab-item} C++
+```cpp
+utils::set_num_threads(1);
+IpmSolver ipm;
+ipm.options().common.threads = 1;
+phase.solve(ipm);
+```
+:::
+::::
+
+This costs speed. Use it for debugging and for comparing two versions.
+A solve inside `Jet.map` already uses one partition and one linear-solver thread,
+so it needs none of this.
+
+## Parallel work inside a `Jet.map` generator
+
+With more than one thread, `Jet.map` runs its jobs, including each call to the
+generator, on pool workers. A worker cannot spread further work over the same
+pool, so work that the generator starts itself behaves differently there:
+
+- A single-trajectory `integrate_stm_parallel` runs its segments inline on the
+  worker, one after another. The result is unchanged.
+- A batch `integrate_parallel`, `integrate_dense_parallel`, or
+  `integrate_stm_parallel` that splits more than one trajectory into more than
+  one block raises `RuntimeError` ("nested dispatch from pool worker"). Pass
+  `threads=1` to run the batch inline.
+- A `solve()` on a problem that uses more than one partition raises the same
+  error. A problem asks for several partitions by default and keeps only as many
+  as its size supports (about 1000 Jacobian and Hessian entries each), so a
+  small problem solves while a larger one raises. Call `set_num_partitions(1)`
+  before solving inside a generator.
+- A nested `Jet.map` runs its jobs inline on the worker, in order, stopping at
+  the first one that fails, and prints no progress.
+
+The solve that `Jet.map` runs on the problem a generator returns is not affected:
+it always uses one partition.
 
 ## Coordinate thread budgets
 
@@ -247,22 +320,24 @@ auto trajs = integ.integrate_dense_parallel(x0s, tfs, utils::get_num_threads());
 // Build and solve the phase — the engine uses the same global pool
 auto phase = ode.phase(TranscriptionModes::LGL3, trajs[best_idx], 50);
 phase.set_num_partitions(utils::get_num_threads());
-InteriorPointSolver ipm;
+IpmSolver ipm;
 phase.solve(ipm);
 ```
 :::
 ::::
 
 If you are running Tycho inside a larger parallel job (e.g. a SLURM task that
-already allocates multiple processes), reduce the pool to the cores allocated to
-your process rather than the full machine count to avoid oversubscription. This
-step reads a process environment variable, so it is shown in Python only; in C++
-read it with `std::getenv`:
+already allocates multiple processes), reduce both thread counts, Tycho's pool and
+the engine option `common.threads`, to the cores allocated to your process. The
+defaults follow the cores of the whole machine, and too many threads on a few cores
+make a solve many times slower. This step reads a process environment variable, so
+it is shown in Python only; in C++ read it with `std::getenv`:
 
 ```python
 import os
 allocated = int(os.environ.get("SLURM_CPUS_PER_TASK", utils.get_core_count()))
 utils.set_num_threads(allocated)
+ipm = slv.IPM({"common.threads": min(8, allocated)})
 ```
 
 ## See also

@@ -10,8 +10,8 @@ conditions, computing reference arcs, and seeding Lambert solvers.
 
 This recipe assumes you have a starting state in one of the three element sets
 — Cartesian, classical, or MEE — and a gravitational parameter `mu`.  For the
-algorithm behind the propagators (universal-variable / Stumpff functions) see
-{doc}`Astrodynamics in Tycho </explanation/astrodynamics>`.  For element-set
+algorithm behind `propagate_cartesian` (universal-variable / Stumpff functions)
+see {doc}`Astrodynamics in Tycho </explanation/astrodynamics>`.  For element-set
 conversions see {doc}`How to convert between orbital element sets </how_to/element_conversions>`.
 
 The code on this page consists of illustrative fragments — both the Python and
@@ -21,9 +21,10 @@ to be read in order, not as standalone programs.
 
 ## Choose an element set
 
-All three propagators round-trip through the same universal-variable kernel,
-so they produce equivalent results.  The choice is driven by which element set
-you are already working in:
+`propagate_cartesian` uses the universal-variable kernel; `propagate_classic`
+advances the mean anomaly analytically; `propagate_modified` converts MEE to
+classical elements and back around that analytic update.  The choice is driven
+by which element set you are already working in:
 
 | Function              | Input / output           | When to use |
 | --------------------- | ------------------------ | ------------ |
@@ -99,17 +100,16 @@ Vector6<double> classic1 = propagate_classic(classic0, dt, mu);
 :::
 ::::
 
-**Classical singularities apply.** Near-circular ($e \approx 0$) or
-near-equatorial ($i \approx 0$) orbits may have ill-conditioned ω or Ω in
-the input; the propagator advances M correctly regardless, but converting the
-result back to Cartesian near those singularities will be inaccurate.  Use MEE
-for such orbits.
+**Classical singularities apply.** The propagator itself is accurate for
+near-circular ($e \approx 0$) and near-equatorial ($i \approx 0$) orbits, but
+ω and Ω are ill-conditioned there, so classical elements that you compute from a
+Cartesian state are inaccurate.  Use MEE for such orbits.
 
 ## Propagate MEE elements
 
 `propagate_modified` internally converts MEE → classical, advances M, then
-converts back.  Use it when your state is already in MEE to avoid the extra
-conversion step:
+converts back.  Use it when your state is already in MEE so you do not have to
+convert it yourself:
 
 ::::{tab-set}
 :::{tab-item} Python
@@ -128,13 +128,22 @@ Vector6<double> mee1 = propagate_modified(mee0, dt, mu);
 
 ## Error conditions
 
-All three propagators raise `ValueError` if `mu <= 0` or if the input state
-is non-finite.  They raise `RuntimeError` if the universal-variable iteration
-fails to converge — this typically occurs near parabolic trajectories ($e
-\approx 1$) or for extremely long time steps on hyperbolic orbits that have
-already passed periapsis by a large margin.  If you hit a `RuntimeError`,
-verify that your orbit is physically realizable for the requested `dt` and
-that `mu` is positive.
+All three propagators raise `ValueError` if `mu <= 0`.  In addition:
+
+- `propagate_cartesian` raises `ValueError` if `dt` or the initial velocity is
+  not finite or the initial radius is zero.  It raises `RuntimeError` if the
+  universal-variable iteration does not converge, which can happen for
+  near-parabolic orbits ($e \approx 1$) and for very long steps on hyperbolic
+  orbits.
+- `propagate_classic` raises `ValueError` if the semi-major axis is zero or not
+  finite, and `RuntimeError` if `dt` or another element is not finite.
+- `propagate_modified` raises `ValueError` if the semi-major axis derived from
+  the elements is zero or not finite (an exactly parabolic orbit, for example),
+  and `RuntimeError` if the result is not finite, which can happen for
+  near-parabolic orbits.
+
+If you hit a `RuntimeError`, check that all inputs are finite and that the orbit
+is not close to parabolic.
 
 ```python
 # ValueError: mu must be positive
@@ -148,10 +157,11 @@ This block is Python-only because the `ValueError`/`RuntimeError` raised here
 are Python-binding semantics; the underlying C++ surface signals the same
 conditions *differently*. All three C++ functions throw `std::invalid_argument`
 on invalid inputs such as `mu <= 0`. The difference is the *non-convergence*
-path: `propagate_cartesian` NaN-poisons its result rather than throwing (so a
-C++ caller detects a failed solve with `result.allFinite()`), whereas the
-element propagators have no iterative solve to diverge. Do not assume the C++
-functions raise the same exceptions as the Python wrappers.
+path: `propagate_cartesian` and the conversions inside `propagate_modified`
+return a NaN-filled vector rather than throwing (so a C++ caller detects a
+failed solve with `result.allFinite()`); `propagate_classic` has no iterative
+solve. The Python wrappers turn any non-finite result into `RuntimeError`. Do
+not assume the C++ functions raise the same exceptions as the Python wrappers.
 
 ## See also
 

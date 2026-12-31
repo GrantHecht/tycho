@@ -41,9 +41,9 @@ def test_ipopt_backend_solves_and_reports():
     result = prob.solve(engine)
 
     assert result.converged()
-    assert result.flag in (
-        solvs.ConvergenceFlags.CONVERGED,
-        solvs.ConvergenceFlags.ACCEPTABLE,
+    assert result.status in (
+        solvs.SolveStatus.kOptimal,
+        solvs.SolveStatus.kAcceptable,
     )
     assert result.iterations() > 0
     assert len(result.stages) == 1

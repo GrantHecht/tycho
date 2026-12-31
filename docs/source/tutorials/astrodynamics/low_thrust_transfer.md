@@ -4,7 +4,7 @@
 This tutorial puts together everything from the astrodynamics series and the
 optimal-control series: you will build a low-thrust orbit-raising transfer using
 the MEE dynamics model, set up a {py:class}`~tychopy.optimal_control.PhaseInterface`,
-solve it with InteriorPointSolver, and read the result.
+solve it with hven's interior-point solver, and read the result.
 
 It assumes you have worked through both
 {doc}`Setting up a phase </tutorials/basics/your_first_phase>` (the
@@ -130,7 +130,7 @@ the full ten-element ODE input to the six-element state derivative.
 
 Direct collocation needs a starting trajectory. A constant along-track thrust
 of magnitude $a_{\max}$ raises $p$ at a rate of roughly
-$2 a_{\max} \sqrt{p/\mu}$ per time unit, which for $\mu = p = 1$ gives
+$2 a_{\max} \sqrt{p^3/\mu}$ per time unit, which for $\mu = p = 1$ gives
 $\dot{p} \approx 0.02$. The rate grows as the orbit expands, so doubling $p$
 takes a few tens of time units spread over several revolutions.
 
@@ -279,25 +279,25 @@ phase.add_delta_time_objective(1.0);
 
 ## 5. Solve
 
-InteriorPointSolver's console output goes directly to the terminal and does not appear here.
-Print levels run from most verbose (`0`, the default — prints the full iteration
-table) through progressively terser `1` and `2` to fully silent (`3`); pass
-`set_print_level(3)` to keep the environment clean:
+The interior-point solver's console output goes directly to the terminal and does not
+appear here. The default prints the full iteration table; `"kSummary"`, `"kWarnings"`,
+and `"kSilent"` make it progressively terser. Pass
+`{"common.verbosity": "kSilent"}` to keep the environment clean:
 
 ::::{tab-set}
 :::{tab-item} Python
 ```{doctest}
->>> ipm = slv.IPM(print_level=3)
+>>> ipm = slv.IPM({"common.verbosity": "kSilent"})
 >>> result = phase.solve(ipm)
->>> str(result.flag)
-'ConvergenceFlags.CONVERGED'
+>>> str(result.status)
+'SolveStatus.kOptimal'
 ```
 :::
 :::{tab-item} C++
 ```cpp
-InteriorPointSolver ipm;
-ipm.set_print_level(3);
-auto result = phase.solve(ipm);   // result.flag_ -> tycho::ConvergenceFlags::CONVERGED
+IpmSolver ipm;
+ipm.options().common.verbosity = hven::Verbosity::kSilent;
+auto result = phase.solve(ipm);   // result.status_ -> hven::SolveStatus::kOptimal
 ```
 :::
 ::::
@@ -412,7 +412,7 @@ plt.show()
    phase.add_boundary_value("Back", [0, 1, 2, 3, 4], [pf, 0.0, 0.0, 0.0, 0.0])
    phase.add_lu_norm_bound("Path", [7, 8, 9], 0.0001, acc_max, 1.0)
    phase.add_delta_time_objective(1.0)
-   ipm = slv.IPM(print_level=3)
+   ipm = slv.IPM({"common.verbosity": "kSilent"})
    phase.solve(ipm)
    T = np.array(phase.return_traj())
 

@@ -16,8 +16,10 @@
 
 #include "jet_bind.h"
 #include "tycho/detail/hven_namespaces.h"
+#include "tycho/detail/solvers/jet.h"
 #include "tycho/detail/solvers/nlp_backend.h"
-#include <hven/detail/interior/jet.h>
+
+#include <functional>
 
 using namespace tycho;
 using namespace tycho::vf;

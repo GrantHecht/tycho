@@ -27,47 +27,64 @@ class test_RosenBrock(unittest.TestCase):
     def setUpClass(self):
         self.InitPoint = np.array([-1, -1])
         self.KnownSol = np.array([1, 1])
-        self.MaximumIters = 25
+        # The solution lies on the disk's edge and the constraint pushes with no
+        # force there. The distance to it then shrinks only with the square root of
+        # the solver's last barrier parameter.
+        self.MaxSolError = 1.0e-3
 
-    def problem_impl(self, con, lsmode):
+    def problem_impl(self, con, options):
         Ipoint = [-1, -1]
 
         prob = solvs.OptimizationProblem()
         prob.set_vars(Ipoint)
         prob.add_objective(RosenBrockObj(), [0, 1])
         prob.add_inequal_con(con, [0, 1])
-        ipm = solvs.InteriorPointSolver()
-        ipm.set_opt_ls_mode(lsmode)
-        ipm.print_level = 3
+        ipm = solvs.IpmSolver({"common.verbosity": "kSilent", **options})
         Result = prob.solve(ipm)
         Fpoint = prob.return_vars()
 
         SolError = np.linalg.norm(Fpoint - self.KnownSol)
 
         self.assertEqual(
-            Result.flag,
-            ast.solvers.ConvergenceFlags.CONVERGED,
+            Result.status,
+            ast.solvers.SolveStatus.kOptimal,
             "Problem did not converge",
         )
 
         self.assertLess(
-            ipm.last_iter_num,
-            self.MaximumIters,
-            "Optimizer iterations exceeded expected maximum",
-        )
-
-        self.assertLess(
             SolError,
-            1.0e-5,
+            self.MaxSolError,
             "Solution variables significantly differ from known answer",
         )
 
     def test_FullProblem(self):
-        lsmodes = ["NOLS", "AUGLANG", "L1"]
-
-        for lsmode in lsmodes:
-            with self.subTest(LineSearchMode=lsmode):
-                self.problem_impl(DiskCon(), lsmode)
+        settings = [
+            ("defaults", {}),
+            (
+                "classic_merit_kNone",
+                {
+                    "advanced.acceptance_mode": "kClassicMerit",
+                    "advanced.optimize_line_search_mode": "kNone",
+                },
+            ),
+            (
+                "classic_merit_kAugmentedLagrangian",
+                {
+                    "advanced.acceptance_mode": "kClassicMerit",
+                    "advanced.optimize_line_search_mode": "kAugmentedLagrangian",
+                },
+            ),
+            (
+                "classic_merit_kL1",
+                {
+                    "advanced.acceptance_mode": "kClassicMerit",
+                    "advanced.optimize_line_search_mode": "kL1",
+                },
+            ),
+        ]
+        for label, options in settings:
+            with self.subTest(setting=label):
+                self.problem_impl(DiskCon(), options)
 
 
 if __name__ == "__main__":

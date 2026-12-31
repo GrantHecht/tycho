@@ -199,16 +199,14 @@ int main() {
     phase.set_mesh_error_estimator(MeshErrorEstimators::DEBOOR);
 
     phase.set_num_partitions(8);
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_print_level(1);
-    ipm.set_soe_ls_mode("L1");
-    ipm.set_opt_ls_mode("L1");
-    ipm.set_max_ls_iters(2);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSummary;
+    ipm.options().advanced.solve_line_search_mode = hven::IpmLineSearchMode::kL1;
 
     std::cout << "MinTimeClimbTables: solving...\n" << std::flush;
-    const auto flag = phase.solve(ipm, {.presolve = true}).flag_;
+    const auto flag = phase.solve(ipm, {.presolve = true}).status_;
 
-    if (flag > tycho::ConvergenceFlags::ACCEPTABLE) {
+    if (!tycho::solvers::stage_succeeded(flag)) {
         std::cerr << "MinTimeClimbTables (builder): solver FAILED (status "
                   << static_cast<int>(flag) << ")\n";
         // Still report what we got

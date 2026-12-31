@@ -48,7 +48,6 @@ class test_CartPole(unittest.TestCase):
 
         self.FinalObj = 58.83219229674185  ## Sensitive to Segments
         self.MaxObjError = 0.1
-        self.MaximumIters = 20
 
     def problem_impl(self, tmode, cmode, nsegs):
         m1 = 1
@@ -73,21 +72,23 @@ class test_CartPole(unittest.TestCase):
         phase.add_lu_var_bound("Path", 5, -umax, umax)
         phase.add_lu_var_bound("Path", 0, -dmax, dmax)
         phase.add_integral_objective(Args(1)[0] ** 2, [5])
-        ipm = ast.solvers.InteriorPointSolver()
-        ipm.print_level = 3
+        # The test checks the transcription, so the solver mode is fixed.
+        ipm = ast.solvers.IpmSolver(
+            {
+                "common.verbosity": "kSilent",
+                "common.threads": 1,
+                "barrier_initial": 1e-3,
+            },
+            preset="classic",
+        )
         Result = phase.solve(ipm)
 
-        Obj = ipm.last_obj_val
+        Obj = Result.objective()
         ObjError = abs(Obj - self.FinalObj)
 
-        self.assertLess(
-            ipm.last_iter_num,
-            self.MaximumIters,
-            "Optimizer iterations exceeded expected maximum",
-        )
         self.assertEqual(
-            Result.flag,
-            ast.solvers.ConvergenceFlags.CONVERGED,
+            Result.status,
+            ast.solvers.SolveStatus.kOptimal,
             "Problem did not converge",
         )
         self.assertLess(

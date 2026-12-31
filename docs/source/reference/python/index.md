@@ -1,6 +1,6 @@
 # Python API
 
-Reference documentation for the `tychopy` VectorFunction Python API.
+Reference documentation for the `tychopy` Python API.
 
 The worked examples in the rendered docstrings are executed by the
 documentation doctest builder (`sphinx-build -b doctest`, the

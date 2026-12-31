@@ -146,11 +146,11 @@ std::vector<Eigen::VectorXd> make_orbit(const ODE &ode,
     auto jfunc = make_jacobi_func() - Jconst;
     phase.add_equal_con(PhaseRegionFlags::Front, GenericFunction<-1, -1>(jfunc), {"R", "V"});
 
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_econ_tol(1.0e-12);
-    ipm.set_print_level(1);
-    auto flag = phase.solve(ipm, {.mode = tycho::solvers::Mode::Feasible}).flag_;
-    if (flag > tycho::ConvergenceFlags::ACCEPTABLE) {
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.feasibility_tol = 1.0e-12;
+    ipm.options().common.verbosity = hven::Verbosity::kSummary;
+    auto flag = phase.solve(ipm, {.mode = tycho::solvers::Mode::Feasible}).status_;
+    if (!tycho::solvers::stage_succeeded(flag)) {
         return {}; // caller checks for empty
     }
 
@@ -339,11 +339,10 @@ std::pair<Trajectory, Trajectory> make_heteroclinic(const ODE &ode, const Trajec
     ocp.add_forward_link_equal_con(phase1, phase2, link_vars);
     ocp.set_adaptive_mesh(true);
 
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_econ_tol(1.0e-9);
-    ipm.set_opt_ls_mode("L1");
-    auto flag = ocp.solve(ipm).flag_;
-    if (flag > tycho::ConvergenceFlags::ACCEPTABLE) {
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.feasibility_tol = 1.0e-9;
+    auto flag = ocp.solve(ipm).status_;
+    if (!tycho::solvers::stage_succeeded(flag)) {
         return {}; // caller checks for empty
     }
 

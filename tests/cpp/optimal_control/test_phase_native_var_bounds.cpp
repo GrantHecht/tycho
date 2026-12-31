@@ -1,9 +1,8 @@
 ///////////////////////////////////////////////////////////////////////////////
 // Native variable-bound path on a phase: ODEPhaseBase records bound
 // declarations as VarBoundRecords and transcribe_var_bounds() resolves them to
-// NLP variable indices, staging them through
-// NonLinearProgram::set_variable_bound instead of lowering them to inequality
-// constraints.
+// NLP variable indices and declares them as variable bounds on the transcribed
+// problem instead of lowering them to inequality constraints.
 //
 // TEST STRUCTURE
 // ------------------------------------------------------------------------
@@ -15,7 +14,7 @@
 //   * The public declaration sites (add_lu_var_bound / add_lower_var_bound /
 //     add_upper_var_bound) are covered separately at the end of the file:
 //     those tests pin that a declaration lands on the bound record list and
-//     on the NLP's variable-bound contract, and that it produces no
+//     on the transcribed problem's declaration, and that it produces no
 //     inequality constraint.
 //
 // Hand-computed indexer layout used by the assertions below
@@ -172,13 +171,25 @@ std::shared_ptr<NativeVarBoundsParamPhase> make_native_var_bounds_param_phase() 
     return std::make_shared<NativeVarBoundsParamPhase>(ode, TranscriptionModes::LGL3, traj, 2);
 }
 
-/// The index of the single bounded variable in @p nlp, asserting there is
+struct NativeVarBoundsBox {
+    Eigen::VectorXd lower, upper;
+};
+
+NativeVarBoundsBox native_var_bounds_box(const tycho::solvers::TranscribedProblem &problem) {
+    const int n = problem.num_variables();
+    const int m = problem.num_equality_rows() + problem.num_inequality_rows();
+    NativeVarBoundsBox box{Eigen::VectorXd(n), Eigen::VectorXd(n)};
+    Eigen::VectorXd gl(m), gu(m);
+    problem.make_nlp()->bounds(box.lower, box.upper, gl, gu);
+    return box;
+}
+
+/// The index of the single bounded variable in @p box, asserting there is
 /// exactly one. Used where the NLP slot of a parameter is not worth hardcoding.
-int native_var_bounds_only_bounded_index(
-    const std::shared_ptr<tycho::solvers::NonLinearProgram> &nlp) {
+int native_var_bounds_only_bounded_index(const NativeVarBoundsBox &box) {
     int bounded = -1;
-    for (int i = 0; i < nlp->x_lower_.size(); ++i) {
-        if (nlp->x_lower_[i] != -kNativeVarBoundsInf || nlp->x_upper_[i] != kNativeVarBoundsInf) {
+    for (int i = 0; i < box.lower.size(); ++i) {
+        if (box.lower[i] != -kNativeVarBoundsInf || box.upper[i] != kNativeVarBoundsInf) {
             EXPECT_EQ(bounded, -1) << "more than one variable was bounded, at " << i;
             bounded = i;
         }
@@ -187,14 +198,13 @@ int native_var_bounds_only_bounded_index(
 }
 
 /// Assert that every NLP variable except those in @p bounded is unbounded.
-void native_var_bounds_expect_only(const std::shared_ptr<tycho::solvers::NonLinearProgram> &nlp,
-                                   const std::vector<int> &bounded) {
-    for (int i = 0; i < nlp->x_lower_.size(); ++i) {
+void native_var_bounds_expect_only(const NativeVarBoundsBox &box, const std::vector<int> &bounded) {
+    for (int i = 0; i < box.lower.size(); ++i) {
         if (std::find(bounded.begin(), bounded.end(), i) != bounded.end()) {
             continue;
         }
-        EXPECT_EQ(nlp->x_lower_[i], -kNativeVarBoundsInf) << "index " << i;
-        EXPECT_EQ(nlp->x_upper_[i], kNativeVarBoundsInf) << "index " << i;
+        EXPECT_EQ(box.lower[i], -kNativeVarBoundsInf) << "index " << i;
+        EXPECT_EQ(box.upper[i], kNativeVarBoundsInf) << "index " << i;
     }
 }
 
@@ -210,11 +220,12 @@ TEST(PhaseNativeVarBounds, FrontRegionResolvesToTheFirstStateBlock) {
     phase->push_var_bound(PhaseRegionFlags::Front, /*var=*/0, -1.5, 3.5);
     phase->transcribe();
 
-    ASSERT_EQ(phase->nlp_->x_lower_.size(), kNativeVarBoundsPhaseVars);
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_lower_[0], -1.5);
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_upper_[0], 3.5);
-    native_var_bounds_expect_only(phase->nlp_, {0});
-    EXPECT_TRUE(phase->nlp_->has_variable_bounds());
+    const auto box = native_var_bounds_box(*phase->problem_);
+    ASSERT_EQ(box.lower.size(), kNativeVarBoundsPhaseVars);
+    EXPECT_DOUBLE_EQ(box.lower[0], -1.5);
+    EXPECT_DOUBLE_EQ(box.upper[0], 3.5);
+    native_var_bounds_expect_only(box, {0});
+    EXPECT_FALSE(phase->problem_->declaration().variable_bounds.empty());
 }
 
 TEST(PhaseNativeVarBounds, BackRegionResolvesToTheLastStateBlock) {
@@ -223,10 +234,11 @@ TEST(PhaseNativeVarBounds, BackRegionResolvesToTheLastStateBlock) {
     phase->push_var_bound(PhaseRegionFlags::Back, /*var=*/2, 0.5, 2.0);
     phase->transcribe();
 
-    ASSERT_EQ(phase->nlp_->x_lower_.size(), kNativeVarBoundsPhaseVars);
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_lower_[8], 0.5);
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_upper_[8], 2.0);
-    native_var_bounds_expect_only(phase->nlp_, {8});
+    const auto box = native_var_bounds_box(*phase->problem_);
+    ASSERT_EQ(box.lower.size(), kNativeVarBoundsPhaseVars);
+    EXPECT_DOUBLE_EQ(box.lower[8], 0.5);
+    EXPECT_DOUBLE_EQ(box.upper[8], 2.0);
+    native_var_bounds_expect_only(box, {8});
 }
 
 TEST(PhaseNativeVarBounds, PathRegionExpandsToEveryNodeFromOneRecord) {
@@ -237,11 +249,12 @@ TEST(PhaseNativeVarBounds, PathRegionExpandsToEveryNodeFromOneRecord) {
 
     phase->transcribe();
 
+    const auto box = native_var_bounds_box(*phase->problem_);
     for (int gidx : {1, 4, 7}) {
-        EXPECT_DOUBLE_EQ(phase->nlp_->x_lower_[gidx], -4.0) << "index " << gidx;
-        EXPECT_DOUBLE_EQ(phase->nlp_->x_upper_[gidx], 4.0) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(box.lower[gidx], -4.0) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(box.upper[gidx], 4.0) << "index " << gidx;
     }
-    native_var_bounds_expect_only(phase->nlp_, {1, 4, 7});
+    native_var_bounds_expect_only(box, {1, 4, 7});
 }
 
 TEST(PhaseNativeVarBounds, FrontAndBackRegionCoversBothEndpoints) {
@@ -249,11 +262,12 @@ TEST(PhaseNativeVarBounds, FrontAndBackRegionCoversBothEndpoints) {
     phase->push_var_bound(PhaseRegionFlags::FrontandBack, /*var=*/1, -2.0, 2.0);
     phase->transcribe();
 
+    const auto box = native_var_bounds_box(*phase->problem_);
     for (int gidx : {1, 7}) {
-        EXPECT_DOUBLE_EQ(phase->nlp_->x_lower_[gidx], -2.0) << "index " << gidx;
-        EXPECT_DOUBLE_EQ(phase->nlp_->x_upper_[gidx], 2.0) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(box.lower[gidx], -2.0) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(box.upper[gidx], 2.0) << "index " << gidx;
     }
-    native_var_bounds_expect_only(phase->nlp_, {1, 7});
+    native_var_bounds_expect_only(box, {1, 7});
 }
 
 TEST(PhaseNativeVarBounds, LowerOnlyAndUpperOnlyRecordsLeaveTheOtherSideOpen) {
@@ -262,10 +276,11 @@ TEST(PhaseNativeVarBounds, LowerOnlyAndUpperOnlyRecordsLeaveTheOtherSideOpen) {
     phase->push_var_bound(PhaseRegionFlags::Back, /*var=*/0, -kNativeVarBoundsInf, 7.0);
     phase->transcribe();
 
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_lower_[0], -1.0);
-    EXPECT_EQ(phase->nlp_->x_upper_[0], kNativeVarBoundsInf);
-    EXPECT_EQ(phase->nlp_->x_lower_[6], -kNativeVarBoundsInf);
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_upper_[6], 7.0);
+    const auto box = native_var_bounds_box(*phase->problem_);
+    EXPECT_DOUBLE_EQ(box.lower[0], -1.0);
+    EXPECT_EQ(box.upper[0], kNativeVarBoundsInf);
+    EXPECT_EQ(box.lower[6], -kNativeVarBoundsInf);
+    EXPECT_DOUBLE_EQ(box.upper[6], 7.0);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -278,9 +293,10 @@ TEST(PhaseNativeVarBounds, OverlappingDeclarationsIntersectToTheTightestInterval
     phase->push_var_bound(PhaseRegionFlags::Path, /*var=*/1, 2.0, 6.0);
     phase->transcribe();
 
+    const auto box = native_var_bounds_box(*phase->problem_);
     for (int gidx : {1, 4, 7}) {
-        EXPECT_DOUBLE_EQ(phase->nlp_->x_lower_[gidx], 2.0) << "index " << gidx;
-        EXPECT_DOUBLE_EQ(phase->nlp_->x_upper_[gidx], 6.0) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(box.lower[gidx], 2.0) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(box.upper[gidx], 6.0) << "index " << gidx;
     }
 }
 
@@ -290,12 +306,13 @@ TEST(PhaseNativeVarBounds, PathAndFrontDeclarationsIntersectOnlyWhereTheyOverlap
     phase->push_var_bound(PhaseRegionFlags::Front, /*var=*/1, 3.0, 4.0);
     phase->transcribe();
 
+    const auto box = native_var_bounds_box(*phase->problem_);
     // The Front declaration only tightens the first node.
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_lower_[1], 3.0);
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_upper_[1], 4.0);
+    EXPECT_DOUBLE_EQ(box.lower[1], 3.0);
+    EXPECT_DOUBLE_EQ(box.upper[1], 4.0);
     for (int gidx : {4, 7}) {
-        EXPECT_DOUBLE_EQ(phase->nlp_->x_lower_[gidx], 0.0) << "index " << gidx;
-        EXPECT_DOUBLE_EQ(phase->nlp_->x_upper_[gidx], 10.0) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(box.lower[gidx], 0.0) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(box.upper[gidx], 10.0) << "index " << gidx;
     }
 }
 
@@ -320,8 +337,9 @@ TEST(PhaseNativeVarBounds, EqualBoundsAreAcceptedAsAFixedVariable) {
     phase->push_var_bound(PhaseRegionFlags::Front, /*var=*/0, 4.0, 4.0);
     EXPECT_NO_THROW(phase->transcribe());
 
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_lower_[0], 4.0);
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_upper_[0], 4.0);
+    const auto box = native_var_bounds_box(*phase->problem_);
+    EXPECT_DOUBLE_EQ(box.lower[0], 4.0);
+    EXPECT_DOUBLE_EQ(box.upper[0], 4.0);
 }
 
 TEST(PhaseNativeVarBounds, OutOfRangeRecordedIndexThrowsWithPhaseContext) {
@@ -343,8 +361,9 @@ TEST(PhaseNativeVarBounds, NoRecordsLeavesEveryVariableUnbounded) {
     auto phase = make_native_var_bounds_phase();
     phase->transcribe();
 
-    ASSERT_EQ(phase->nlp_->x_lower_.size(), kNativeVarBoundsPhaseVars);
-    EXPECT_FALSE(phase->nlp_->has_variable_bounds());
+    const auto box = native_var_bounds_box(*phase->problem_);
+    ASSERT_EQ(box.lower.size(), kNativeVarBoundsPhaseVars);
+    EXPECT_TRUE(phase->problem_->declaration().variable_bounds.empty());
 }
 
 TEST(PhaseNativeVarBounds, ReTranscriptionReproducesTheSameBounds) {
@@ -352,24 +371,25 @@ TEST(PhaseNativeVarBounds, ReTranscriptionReproducesTheSameBounds) {
     phase->push_var_bound(PhaseRegionFlags::Path, /*var=*/1, -3.0, 3.0);
 
     phase->transcribe();
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_lower_[4], -3.0);
+    const auto first_box = native_var_bounds_box(*phase->problem_);
+    EXPECT_DOUBLE_EQ(first_box.lower[4], -3.0);
+    EXPECT_EQ(phase->problem_->declaration().variable_bounds.size(), 3u);
 
-    // Each transcribe() installs a fresh NonLinearProgram, so the staged
-    // declarations never accumulate across calls.
+    // Each transcribe() lays a new declaration, so the staged bounds never
+    // accumulate across calls.
     phase->transcribe();
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_lower_[4], -3.0);
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_upper_[4], 3.0);
-    EXPECT_EQ(phase->nlp_->staged_variable_bounds_.size(), 3u);
+    const auto second_box = native_var_bounds_box(*phase->problem_);
+    EXPECT_DOUBLE_EQ(second_box.lower[4], -3.0);
+    EXPECT_DOUBLE_EQ(second_box.upper[4], 3.0);
+    EXPECT_EQ(phase->problem_->declaration().variable_bounds.size(), 3u);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 // Auto-scaling: a declared bound is in physical units, but the NLP decision
 // variable is the physical value divided by that variable's scaling unit
 // (make_solver_input divides on the way in, collect_solver_output multiplies on
-// the way out). The inequality lowering this path replaces kept comparing
-// physical values -- add_inequal_con wrapped the bound expression in IOScaled
-// with get_input_scale's units, undoing the packing before the comparison -- so
-// a bound staged straight onto the NLP variable has to carry the same division.
+// the way out), so a bound declared on the NLP variable carries the same
+// division.
 //
 // LinearODE has x_vars=2, u_vars=0, p_vars=0, so xtu_p_vars == 3 and set_units
 // takes [x, v, t].
@@ -385,13 +405,14 @@ TEST(PhaseNativeVarBoundsScaling, StagedBoundsAreDividedByTheVariableUnit) {
     phase->push_var_bound(PhaseRegionFlags::Path, /*var=*/1, -3.0, 5.0);
     phase->transcribe();
 
+    const auto box = native_var_bounds_box(*phase->problem_);
     // v carries unit 4, so the physical box [-3, 5] is the scaled box
     // [-0.75, 1.25] on every node the Path region touches.
     for (int gidx : {1, 4, 7}) {
-        EXPECT_DOUBLE_EQ(phase->nlp_->x_lower_[gidx], -0.75) << "index " << gidx;
-        EXPECT_DOUBLE_EQ(phase->nlp_->x_upper_[gidx], 1.25) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(box.lower[gidx], -0.75) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(box.upper[gidx], 1.25) << "index " << gidx;
     }
-    native_var_bounds_expect_only(phase->nlp_, {1, 4, 7});
+    native_var_bounds_expect_only(box, {1, 4, 7});
 }
 
 TEST(PhaseNativeVarBoundsScaling, EachVariableIsDividedByItsOwnUnit) {
@@ -406,11 +427,12 @@ TEST(PhaseNativeVarBoundsScaling, EachVariableIsDividedByItsOwnUnit) {
     phase->push_var_bound(PhaseRegionFlags::Back, /*var=*/2, 1.0, 9.0);
     phase->transcribe();
 
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_lower_[0], -1.5);
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_upper_[0], 3.5);
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_lower_[8], 0.5);
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_upper_[8], 4.5);
-    native_var_bounds_expect_only(phase->nlp_, {0, 8});
+    const auto box = native_var_bounds_box(*phase->problem_);
+    EXPECT_DOUBLE_EQ(box.lower[0], -1.5);
+    EXPECT_DOUBLE_EQ(box.upper[0], 3.5);
+    EXPECT_DOUBLE_EQ(box.lower[8], 0.5);
+    EXPECT_DOUBLE_EQ(box.upper[8], 4.5);
+    native_var_bounds_expect_only(box, {0, 8});
 }
 
 TEST(PhaseNativeVarBoundsScaling, UnitUnitsLeaveTheDeclaredBoundUnchanged) {
@@ -421,10 +443,11 @@ TEST(PhaseNativeVarBoundsScaling, UnitUnitsLeaveTheDeclaredBoundUnchanged) {
     phase->push_var_bound(PhaseRegionFlags::Path, /*var=*/1, -3.0, 5.0);
     phase->transcribe();
 
+    const auto box = native_var_bounds_box(*phase->problem_);
     // The all-ones default must divide out exactly, not scale twice.
     for (int gidx : {1, 4, 7}) {
-        EXPECT_DOUBLE_EQ(phase->nlp_->x_lower_[gidx], -3.0) << "index " << gidx;
-        EXPECT_DOUBLE_EQ(phase->nlp_->x_upper_[gidx], 5.0) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(box.lower[gidx], -3.0) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(box.upper[gidx], 5.0) << "index " << gidx;
     }
 }
 
@@ -439,9 +462,10 @@ TEST(PhaseNativeVarBoundsScaling, UnitsAreIgnoredWhenAutoScalingIsOff) {
     phase->push_var_bound(PhaseRegionFlags::Path, /*var=*/1, -3.0, 5.0);
     phase->transcribe();
 
+    const auto box = native_var_bounds_box(*phase->problem_);
     for (int gidx : {1, 4, 7}) {
-        EXPECT_DOUBLE_EQ(phase->nlp_->x_lower_[gidx], -3.0) << "index " << gidx;
-        EXPECT_DOUBLE_EQ(phase->nlp_->x_upper_[gidx], 5.0) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(box.lower[gidx], -3.0) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(box.upper[gidx], 5.0) << "index " << gidx;
     }
 }
 
@@ -456,10 +480,11 @@ TEST(PhaseNativeVarBoundsScaling, OpenBoundSidesSurviveTheUnitDivision) {
     phase->push_var_bound(PhaseRegionFlags::Front, /*var=*/1, -6.0, kNativeVarBoundsInf);
     phase->transcribe();
 
-    EXPECT_EQ(phase->nlp_->x_lower_[8], -kNativeVarBoundsInf);
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_upper_[8], 4.5);
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_lower_[1], -1.5);
-    EXPECT_EQ(phase->nlp_->x_upper_[1], kNativeVarBoundsInf);
+    const auto box = native_var_bounds_box(*phase->problem_);
+    EXPECT_EQ(box.lower[8], -kNativeVarBoundsInf);
+    EXPECT_DOUBLE_EQ(box.upper[8], 4.5);
+    EXPECT_DOUBLE_EQ(box.lower[1], -1.5);
+    EXPECT_EQ(box.upper[1], kNativeVarBoundsInf);
 }
 
 TEST(PhaseNativeVarBoundsScaling, StaticParamBoundsUseTheStaticParamUnits) {
@@ -479,10 +504,11 @@ TEST(PhaseNativeVarBoundsScaling, StaticParamBoundsUseTheStaticParamUnits) {
     // ones here), so a scaled bound proves the right unit array was consulted.
     // Located by scan rather than by a hardcoded index: this is the only bounded
     // variable, and its NLP slot sits past the phase's own variable block.
-    int bounded = native_var_bounds_only_bounded_index(phase->nlp_);
+    const auto box = native_var_bounds_box(*phase->problem_);
+    int bounded = native_var_bounds_only_bounded_index(box);
     ASSERT_GE(bounded, kNativeVarBoundsPhaseVars);
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_lower_[bounded], -2.0);
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_upper_[bounded], 4.0);
+    EXPECT_DOUBLE_EQ(box.lower[bounded], -2.0);
+    EXPECT_DOUBLE_EQ(box.upper[bounded], 4.0);
 }
 
 TEST(PhaseNativeVarBoundsScaling, ODEParamBoundsUseTheOffsetParameterUnit) {
@@ -500,10 +526,11 @@ TEST(PhaseNativeVarBoundsScaling, ODEParamBoundsUseTheOffsetParameterUnit) {
     phase->push_var_bound(PhaseRegionFlags::ODEParams, /*var=*/0, -10.0, 20.0);
     phase->transcribe();
 
-    int bounded = native_var_bounds_only_bounded_index(phase->nlp_);
+    const auto box = native_var_bounds_box(*phase->problem_);
+    int bounded = native_var_bounds_only_bounded_index(box);
     ASSERT_GE(bounded, 0);
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_lower_[bounded], -2.0);
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_upper_[bounded], 4.0);
+    EXPECT_DOUBLE_EQ(box.lower[bounded], -2.0);
+    EXPECT_DOUBLE_EQ(box.upper[bounded], 4.0);
 }
 
 TEST(PhaseNativeVarBoundsScaling, ODEParamUnitsAreIgnoredWhenAutoScalingIsOff) {
@@ -515,10 +542,11 @@ TEST(PhaseNativeVarBoundsScaling, ODEParamUnitsAreIgnoredWhenAutoScalingIsOff) {
     phase->push_var_bound(PhaseRegionFlags::ODEParams, /*var=*/0, -10.0, 20.0);
     phase->transcribe();
 
-    int bounded = native_var_bounds_only_bounded_index(phase->nlp_);
+    const auto box = native_var_bounds_box(*phase->problem_);
+    int bounded = native_var_bounds_only_bounded_index(box);
     ASSERT_GE(bounded, 0);
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_lower_[bounded], -10.0);
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_upper_[bounded], 20.0);
+    EXPECT_DOUBLE_EQ(box.lower[bounded], -10.0);
+    EXPECT_DOUBLE_EQ(box.upper[bounded], 20.0);
 }
 
 TEST(PhaseNativeVarBoundsScaling, EachPhaseUsesItsOwnUnitsInAMultiPhaseProblem) {
@@ -548,19 +576,20 @@ TEST(PhaseNativeVarBoundsScaling, EachPhaseUsesItsOwnUnitsInAMultiPhaseProblem) 
     ocp.add_phase(phase1);
     ocp.transcribe();
 
-    ASSERT_EQ(ocp.nlp_->x_lower_.size(), 2 * kNativeVarBoundsPhaseVars);
+    const auto box = native_var_bounds_box(*ocp.problem_);
+    ASSERT_EQ(box.lower.size(), 2 * kNativeVarBoundsPhaseVars);
 
     // Phase 0 owns indices [0, 9) and divides by 4; phase 1 owns [9, 18) and
     // divides by 0.5.
     for (int gidx : {1, 4, 7}) {
-        EXPECT_DOUBLE_EQ(ocp.nlp_->x_lower_[gidx], -0.75) << "index " << gidx;
-        EXPECT_DOUBLE_EQ(ocp.nlp_->x_upper_[gidx], 1.25) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(box.lower[gidx], -0.75) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(box.upper[gidx], 1.25) << "index " << gidx;
     }
     for (int gidx : {9 + 1, 9 + 4, 9 + 7}) {
-        EXPECT_DOUBLE_EQ(ocp.nlp_->x_lower_[gidx], -6.0) << "index " << gidx;
-        EXPECT_DOUBLE_EQ(ocp.nlp_->x_upper_[gidx], 10.0) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(box.lower[gidx], -6.0) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(box.upper[gidx], 10.0) << "index " << gidx;
     }
-    native_var_bounds_expect_only(ocp.nlp_, {1, 4, 7, 10, 13, 16});
+    native_var_bounds_expect_only(box, {1, 4, 7, 10, 13, 16});
 }
 
 TEST(PhaseNativeVarBoundsScaling, SetUnitsRetranscriptionRestagesAgainstTheNewUnits) {
@@ -572,9 +601,10 @@ TEST(PhaseNativeVarBoundsScaling, SetUnitsRetranscriptionRestagesAgainstTheNewUn
     phase->set_units(first);
     phase->push_var_bound(PhaseRegionFlags::Path, /*var=*/1, -3.0, 5.0);
     phase->transcribe();
+    const auto first_box = native_var_bounds_box(*phase->problem_);
     for (int gidx : {1, 4, 7}) {
-        EXPECT_DOUBLE_EQ(phase->nlp_->x_lower_[gidx], -0.75) << "index " << gidx;
-        EXPECT_DOUBLE_EQ(phase->nlp_->x_upper_[gidx], 1.25) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(first_box.lower[gidx], -0.75) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(first_box.upper[gidx], 1.25) << "index " << gidx;
     }
 
     // set_units() resets the transcription; the records outlive it, and the next
@@ -585,12 +615,13 @@ TEST(PhaseNativeVarBoundsScaling, SetUnitsRetranscriptionRestagesAgainstTheNewUn
     phase->set_units(second);
     phase->transcribe();
 
+    const auto second_box = native_var_bounds_box(*phase->problem_);
     EXPECT_EQ(phase->num_var_bound_records(), 1u) << "set_units must not drop the declaration";
     for (int gidx : {1, 4, 7}) {
-        EXPECT_DOUBLE_EQ(phase->nlp_->x_lower_[gidx], -6.0) << "index " << gidx;
-        EXPECT_DOUBLE_EQ(phase->nlp_->x_upper_[gidx], 10.0) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(second_box.lower[gidx], -6.0) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(second_box.upper[gidx], 10.0) << "index " << gidx;
     }
-    native_var_bounds_expect_only(phase->nlp_, {1, 4, 7});
+    native_var_bounds_expect_only(second_box, {1, 4, 7});
 }
 
 TEST(PhaseNativeVarBoundsScaling, NonPositiveUnitUnderAutoScalingThrowsWithContext) {
@@ -658,16 +689,17 @@ TEST(PhaseNativeVarBounds, TwoPhaseProblemOffsetsGlobalIndices) {
     ocp.add_phase(phase1);
     ocp.transcribe();
 
-    ASSERT_EQ(ocp.nlp_->x_lower_.size(), 2 * kNativeVarBoundsPhaseVars);
+    const auto box = native_var_bounds_box(*ocp.problem_);
+    ASSERT_EQ(box.lower.size(), 2 * kNativeVarBoundsPhaseVars);
 
     // Phase 0 owns indices [0, 9); phase 1 owns [9, 18).
-    EXPECT_DOUBLE_EQ(ocp.nlp_->x_lower_[0], -1.0);
-    EXPECT_DOUBLE_EQ(ocp.nlp_->x_upper_[0], 1.0);
+    EXPECT_DOUBLE_EQ(box.lower[0], -1.0);
+    EXPECT_DOUBLE_EQ(box.upper[0], 1.0);
     for (int gidx : {9 + 1, 9 + 4, 9 + 7}) {
-        EXPECT_DOUBLE_EQ(ocp.nlp_->x_lower_[gidx], -5.0) << "index " << gidx;
-        EXPECT_DOUBLE_EQ(ocp.nlp_->x_upper_[gidx], 5.0) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(box.lower[gidx], -5.0) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(box.upper[gidx], 5.0) << "index " << gidx;
     }
-    native_var_bounds_expect_only(ocp.nlp_, {0, 10, 13, 16});
+    native_var_bounds_expect_only(box, {0, 10, 13, 16});
 }
 
 TEST(PhaseNativeVarBounds, SecondPhaseConflictNamesItsOwnPhaseNumber) {
@@ -792,7 +824,7 @@ TEST(PhaseNativeVarBounds, FuncNormAndDeltaBoundsRemainInequalityConstraints) {
     EXPECT_EQ(phase->num_var_bound_records(), 0u);
 
     phase->transcribe();
-    EXPECT_FALSE(phase->nlp_->has_variable_bounds());
+    EXPECT_TRUE(phase->problem_->declaration().variable_bounds.empty());
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -815,18 +847,18 @@ TEST(PhaseNativeVarBounds, LuVarBoundDeclarationLandsOnTheNlpBoundContract) {
     EXPECT_DOUBLE_EQ(phase->record_upper(0), 2.0);
 
     phase->transcribe();
-    ASSERT_TRUE(phase->nlp_->has_variable_bounds());
-    native_var_bounds_expect_only(phase->nlp_, {1, 4, 7});
+    const auto box = native_var_bounds_box(*phase->problem_);
+    EXPECT_FALSE(phase->problem_->declaration().variable_bounds.empty());
+    native_var_bounds_expect_only(box, {1, 4, 7});
     for (int gidx : {1, 4, 7}) {
-        EXPECT_DOUBLE_EQ(phase->nlp_->x_lower_[gidx], -1.0) << "index " << gidx;
-        EXPECT_DOUBLE_EQ(phase->nlp_->x_upper_[gidx], 2.0) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(box.lower[gidx], -1.0) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(box.upper[gidx], 2.0) << "index " << gidx;
     }
 }
 
-// add_lu_var_bounds (plural) accepts a multi-variable selector, something the
-// old inequality-row lowering never supported. It must resolve to one bound
-// record per variable, not one record spanning the whole selector, and each
-// record's box must reach every NLP index the Path region expands to.
+// add_lu_var_bounds (plural) accepts a multi-variable selector. It must resolve
+// to one bound record per variable, not one record spanning the whole selector,
+// and each record's box must reach every NLP index the Path region expands to.
 TEST(PhaseNativeVarBounds, MultiVariableSelectorRecordsOneBoundPerVariable) {
     auto phase = make_native_var_bounds_phase();
 
@@ -847,13 +879,14 @@ TEST(PhaseNativeVarBounds, MultiVariableSelectorRecordsOneBoundPerVariable) {
     }
 
     phase->transcribe();
-    ASSERT_TRUE(phase->nlp_->has_variable_bounds());
+    const auto box = native_var_bounds_box(*phase->problem_);
+    EXPECT_FALSE(phase->problem_->declaration().variable_bounds.empty());
     // Path expands var 0 to {0, 3, 6} and var 1 to {1, 4, 7}.
     for (int gidx : {0, 1, 3, 4, 6, 7}) {
-        EXPECT_DOUBLE_EQ(phase->nlp_->x_lower_[gidx], -3.0) << "index " << gidx;
-        EXPECT_DOUBLE_EQ(phase->nlp_->x_upper_[gidx], 3.0) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(box.lower[gidx], -3.0) << "index " << gidx;
+        EXPECT_DOUBLE_EQ(box.upper[gidx], 3.0) << "index " << gidx;
     }
-    native_var_bounds_expect_only(phase->nlp_, {0, 1, 3, 4, 6, 7});
+    native_var_bounds_expect_only(box, {0, 1, 3, 4, 6, 7});
 }
 
 TEST(PhaseNativeVarBounds, LowerAndUpperVarBoundDeclarationsLeaveTheOtherSideOpen) {
@@ -869,11 +902,12 @@ TEST(PhaseNativeVarBounds, LowerAndUpperVarBoundDeclarationsLeaveTheOtherSideOpe
     EXPECT_DOUBLE_EQ(phase->record_upper(1), 7.0);
 
     phase->transcribe();
-    ASSERT_TRUE(phase->nlp_->has_variable_bounds());
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_lower_[0], -1.0);
-    EXPECT_EQ(phase->nlp_->x_upper_[0], kNativeVarBoundsInf);
-    EXPECT_EQ(phase->nlp_->x_lower_[6], -kNativeVarBoundsInf);
-    EXPECT_DOUBLE_EQ(phase->nlp_->x_upper_[6], 7.0);
+    const auto box = native_var_bounds_box(*phase->problem_);
+    EXPECT_FALSE(phase->problem_->declaration().variable_bounds.empty());
+    EXPECT_DOUBLE_EQ(box.lower[0], -1.0);
+    EXPECT_EQ(box.upper[0], kNativeVarBoundsInf);
+    EXPECT_EQ(box.lower[6], -kNativeVarBoundsInf);
+    EXPECT_DOUBLE_EQ(box.upper[6], 7.0);
 }
 
 TEST(PhaseNativeVarBounds, LuVarBoundDeclarationRejectsAnInvertedInterval) {

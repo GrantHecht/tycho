@@ -79,10 +79,9 @@ class test_BlockControlEndToEnd(unittest.TestCase):
         return phase
 
     def _make_engine(self, **kwargs):
-        ipm = ast.solvers.InteriorPointSolver(**kwargs)
-        ipm.print_level = 0
-        ipm.eq_con_tol = 1.0e-8
-        return ipm
+        options = {"common.feasibility_tol": 1.0e-8}
+        options.update(kwargs)
+        return ast.solvers.IpmSolver(options)
 
     def test_blockconstant_endtoend_converges(self):
         # Reference objective: a fixed, densely-segmented BlockConstant solve
@@ -93,11 +92,11 @@ class test_BlockControlEndToEnd(unittest.TestCase):
 
         ref_result = ref_phase.solve(ref_ipm)
         self.assertEqual(
-            ref_result.flag,
-            ast.solvers.ConvergenceFlags.CONVERGED,
+            ref_result.status,
+            ast.solvers.SolveStatus.kOptimal,
             "Reference problem did not converge",
         )
-        ref_obj = ref_ipm.last_obj_val
+        ref_obj = ref_result.objective()
 
         # Solve under test: BlockConstant control (u_vars > 0), adaptive mesh
         # with ENDTOEND mesh-error criteria -> exercises the calc_global_error
@@ -107,7 +106,7 @@ class test_BlockControlEndToEnd(unittest.TestCase):
         phase.adaptive_mesh = True
         phase.set_num_partitions(1)
         ipm = self._make_engine()
-        ipm.qp_threads = 1
+        ipm.options["common.threads"] = 1
         phase.mesh_error_criteria = oc.MeshErrorAggregation.ENDTOEND
         phase.mesh_error_distributor = oc.MeshErrorAggregation.AVG
         phase.mesh_error_estimator = oc.MeshErrorEstimators.DEBOOR
@@ -117,8 +116,8 @@ class test_BlockControlEndToEnd(unittest.TestCase):
         result = phase.solve(ipm)
 
         self.assertEqual(
-            result.flag,
-            ast.solvers.ConvergenceFlags.CONVERGED,
+            result.status,
+            ast.solvers.SolveStatus.kOptimal,
             "Problem did not converge",
         )
         self.assertTrue(
@@ -130,7 +129,7 @@ class test_BlockControlEndToEnd(unittest.TestCase):
         # against block-0's stale control for every later block, which either
         # prevents convergence outright or lets the mesh "converge" against a
         # trajectory whose objective has drifted from the true optimum.
-        obj = ipm.last_obj_val
+        obj = result.objective()
         self.assertLess(
             abs(obj - ref_obj),
             0.1,

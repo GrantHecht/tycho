@@ -159,9 +159,13 @@ def navigate(Points, vM=1, wF=uniformWind):
     ocp.add_forward_link_equal_con(0, -1, [0, 1, 2], auto_scale="auto")
 
     # 6. Optimize
-    ipm = solvs.IPM()
-    ipm.set_eq_con_tol(tol)
-    ipm.set_kkt_tol(tol)
+    ipm = solvs.IPM(
+        {
+            "common.optimality_tol": tol,
+            "termination.complementarity_tol": 1.0e-6,
+            "common.feasibility_tol": tol,
+        }
+    )
     ocp.solve(ipm, presolve=True)
 
     out = []

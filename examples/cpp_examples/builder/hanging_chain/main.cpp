@@ -11,8 +11,7 @@ using namespace tycho::vf;
 using namespace tycho::oc;
 
 /// Build a Phase for a single chain-length value L.
-auto make_chain_phase(double a, double b, int n_segs, double L,
-                      tycho::solvers::InteriorPointSolver &ipm) {
+auto make_chain_phase(double a, double b, int n_segs, double L, tycho::solvers::IpmSolver &ipm) {
 
     auto ode = ODEBuilder(1, 1)
                    .define([](auto &args) { return args.u_var(0); })
@@ -74,15 +73,10 @@ int main() {
     constexpr int n_segs = 500;
     constexpr int n_jobs = 100;
 
-    tycho::solvers::InteriorPointSolver ipm;
-    // Matches the Python twin's engine configuration: line-search mode/max
-    // iters are real engine settings, not jet-path artifacts. print_level
-    // stays at its class default (0) here deliberately -- ClonedEngine
-    // (solve_pipeline.cpp) forces any InteriorPointSolver clone still at
-    // that default to a silent print_level for a jet run, so this ends up
-    // quiet without this example having to know that constant.
-    ipm.set_opt_ls_mode("L1");
-    ipm.set_max_ls_iters(2);
+    tycho::solvers::IpmSolver ipm;
+    // The classic search takes far fewer iterations here.
+    ipm.options() = hven::ipm_preset("classic");
+    // Jet runs every clone of this engine with one thread and no output.
 
     std::vector<std::shared_ptr<ODEPhaseBase>> jobs;
     jobs.reserve(n_jobs);

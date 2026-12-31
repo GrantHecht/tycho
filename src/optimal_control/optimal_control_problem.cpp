@@ -14,9 +14,12 @@
 
 #include "tycho/detail/optimal_control/phase/optimal_control_problem.h"
 
-#include "tycho/detail/solvers_vf/transcribed_aggregate.h"
+#include "tycho/detail/solvers_vf/transcribed_problem.h"
 
 #include "tycho/detail/vf/scaling/auto_scaling_utils.h"
+
+#include <array>
+#include <string>
 
 using tycho::solvers::ConstraintFunction;
 using tycho::solvers::ObjectiveFunction;
@@ -25,48 +28,41 @@ using tycho::vf::IOScaled;
 Eigen::VectorXd tycho::oc::OptimalControlProblemBase::get_input_scale(
     LinkFlags lflag, Eigen::Vector<PhaseRegionFlags, -1> regs, std::vector<VectorXi> phases_to_link,
     std::vector<VectorXi> XtUVars, std::vector<VectorXi> OPVars, std::vector<VectorXi> SPVars,
-    std::vector<VectorXi> LVars) {
+    std::vector<VectorXi> LVars) const {
 
-    std::vector<VectorXd> scales;
-    int size = 0;
+    // Input scales of one application of the link function.
+    auto application_scale = [&](std::size_t appl) {
+        std::vector<double> scales;
+        if (appl < phases_to_link.size()) {
+            for (int i = 0; i < phases_to_link[appl].size(); i++) {
+                int pnum = phases_to_link[appl][i];
+                VectorXd scale =
+                    this->phases[pnum]->get_input_scale(regs[i], XtUVars[i], OPVars[i], SPVars[i]);
+                scales.insert(scales.end(), scale.data(), scale.data() + scale.size());
+            }
+        }
+        if (appl < LVars.size()) {
+            bool scale_link_params = this->auto_scaling_ && this->lp_units_.size() > 0;
+            for (int i = 0; i < LVars[appl].size(); i++) {
+                scales.push_back(scale_link_params ? this->lp_units_[LVars[appl][i]] : 1.0);
+            }
+        }
+        return scales;
+    };
 
-    if (phases_to_link.size() > 0) {
-
-        for (int i = 0; i < phases_to_link[0].size(); i++) {
-
-            int pnum = phases_to_link[0][i];
-            auto flag = regs[i];
-            auto XtUV = XtUVars[i];
-            auto OPV = OPVars[i];
-            auto SPV = SPVars[i];
-
-            VectorXd scale = this->phases[pnum]->get_input_scale(flag, XtUV, OPV, SPV);
-            scales.push_back(scale);
-            size += scale.size();
+    std::vector<double> first = application_scale(0);
+    // The function is wrapped once for all its applications, so they must share their scales.
+    std::size_t num_appl = std::max(phases_to_link.size(), LVars.size());
+    for (std::size_t appl = 1; appl < num_appl; appl++) {
+        if (application_scale(appl) != first) {
+            throw std::invalid_argument(fmt::format(
+                "Automatic scaling: application {} of a link function has other units than its "
+                "first application. Add one link function for each set of units.",
+                appl));
         }
     }
 
-    if (LVars.size() > 0) {
-
-        VectorXd lscales(LVars[0].size());
-        for (int i = 0; i < LVars[0].size(); i++) {
-            lscales[i] = this->lp_units_[LVars[0][i]];
-            size++;
-        }
-        scales.push_back(lscales);
-    }
-
-    VectorXd input_scales(size);
-
-    int start = 0;
-
-    for (int i = 0; i < scales.size(); i++) {
-        size = scales[i].size();
-        input_scales.segment(start, size) = scales[i];
-        start += size;
-    }
-
-    return input_scales;
+    return Eigen::Map<const VectorXd>(first.data(), Eigen::Index(first.size()));
 }
 
 std::vector<Eigen::VectorXd> tycho::oc::OptimalControlProblemBase::get_test_inputs(
@@ -91,14 +87,17 @@ std::vector<Eigen::VectorXd> tycho::oc::OptimalControlProblemBase::get_test_inpu
             auto OPV = OPVars[i];
             auto SPV = SPVars[i];
 
+            this->phases[pnum]->check_trajectory(pnum);
             VectorXd input = this->phases[pnum]->get_test_inputs(flag, XtUV, OPV, SPV)[0];
             inputs.push_back(input);
             size += input.size();
         }
 
         VectorXd linput(LVars[j].size());
+        bool scale_link_params = this->auto_scaling_ && this->lp_units_.size() > 0;
         for (int i = 0; i < LVars[j].size(); i++) {
-            linput[i] = this->active_link_params_[LVars[j][i]];
+            double value = this->active_link_params_[LVars[j][i]];
+            linput[i] = scale_link_params ? value / this->lp_units_[LVars[j][i]] : value;
             size++;
         }
         inputs.push_back(linput);
@@ -120,7 +119,11 @@ std::vector<Eigen::VectorXd> tycho::oc::OptimalControlProblemBase::get_test_inpu
 }
 
 void tycho::oc::OptimalControlProblemBase::transcribe_phases(
-    std::shared_ptr<NonLinearProgram> nlp, tycho::solvers::TranscriptionDeclaration &declaration) {
+    tycho::solvers::TranscriptionDeclaration &declaration) {
+
+    for (int i = 0; i < this->phases.size(); i++) {
+        this->phases[i]->check_trajectory(i);
+    }
 
     if (this->phases.size() > 0) {
 
@@ -134,7 +137,7 @@ void tycho::oc::OptimalControlProblemBase::transcribe_phases(
             this->num_phase_vars_[i] = this->phases[i]->indexer_.num_phase_vars_;
         }
 
-        this->phases[0]->transcribe_phase(0, 0, 0, nlp, declaration, 0);
+        this->phases[0]->transcribe_phase(0, 0, 0, declaration, 0);
         this->num_phase_eq_cons_[0] = this->phases[0]->indexer_.num_phase_eq_cons_;
         this->num_phase_iq_cons_[0] = this->phases[0]->indexer_.num_phase_iq_cons_;
 
@@ -143,7 +146,7 @@ void tycho::oc::OptimalControlProblemBase::transcribe_phases(
             int Estart = this->num_phase_eq_cons_.segment(0, i).sum();
             int Istart = this->num_phase_iq_cons_.segment(0, i).sum();
 
-            this->phases[i]->transcribe_phase(Vstart, Estart, Istart, nlp, declaration, i);
+            this->phases[i]->transcribe_phase(Vstart, Estart, Istart, declaration, i);
             this->num_phase_eq_cons_[i] = this->phases[i]->indexer_.num_phase_eq_cons_;
             this->num_phase_iq_cons_[i] = this->phases[i]->indexer_.num_phase_iq_cons_;
         }
@@ -275,19 +278,10 @@ void tycho::oc::OptimalControlProblemBase::transcribe_links(
             Eq.link_flag_, Eq.phase_reg_flags_, Eq.phases_to_link_, Eq.xtu_vars_, Eq.op_vars_,
             Eq.sp_vars_, Eq.link_params_, Eq.func_.output_rows(), NextEq);
 
-        auto Func = Eq.func_;
-
-        if (this->auto_scaling_) {
-            VectorXd input_scales =
-                this->get_input_scale(Eq.link_flag_, Eq.phase_reg_flags_, Eq.phases_to_link_,
-                                      Eq.xtu_vars_, Eq.op_vars_, Eq.sp_vars_, Eq.link_params_);
-            VectorXd output_scales(Func.output_rows());
-            output_scales = Eq.output_scales_;
-            Func = IOScaled<decltype(Func)>(Eq.func_, input_scales, output_scales);
-        }
+        auto Func = this->scaled_link_function(Eq);
 
         Eq.global_index_ = declaration.add_equality(ConstraintFunction(Func, VC[0], VC[1]),
-                                                    ThreadingFlags::ByApplication);
+                                                    ThreadingFlags::kByApplication);
         this->num_eq_funs_++;
     }
     for (auto &[key, Iq] : this->link_inequalities_) {
@@ -295,19 +289,10 @@ void tycho::oc::OptimalControlProblemBase::transcribe_links(
             Iq.link_flag_, Iq.phase_reg_flags_, Iq.phases_to_link_, Iq.xtu_vars_, Iq.op_vars_,
             Iq.sp_vars_, Iq.link_params_, Iq.func_.output_rows(), NextIq);
 
-        auto Func = Iq.func_;
-
-        if (this->auto_scaling_) {
-            VectorXd input_scales =
-                this->get_input_scale(Iq.link_flag_, Iq.phase_reg_flags_, Iq.phases_to_link_,
-                                      Iq.xtu_vars_, Iq.op_vars_, Iq.sp_vars_, Iq.link_params_);
-            VectorXd output_scales(Func.output_rows());
-            output_scales = Iq.output_scales_;
-            Func = IOScaled<decltype(Func)>(Iq.func_, input_scales, output_scales);
-        }
+        auto Func = this->scaled_link_function(Iq);
 
         Iq.global_index_ = declaration.add_inequality(ConstraintFunction(Func, VC[0], VC[1]),
-                                                      ThreadingFlags::ByApplication);
+                                                      ThreadingFlags::kByApplication);
         this->num_iq_funs_++;
     }
     for (auto &[key, Ob] : this->link_objectives_) {
@@ -316,19 +301,10 @@ void tycho::oc::OptimalControlProblemBase::transcribe_links(
             Ob.link_flag_, Ob.phase_reg_flags_, Ob.phases_to_link_, Ob.xtu_vars_, Ob.op_vars_,
             Ob.sp_vars_, Ob.link_params_, Ob.func_.output_rows(), dummy);
 
-        auto Func = Ob.func_;
-
-        if (this->auto_scaling_) {
-            VectorXd input_scales =
-                this->get_input_scale(Ob.link_flag_, Ob.phase_reg_flags_, Ob.phases_to_link_,
-                                      Ob.xtu_vars_, Ob.op_vars_, Ob.sp_vars_, Ob.link_params_);
-            VectorXd output_scales(Func.output_rows());
-            output_scales = Ob.output_scales_;
-            Func = IOScaled<decltype(Func)>(Ob.func_, input_scales, output_scales);
-        }
+        auto Func = this->scaled_link_function(Ob);
 
         Ob.global_index_ = declaration.add_objective(ObjectiveFunction(Func, VC[0]),
-                                                     ThreadingFlags::ByApplication);
+                                                     ThreadingFlags::kByApplication);
 
         this->num_obj_funs_++;
     }
@@ -339,10 +315,18 @@ void tycho::oc::OptimalControlProblemBase::transcribe_links(
 
 void tycho::oc::OptimalControlProblemBase::calc_auto_scales() {
     for (int i = 0; i < this->phases.size(); i++) {
-        this->phases[i]->calc_auto_scales();
+        this->phases[i]->check_trajectory(i);
+    }
+    for (int i = 0; i < this->phases.size(); i++) {
+        if (this->phases[i]->auto_scaling_) {
+            this->phases[i]->calc_auto_scales();
+        }
     }
 
     auto calc_impl = [&](auto &funcmap) {
+        if (!this->auto_scaling_) {
+            return;
+        }
         for (auto &[key, func] : funcmap) {
             if (func.scale_mode_ == ScaleModes::AUTO) {
                 VectorXd input_scales = this->get_input_scale(
@@ -366,12 +350,17 @@ void tycho::oc::OptimalControlProblemBase::calc_auto_scales() {
 
 std::vector<double> tycho::oc::OptimalControlProblemBase::get_objective_scales() {
     std::vector<double> scales;
-    for (auto &[key, obj] : this->link_objectives_) {
-        if (obj.scale_mode_ == ScaleModes::AUTO) {
-            scales.push_back(obj.output_scales_[0]);
+    if (this->auto_scaling_) {
+        for (auto &[key, obj] : this->link_objectives_) {
+            if (obj.scale_mode_ == ScaleModes::AUTO) {
+                scales.push_back(obj.output_scales_[0]);
+            }
         }
     }
     for (auto phase : this->phases) {
+        if (!phase->auto_scaling_) {
+            continue;
+        }
         auto pscales = phase->get_objective_scales();
 
         for (auto s : pscales) {
@@ -382,34 +371,86 @@ std::vector<double> tycho::oc::OptimalControlProblemBase::get_objective_scales()
 }
 
 void tycho::oc::OptimalControlProblemBase::update_objective_scales(double scale) {
-    for (auto &[key, obj] : this->link_objectives_) {
-        if (obj.scale_mode_ == ScaleModes::AUTO) {
-            obj.output_scales_[0] = scale;
+    if (this->auto_scaling_) {
+        for (auto &[key, obj] : this->link_objectives_) {
+            if (obj.scale_mode_ == ScaleModes::AUTO) {
+                obj.output_scales_[0] = scale;
+            }
         }
     }
     for (auto phase : this->phases) {
-        phase->update_objective_scales(scale);
+        if (phase->auto_scaling_) {
+            phase->update_objective_scales(scale);
+        }
     }
+}
+
+double tycho::oc::OptimalControlProblemBase::objective_in_caller_scale(
+    double solver_value, const Eigen::VectorXd &x, std::string *error_note) const {
+    if (this->problem_ == nullptr) {
+        return solver_value;
+    }
+    const hven::AssemblyDeclaration &declaration = this->problem_->declaration();
+    std::vector<double> piece_scales(declaration.objectives.size(), 1.0);
+    auto record = [&](int global_index, double scale) {
+        if (global_index >= 0 && global_index < static_cast<int>(piece_scales.size())) {
+            piece_scales[global_index] = scale;
+        }
+    };
+    for (const auto &[key, obj] : this->link_objectives_) {
+        record(obj.global_index_, this->link_output_scales(obj)[0]);
+    }
+    for (const auto &phase : this->phases) {
+        phase->fill_objective_piece_scales(piece_scales);
+    }
+    return BackendProblemBase::rescale_objective(solver_value, x, declaration, piece_scales,
+                                                 error_note);
 }
 
 void tycho::oc::OptimalControlProblemBase::transcribe(bool showstats, bool showfuns) {
 
-    // Built into locals and committed together at the end, so a transcription
-    // that refuses part-way leaves the problem on the program it already had,
-    // with its published provider still describing that same program.
-    auto nlp = std::make_shared<NonLinearProgram>(this->num_partitions_);
+    for (int i = 0; i < this->phases.size(); i++) {
+        this->phases[i]->check_trajectory(i);
+    }
 
+    // The new problem is committed only after the whole transcription succeeds.
+    // Because transcribe_phases rewrites the per-phase row counts in place, the
+    // stored constraint values and multipliers are invalidated before it runs:
+    // a refusal part-way must not leave them readable under a new layout.
     check_functions();
-    if (this->auto_scaling_) {
+    bool any_phase_auto_scaling = false;
+    for (auto &phase : this->phases) {
+        if (phase->auto_scaling_) {
+            any_phase_auto_scaling = true;
+            break;
+        }
+    }
+    if (this->auto_scaling_ || any_phase_auto_scaling) {
         this->calc_auto_scales();
         if (this->sync_objective_scales_) {
-            // Ensure that all objectives have same scale factor to preserve meaning of un-scaled
-            // problem Common scale is mean of all separate scale factors
+            // One factor for every automatically scaled objective of the problem, so their
+            // weights against each other stay as given: the mean of the separate factors.
+            // Objectives of a phase, or links of a problem, whose flag is off are not
+            // scaled; with such an objective in AUTO mode the common factor is 1.
+            bool unscaled_objective = false;
+            if (!this->auto_scaling_) {
+                for (auto &[key, obj] : this->link_objectives_) {
+                    unscaled_objective |= obj.scale_mode_ == ScaleModes::AUTO;
+                }
+            }
+            for (auto &phase : this->phases) {
+                // Lists the phase's objectives in AUTO mode, whatever its flag is.
+                unscaled_objective |=
+                    !phase->auto_scaling_ && !phase->get_objective_scales().empty();
+            }
             auto objscales = this->get_objective_scales();
             if (objscales.size() > 0) {
-                double meanobjscale = std::accumulate(objscales.begin(), objscales.end(), 0.0) /
-                                      double(objscales.size());
-                this->update_objective_scales(meanobjscale);
+                double common_scale = 1.0;
+                if (!unscaled_objective) {
+                    common_scale = std::accumulate(objscales.begin(), objscales.end(), 0.0) /
+                                   double(objscales.size());
+                }
+                this->update_objective_scales(common_scale);
             }
         }
     }
@@ -428,7 +469,11 @@ void tycho::oc::OptimalControlProblemBase::transcribe(bool showstats, bool showf
         }
     } release{&this->phases};
 
-    this->transcribe_phases(nlp, declaration);
+    this->invalidate_post_opt_info();
+    for (auto &phase : this->phases) {
+        phase->invalidate_post_opt_info();
+    }
+    this->transcribe_phases(declaration);
     this->transcribe_links(declaration);
 
     this->num_prob_vars_ = this->num_phase_vars_.sum() + this->num_link_params_;
@@ -436,21 +481,23 @@ void tycho::oc::OptimalControlProblemBase::transcribe(bool showstats, bool showf
     this->num_prob_iq_cons_ = this->num_phase_iq_cons_.sum() + this->num_link_iq_cons_;
     if (showstats)
         this->print_stats(showfuns);
-    declaration.lay(*nlp, this->num_prob_vars_, this->num_prob_eq_cons_, this->num_prob_iq_cons_);
-    auto provider = std::make_shared<tycho::solvers::TranscribedAggregate>(nlp);
-
-    this->nlp_ = std::move(nlp);
-    this->provider_ = std::move(provider);
+    auto problem =
+        declaration.lay(this->num_prob_vars_, this->num_prob_eq_cons_, this->num_prob_iq_cons_);
+    for (auto &phase : this->phases) {
+        phase->indexer_.problem_ = problem;
+    }
+    this->problem_ = std::move(problem);
 
     //////DO NOT GET RID OF THIS!!!!!!//
     this->do_transcription_ = false;
 }
 
-tycho::ConvergenceFlags tycho::oc::OptimalControlProblemBase::run_adaptive_mesh(EngineRef engine,
-                                                                                Mode mode,
-                                                                                SolveResult &r) {
+tycho::solvers::AmrLoopOutcome
+tycho::oc::OptimalControlProblemBase::run_adaptive_mesh(EngineRef engine, Mode mode,
+                                                        SolveResult &r) {
+    this->init_meshs();
     // The mesh-loop mechanics (stage bookkeeping, the re-transcription gate,
-    // the residual-report check, warm seeding, the banner/timer) live once in
+    // warm seeding, the banner/timer) live once in
     // BackendProblemBase::run_amr_loop(); only the mesh-representation-
     // specific pieces are supplied here.
     BackendProblemBase::AmrLoopHooks hooks;
@@ -461,7 +508,7 @@ tycho::ConvergenceFlags tycho::oc::OptimalControlProblemBase::run_adaptive_mesh(
     hooks.converged_message = "All Meshes Converged";
     hooks.not_converged_message = "All Meshes Not Converged";
 
-    return this->run_amr_loop(engine, mode, r, this->mesh_abort_flag_, this->max_mesh_iters_,
+    return this->run_amr_loop(engine, mode, r, this->mesh_abort_status_, this->max_mesh_iters_,
                               this->solve_only_first_, this->print_mesh_info_, hooks);
 }
 
@@ -497,9 +544,10 @@ void tycho::oc::OptimalControlProblemBase::print_stats(bool showfuns) {
             cout << "************************************************************" << endl << endl;
             const int index = this->start_obj_ + i;
             if (this->declaration_ != nullptr) {
-                this->declaration_->objective(index).print_data();
-            } else if (this->nlp_ != nullptr && index < int(this->nlp_->objectives_.size())) {
-                this->nlp_->objectives_[index].print_data();
+                tycho::solvers::print_piece(this->declaration_->objective(index));
+            } else if (this->problem_ != nullptr &&
+                       index < int(this->problem_->declaration().objectives.size())) {
+                tycho::solvers::print_piece(this->problem_->declaration().objectives[index]);
             }
         }
         cout << "Equality Constraints" << endl << endl;
@@ -508,10 +556,11 @@ void tycho::oc::OptimalControlProblemBase::print_stats(bool showfuns) {
             cout << "************************************************************" << endl << endl;
             const int index = this->start_eq_ + i;
             if (this->declaration_ != nullptr) {
-                this->declaration_->equality(index).print_data();
-            } else if (this->nlp_ != nullptr &&
-                       index < int(this->nlp_->equality_constraints_.size())) {
-                this->nlp_->equality_constraints_[index].print_data();
+                tycho::solvers::print_piece(this->declaration_->equality(index));
+            } else if (this->problem_ != nullptr &&
+                       index < int(this->problem_->declaration().equality_constraints.size())) {
+                tycho::solvers::print_piece(
+                    this->problem_->declaration().equality_constraints[index]);
             }
         }
         cout << "Inequality Constraints" << endl << endl;
@@ -520,10 +569,11 @@ void tycho::oc::OptimalControlProblemBase::print_stats(bool showfuns) {
             cout << "************************************************************" << endl << endl;
             const int index = this->start_iq_ + i;
             if (this->declaration_ != nullptr) {
-                this->declaration_->inequality(index).print_data();
-            } else if (this->nlp_ != nullptr &&
-                       index < int(this->nlp_->inequality_constraints_.size())) {
-                this->nlp_->inequality_constraints_[index].print_data();
+                tycho::solvers::print_piece(this->declaration_->inequality(index));
+            } else if (this->problem_ != nullptr &&
+                       index < int(this->problem_->declaration().inequality_constraints.size())) {
+                tycho::solvers::print_piece(
+                    this->problem_->declaration().inequality_constraints[index]);
             }
         }
     }

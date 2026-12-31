@@ -98,7 +98,9 @@ intersphinx_mapping = {
 # doi.org (cited in index.md's ASSET paper reference) 403s automated linkcheck
 # bots while resolving fine for a real browser — a known publisher-DOI-host
 # false positive, not a broken link. Ignored rather than chased.
-linkcheck_ignore = [r"^https://doi\.org/"]
+# www.intel.com (cited in building.md's oneAPI MKL install link) refuses
+# automated linkcheck bots with a 403 while resolving fine for a real browser.
+linkcheck_ignore = [r"^https://doi\.org/", r"^https://www\.intel\.com/"]
 
 # Strict mode (enabled in CI; relaxed locally if desired)
 nitpicky = True
@@ -123,6 +125,7 @@ nitpick_ignore_regex = [
     # so trailing context must be absorbed (use ``.*<.*`` not ``.*<.*>``).
     ("cpp:identifier", r"tycho(::.*)?"),
     ("cpp:identifier", r"Eigen(::.*)?"),
+    ("cpp:identifier", r"hven(::.*)?"),
     ("cpp:identifier", r".*<.*"),  # any template instantiation, incl. ``::value`` tails
     ("cpp:identifier", r".*::.*"),  # any unqualified-rendered nested name (Base::IRC, …)
     ("cpp:identifier", r"Dense(First|Second)Derivatives.*"),
@@ -143,10 +146,10 @@ nitpick_ignore_regex = [
     # document as resolvable cross-reference targets. These are auto-generated
     # signature xrefs, not authored links, so they are absorbed by class rather
     # than enumerated. ``ScaleType``/``RegionType``/``VarIndexType`` are
-    # phase-internal index typedefs; ``MeshIterateInfo`` and ``InteriorPointSolver`` are
+    # phase-internal index typedefs; ``MeshIterateInfo`` and ``IpmSolver`` are
     # cross-subsystem types not documented under the OC page's Doxygen subset;
     # a lone ``vf`` is a bare namespace fragment from a return-type signature.
-    ("cpp:identifier", r"(ScaleType|RegionType|VarIndexType|MeshIterateInfo|InteriorPointSolver|vf)"),
+    ("cpp:identifier", r"(ScaleType|RegionType|VarIndexType|MeshIterateInfo|IpmSolver|vf)"),
     # Python: autodoc'ing the compiled tychopy.vector_functions module surfaces
     # the nanobind-bound VF expression types and the NumPy-style docstring prose
     # pseudo-types (``shape (n,)``, ``tuple[numpy.ndarray, ...]``, ``(int, int)``,

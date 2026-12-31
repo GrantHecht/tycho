@@ -14,7 +14,7 @@
 
 #include "tycho/detail/optimal_control/phase/ode_phase_base.h"
 
-#include "tycho/detail/solvers_vf/transcribed_aggregate.h"
+#include "tycho/detail/solvers_vf/transcribed_problem.h"
 
 #include "tycho/detail/optimal_control/transcription/lgl_control_splines.h"
 #include "tycho/detail/optimal_control/transcription/lgl_integrals.h"
@@ -26,6 +26,8 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <string>
+#include <variant>
 
 using tycho::vf::Arguments;
 using tycho::vf::IOScaled;
@@ -427,11 +429,12 @@ int tycho::oc::ODEPhaseBase::add_delta_var_objective(VarIndexType var, double sc
 }
 
 std::vector<Eigen::VectorXd> tycho::oc::ODEPhaseBase::return_costate_traj() const {
-    if (!this->post_opt_info_valid_) {
-        throw std::invalid_argument(
-            "No costates to return,a solve or optimize call must be made before "
-            "returning the costate trajectory ");
-    }
+    this->check_trajectory();
+    tycho::solvers::require_post_opt_multipliers(
+        this->post_opt_info_valid_, this->multipliers_loaded_,
+        "No costates to return,a solve or optimize call must be made before "
+        "returning the costate trajectory ",
+        "No costates to return, the ");
 
     auto traj_temp =
         this->indexer_.get_func_eq_multipliers(this->dynamics_func_index_, this->active_eq_lmults_);
@@ -491,6 +494,7 @@ std::vector<Eigen::VectorXd> tycho::oc::ODEPhaseBase::return_costate_traj() cons
 }
 
 std::vector<Eigen::VectorXd> tycho::oc::ODEPhaseBase::return_traj_error() const {
+    this->check_trajectory();
 
     if (!this->post_opt_info_valid_) {
         throw std::invalid_argument(
@@ -540,15 +544,9 @@ void tycho::oc::ODEPhaseBase::set_traj(const std::vector<Eigen::VectorXd> &mesh,
     if (mesh.size() == 0) {
         throw std::invalid_argument("Input trajectory is empty");
     }
+    this->check_traj_rows(mesh);
     if (DPB.sum() < 2) {
         throw std::invalid_argument("Phase must have least 2 segments/defects.");
-    }
-    int msize = mesh[0].size();
-    if (msize != this->table_.xtu_vars_) {
-        throw std::invalid_argument(
-            fmt::format("User Input Error in function set_traj for ODE:{0}. Dimension of Input "
-                        "States({1}) does not match expected dimensions of the ODE({2})",
-                        this->table_.ode_.name(), msize, this->table_.xtu_vars_));
     }
     if ((DBS.size() - 1) != DPB.size()) {
         throw std::invalid_argument(
@@ -561,8 +559,11 @@ void tycho::oc::ODEPhaseBase::set_traj(const std::vector<Eigen::VectorXd> &mesh,
             throw std::invalid_argument("NaN detected in State Vector in ODEPhaseBase::set_traj");
         }
     }
-
-    this->table_.load_uneven_data(DPB.sum(), mesh);
+    this->table_.check_input(mesh);
+    if (mesh.size() < 2) {
+        throw std::invalid_argument(
+            fmt::format("Input trajectory must have at least 2 nodes, got {}.", mesh.size()));
+    }
 
     if (LerpTraj) {
 
@@ -604,7 +605,10 @@ void tycho::oc::ODEPhaseBase::set_traj(const std::vector<Eigen::VectorXd> &mesh,
         }
 
     } else {
-        this->active_traj_ = this->table_.nd_distribute(DBS, DPB);
+        LGLInterpTable raw(this->table_);
+        raw.set_method(TranscriptionModes::LGL3);
+        raw.load_exact_data(mesh);
+        this->active_traj_ = raw.nd_distribute(this->table_.t_spacing_, DBS, DPB);
     }
 
     this->def_bin_spacing_ = DBS;
@@ -618,22 +622,16 @@ void tycho::oc::ODEPhaseBase::set_traj(const std::vector<Eigen::VectorXd> &mesh,
 void tycho::oc::ODEPhaseBase::set_traj(const std::vector<Eigen::VectorXd> &mesh) {
     /// Sets phase to have same number of defects and spacing as input trajectory
 
+    if (mesh.size() == 0) {
+        throw std::invalid_argument("Input trajectory is empty");
+    }
+    this->check_traj_rows(mesh);
     int numdefects = (mesh.size() - 1) / (this->num_tran_card_states_ - 1);
     int numrem = (mesh.size() - 1) % (this->num_tran_card_states_ - 1);
 
     if (numrem != 0) {
         throw std::invalid_argument(
             "Number of states in mesh inconsistent with transcription type.");
-    }
-    if (mesh.size() == 0) {
-        throw std::invalid_argument("Input trajectory is empty");
-    }
-    int msize = mesh[0].size();
-    if (msize != this->table_.xtu_vars_) {
-        throw std::invalid_argument(
-            fmt::format("User Input Error in function set_traj for ODE:{0}. Dimension of Input "
-                        "States({1}) does not match expected dimensions of the ODE({2})",
-                        this->table_.ode_.name(), msize, this->table_.xtu_vars_));
     }
     for (auto &X : mesh) {
         if (X.hasNaN()) {
@@ -664,6 +662,7 @@ void tycho::oc::ODEPhaseBase::set_traj(const std::vector<Eigen::VectorXd> &mesh)
 }
 
 void tycho::oc::ODEPhaseBase::refine_traj_manual(VectorXd DBS, VectorXi DPB) {
+    this->check_trajectory();
     if ((DBS.size() - 1) != DPB.size()) {
         throw std::invalid_argument(fmt::format(
             "User Input Error in function refine_traj_manual for ODE:{0}. Size of Defect Bin "
@@ -681,6 +680,7 @@ void tycho::oc::ODEPhaseBase::refine_traj_manual(VectorXd DBS, VectorXi DPB) {
 }
 
 std::vector<Eigen::VectorXd> tycho::oc::ODEPhaseBase::refine_traj_equal(int n) {
+    this->check_trajectory();
     this->check_mesh();
     this->mesh_iters_.back().up_numsegs_ = n;
     Eigen::VectorXi dpb = VectorXi::Ones(n);
@@ -691,6 +691,7 @@ std::vector<Eigen::VectorXd> tycho::oc::ODEPhaseBase::refine_traj_equal(int n) {
 }
 
 void tycho::oc::ODEPhaseBase::refine_traj_auto() {
+    this->check_trajectory();
     this->check_mesh();
     this->update_mesh();
     if (this->print_mesh_info_) {
@@ -707,10 +708,8 @@ void tycho::oc::ODEPhaseBase::sub_variables(PhaseRegionFlags reg, VectorXi indic
     }
     const bool needs_traj = (reg == PhaseRegionFlags::Front || reg == PhaseRegionFlags::Back ||
                              reg == PhaseRegionFlags::Path);
-    if (needs_traj && this->active_traj_.empty()) {
-        throw std::invalid_argument(
-            "ODEPhaseBase::sub_variables: no trajectory loaded; call set_traj before "
-            "substituting Front/Back/Path variables");
+    if (needs_traj) {
+        this->check_trajectory();
     }
     switch (reg) {
     case PhaseRegionFlags::Front: {
@@ -869,7 +868,7 @@ void tycho::oc::ODEPhaseBase::transcribe_integrals() {
         }
 
         ThreadingFlags thread_mode =
-            ob.func_.thread_safe() ? ThreadingFlags::ByApplication : ThreadingFlags::MainThread;
+            ob.func_.thread_safe() ? ThreadingFlags::kByApplication : ThreadingFlags::kMainThread;
 
         int Gindex = this->indexer_.add_objective(obj, PhaseReg, xtrap, ob.op_vars_, ob.sp_vars_,
                                                   thread_mode);
@@ -921,7 +920,7 @@ void tycho::oc::ODEPhaseBase::transcribe_integrals() {
         }
 
         ThreadingFlags thread_mode =
-            ob.func_.thread_safe() ? ThreadingFlags::ByApplication : ThreadingFlags::MainThread;
+            ob.func_.thread_safe() ? ThreadingFlags::kByApplication : ThreadingFlags::kMainThread;
 
         // Built in place, so it has no nameable type to register an adapter for:
         // wrapping it hands the scaling expression itself to the constraint
@@ -939,7 +938,7 @@ void tycho::oc::ODEPhaseBase::transcribe_integrals() {
 void tycho::oc::ODEPhaseBase::transcribe_basic_funcs() {
     for (auto &[key, eq] : this->user_equalities_) {
         ThreadingFlags thread_mode =
-            eq.func_.thread_safe() ? ThreadingFlags::ByApplication : ThreadingFlags::MainThread;
+            eq.func_.thread_safe() ? ThreadingFlags::kByApplication : ThreadingFlags::kMainThread;
         if (eq.region_flag_ == PhaseRegionFlags::Path ||
             eq.region_flag_ == PhaseRegionFlags::PairWisePath)
             eq.func_.enable_vectorization(this->enable_vectorization_);
@@ -963,7 +962,7 @@ void tycho::oc::ODEPhaseBase::transcribe_basic_funcs() {
     }
     for (auto &[key, iq] : this->user_inequalities_) {
         ThreadingFlags thread_mode =
-            iq.func_.thread_safe() ? ThreadingFlags::ByApplication : ThreadingFlags::MainThread;
+            iq.func_.thread_safe() ? ThreadingFlags::kByApplication : ThreadingFlags::kMainThread;
         if (iq.region_flag_ == PhaseRegionFlags::Path ||
             iq.region_flag_ == PhaseRegionFlags::PairWisePath) {
 
@@ -989,7 +988,7 @@ void tycho::oc::ODEPhaseBase::transcribe_basic_funcs() {
     }
     for (auto &[key, ob] : this->user_state_objectives_) {
         ThreadingFlags thread_mode =
-            ob.func_.thread_safe() ? ThreadingFlags::ByApplication : ThreadingFlags::MainThread;
+            ob.func_.thread_safe() ? ThreadingFlags::kByApplication : ThreadingFlags::kMainThread;
         if (ob.region_flag_ == PhaseRegionFlags::Path ||
             ob.region_flag_ == PhaseRegionFlags::PairWisePath)
             ob.func_.enable_vectorization(this->enable_vectorization_);
@@ -1028,7 +1027,7 @@ void tycho::oc::ODEPhaseBase::transcribe_axis_funcs() {
 
     for (int i = 0; i < this->indexer_.num_nodal_states_ - 2; i++) {
         AxisFuncs.emplace_back(SingleMeshSpacing(cspace[i + 1]));
-        ThreadingFlags thrt = ThreadingFlags::Thread0;
+        ThreadingFlags thrt = ThreadingFlags::kThread0;
         for (int j = 0; j < this->num_partitions_; j++) {
             if (i >= bins(j) && i < bins(j + 1)) {
                 thrt = static_cast<ThreadingFlags>(j);
@@ -1046,11 +1045,11 @@ void tycho::oc::ODEPhaseBase::transcribe_axis_funcs() {
     if (this->transcription_mode_ == TranscriptionModes::LGL7) {
         LGLMeshSpacing<4> axcon7;
         this->indexer_.add_equality(axcon7, PhaseRegionFlags::DefectPath, tloc, empty, empty,
-                                    ThreadingFlags::ByApplication);
+                                    ThreadingFlags::kByApplication);
     } else if (this->transcription_mode_ == TranscriptionModes::LGL5) {
         LGLMeshSpacing<3> axcon5;
         this->indexer_.add_equality(axcon5, PhaseRegionFlags::DefectPath, tloc, empty, empty,
-                                    ThreadingFlags::ByApplication);
+                                    ThreadingFlags::kByApplication);
     }
 
     this->indexer_.add_partitioned_equality(AxisFuncs, PhaseRegionFlags::FrontNodalBackPath, tloc,
@@ -1080,14 +1079,14 @@ void tycho::oc::ODEPhaseBase::transcribe_control_funcs() {
 
                 this->control_funcs_index_ = this->indexer_.add_equality(
                     lgl7spln2, PhaseRegionFlags::DefectPairWisePath, TUvarT, empty, empty,
-                    ThreadingFlags::ByApplication);
+                    ThreadingFlags::kByApplication);
 
             } else if (this->control_mode_ == ControlModes::FirstOrderSpline) {
                 LGLControlSpline<4, -1, 1> lgl7spln1(this->u_vars());
 
                 this->control_funcs_index_ = this->indexer_.add_equality(
                     lgl7spln1, PhaseRegionFlags::DefectPairWisePath, TUvarT, empty, empty,
-                    ThreadingFlags::ByApplication);
+                    ThreadingFlags::kByApplication);
             }
         }
     } else if (this->transcription_mode_ == TranscriptionModes::LGL5) {
@@ -1098,7 +1097,7 @@ void tycho::oc::ODEPhaseBase::transcribe_control_funcs() {
 
                 this->control_funcs_index_ = this->indexer_.add_equality(
                     lgl5spln1, PhaseRegionFlags::DefectPairWisePath, TUvarT, empty, empty,
-                    ThreadingFlags::ByApplication);
+                    ThreadingFlags::kByApplication);
             }
         }
     }
@@ -1178,7 +1177,8 @@ Eigen::VectorXd tycho::oc::ODEPhaseBase::get_input_scale(PhaseRegionFlags flag, 
     // check_param_region_invariant rejects that binding at construction (the phase indexer
     // binds Params/ODEParams/StaticParams regions from op/sp vars only and ignores
     // xtu_vars_, see PhaseIndexer::make_Vindex_Cindex). A param-region `flag` arriving
-    // here with indices in OPV/SPV is valid and scales correctly.
+    // here with indices in OPV/SPV is valid and scales correctly. When this phase's
+    // auto_scaling_ is off its variables are not scaled, so every input scale is 1.
     int nloops;
     switch (flag) {
     case PhaseRegionFlags::Front:
@@ -1204,6 +1204,9 @@ Eigen::VectorXd tycho::oc::ODEPhaseBase::get_input_scale(PhaseRegionFlags flag, 
     }
 
     int isize = XtUV.size() * nloops + OPV.size() + SPV.size();
+    if (!this->auto_scaling_) {
+        return Eigen::VectorXd::Ones(isize);
+    }
     VectorXd scales(isize);
 
     int next = 0;
@@ -1228,6 +1231,7 @@ Eigen::VectorXd tycho::oc::ODEPhaseBase::get_input_scale(PhaseRegionFlags flag, 
 std::vector<Eigen::VectorXd> tycho::oc::ODEPhaseBase::get_test_inputs(PhaseRegionFlags flag,
                                                                       VectorXi XtUV, VectorXi OPV,
                                                                       VectorXi SPV) const {
+    this->check_trajectory();
 
     // See the param-region note in get_input_scale: test values, like scales, are drawn
     // per index vector (XtUV from the trajectory state block, OPV from the trajectory with
@@ -1378,6 +1382,37 @@ void tycho::oc::ODEPhaseBase::update_objective_scales(double scale) {
             obj.output_scales_[0] = scale * this->xtup_units_[this->t_var()];
         }
     }
+}
+
+void tycho::oc::ODEPhaseBase::fill_objective_piece_scales(std::vector<double> &piece_scales) const {
+    auto record = [&](int global_index, double scale) {
+        if (global_index >= 0 && global_index < static_cast<int>(piece_scales.size())) {
+            piece_scales[global_index] = scale;
+        }
+    };
+    for (const auto &[key, obj] : this->user_state_objectives_) {
+        record(obj.global_index_, this->auto_scaling_ ? obj.output_scales_[0] : 1.0);
+    }
+    for (const auto &[key, obj] : this->user_integrands_) {
+        double scale = 1.0;
+        if (this->auto_scaling_) {
+            scale = obj.output_scales_[0] / this->xtup_units_[this->t_var()];
+        }
+        record(obj.global_index_, scale);
+    }
+}
+
+double tycho::oc::ODEPhaseBase::objective_in_caller_scale(double solver_value,
+                                                          const Eigen::VectorXd &x,
+                                                          std::string *error_note) const {
+    if (this->problem_ == nullptr) {
+        return solver_value;
+    }
+    const hven::AssemblyDeclaration &declaration = this->problem_->declaration();
+    std::vector<double> piece_scales(declaration.objectives.size(), 1.0);
+    this->fill_objective_piece_scales(piece_scales);
+    return BackendProblemBase::rescale_objective(solver_value, x, declaration, piece_scales,
+                                                 error_note);
 }
 
 void tycho::oc::ODEPhaseBase::transcribe_var_bounds(TranscriptionDeclaration &declaration,
@@ -1531,11 +1566,10 @@ void tycho::oc::ODEPhaseBase::transcribe_var_bounds(TranscriptionDeclaration &de
 }
 
 void tycho::oc::ODEPhaseBase::transcribe_phase(int vo, int eqo, int iqo,
-                                               std::shared_ptr<NonLinearProgram> np,
                                                TranscriptionDeclaration &declaration, int pnum)
 
 {
-    this->indexer_.begin_indexing(np, declaration, vo, eqo, iqo);
+    this->indexer_.begin_indexing(declaration, vo, eqo, iqo);
 
     this->transcribe_dynamics();
     this->transcribe_axis_funcs();
@@ -1550,13 +1584,11 @@ void tycho::oc::ODEPhaseBase::transcribe_phase(int vo, int eqo, int iqo,
 }
 
 void tycho::oc::ODEPhaseBase::transcribe(bool showstats, bool showfuns) {
+    this->check_trajectory();
     // Built into locals and committed together at the end, so a transcription
-    // that refuses part-way leaves the phase on the program it already had, with
-    // its published provider still describing that same program.
-    auto nlp = std::make_shared<NonLinearProgram>(this->num_partitions_);
-
-    this->init_indexing();
-
+    // that refuses part-way leaves the phase on the problem it already had.
+    // The checks and auto-scaling run before init_indexing(): a refusal there
+    // leaves the indexer describing the previous transcription.
     this->check_functions(0);
     if (this->auto_scaling_) {
         this->calc_auto_scales();
@@ -1571,13 +1603,14 @@ void tycho::oc::ODEPhaseBase::transcribe(bool showstats, bool showfuns) {
             }
         }
     }
+    this->init_indexing();
 
     TranscriptionDeclaration declaration(this->num_partitions_);
     // Clears the indexer's view of the declaration however this call ends: the
     // declaration is a local, and a refusal below must not leave the indexer
     // naming storage that is gone.
     tycho::solvers::DeclarationBinding binding(this->indexer_.declaration_, declaration);
-    this->transcribe_phase(0, 0, 0, nlp, declaration, 0);
+    this->transcribe_phase(0, 0, 0, declaration, 0);
     if (showstats)
         this->indexer_.print_stats(showfuns);
 
@@ -1590,50 +1623,24 @@ void tycho::oc::ODEPhaseBase::transcribe(bool showstats, bool showfuns) {
                    this->indexer_.num_phase_eq_cons_, this->indexer_.num_phase_vars_);
     }
 
-    declaration.lay(*nlp, this->indexer_.num_phase_vars_, this->indexer_.num_phase_eq_cons_,
-                    this->indexer_.num_phase_iq_cons_);
-    auto provider = std::make_shared<tycho::solvers::TranscribedAggregate>(nlp);
-
-    this->nlp_ = std::move(nlp);
-    this->provider_ = std::move(provider);
-}
-
-void tycho::oc::ODEPhaseBase::test_partitions(int i, int j, int n) {
-    this->reset_transcription();
-
-    auto nlp1 = std::make_shared<NonLinearProgram>(i);
-    this->init_indexing();
-    {
-        TranscriptionDeclaration declaration(i);
-        tycho::solvers::DeclarationBinding binding(this->indexer_.declaration_, declaration);
-        this->transcribe_phase(0, 0, 0, nlp1, declaration, 0);
-        declaration.lay(*nlp1, this->indexer_.num_phase_vars_, this->indexer_.num_phase_eq_cons_,
+    auto problem =
+        declaration.lay(this->indexer_.num_phase_vars_, this->indexer_.num_phase_eq_cons_,
                         this->indexer_.num_phase_iq_cons_);
-    }
-
-    auto nlp2 = std::make_shared<NonLinearProgram>(j);
-    this->init_indexing();
-    {
-        TranscriptionDeclaration declaration(j);
-        tycho::solvers::DeclarationBinding binding(this->indexer_.declaration_, declaration);
-        this->transcribe_phase(0, 0, 0, nlp2, declaration, 0);
-        declaration.lay(*nlp2, this->indexer_.num_phase_vars_, this->indexer_.num_phase_eq_cons_,
-                        this->indexer_.num_phase_iq_cons_);
-    }
-
-    Eigen::VectorXd v = this->make_solver_input();
-    NonLinearProgram::nlp_test(v, n, nlp1, nlp2);
-
-    this->reset_transcription();
+    this->indexer_.problem_ = problem;
+    this->problem_ = std::move(problem);
+    // The stored row values and multipliers belong to the previous layout.
+    this->invalidate_post_opt_info();
 }
 
 bool tycho::oc::ODEPhaseBase::check_mesh() {
+    this->check_trajectory();
+    this->mesh_converged_ = false;
 
     Eigen::VectorXd tsnd;
     Eigen::MatrixXd mesh_errors;
     Eigen::MatrixXd mesh_dist;
 
-    this->table_.load_exact_data(this->active_traj_);
+    this->check_traj_nodes();
 
     if (this->mesh_error_estimator_ == MeshErrorEstimators::INTEGRATOR ||
         this->transcription_mode_ == TranscriptionModes::CentralShooting) {
@@ -1647,12 +1654,17 @@ bool tycho::oc::ODEPhaseBase::check_mesh() {
     Eigen::VectorXd error = mesh_errors.colwise().lpNorm<Eigen::Infinity>();
     Eigen::VectorXd dist = mesh_dist.colwise().lpNorm<Eigen::Infinity>();
 
-    this->mesh_iters_.emplace_back(this->num_defects_, this->mesh_tol_, tsnd, error, dist);
-
-    if (this->mesh_error_criteria_ == MeshErrorAggregation::ENDTOEND ||
-        this->mesh_error_distributor_ == MeshErrorAggregation::ENDTOEND) {
+    const bool use_global = this->mesh_error_criteria_ == MeshErrorAggregation::ENDTOEND ||
+                            this->mesh_error_distributor_ == MeshErrorAggregation::ENDTOEND;
+    double global_error = 0.0;
+    if (use_global) {
         Eigen::VectorXd error_vec = this->calc_global_error();
-        this->mesh_iters_.back().global_error_ = error_vec.lpNorm<Eigen::Infinity>();
+        global_error = error_vec.lpNorm<Eigen::Infinity>();
+    }
+
+    this->mesh_iters_.emplace_back(this->num_defects_, this->mesh_tol_, tsnd, error, dist);
+    if (use_global) {
+        this->mesh_iters_.back().global_error_ = global_error;
     }
 
     double error_crit;
@@ -1681,7 +1693,7 @@ bool tycho::oc::ODEPhaseBase::check_mesh() {
 }
 
 void tycho::oc::ODEPhaseBase::update_mesh() {
-
+    this->check_trajectory();
     double ntemp = 0;
     for (int i = 0; i < this->mesh_iters_.back().error_.size() - 1; i++) {
 
@@ -1732,6 +1744,7 @@ void tycho::oc::ODEPhaseBase::update_mesh() {
 }
 
 Eigen::VectorXd tycho::oc::ODEPhaseBase::calc_switches() {
+    this->check_trajectory();
 
     Eigen::MatrixXd uvals(this->u_vars(), this->active_traj_.size());
     Eigen::VectorXd tsnd(this->active_traj_.size());
@@ -1772,10 +1785,11 @@ Eigen::VectorXd tycho::oc::ODEPhaseBase::calc_switches() {
     return utils::stdvector_to_eigenvector(switches);
 }
 
-tycho::ConvergenceFlags tycho::oc::ODEPhaseBase::run_adaptive_mesh(EngineRef engine, Mode mode,
-                                                                   SolveResult &r) {
+tycho::solvers::AmrLoopOutcome
+tycho::oc::ODEPhaseBase::run_adaptive_mesh(EngineRef engine, Mode mode, SolveResult &r) {
+    this->init_mesh_refinement();
     // The mesh-loop mechanics (stage bookkeeping, the re-transcription gate,
-    // the residual-report check, warm seeding, the banner/timer) live once in
+    // warm seeding, the banner/timer) live once in
     // BackendProblemBase::run_amr_loop(); only the mesh-representation-
     // specific pieces are supplied here.
     BackendProblemBase::AmrLoopHooks hooks;
@@ -1783,7 +1797,10 @@ tycho::ConvergenceFlags tycho::oc::ODEPhaseBase::run_adaptive_mesh(EngineRef eng
     hooks.mesh_converged = [this](int i) {
         return this->check_mesh() && !((i == 0) && this->force_one_mesh_iter_);
     };
-    hooks.update_mesh = [this]() { this->update_mesh(); };
+    hooks.update_mesh = [this]() {
+        this->mesh_converged_ = false;
+        this->update_mesh();
+    };
     hooks.print_iteration = [this](int iter) {
         MeshIterateInfo::print_header(iter);
         this->mesh_iters_.back().print(0);
@@ -1791,6 +1808,6 @@ tycho::ConvergenceFlags tycho::oc::ODEPhaseBase::run_adaptive_mesh(EngineRef eng
     hooks.converged_message = "Mesh Converged";
     hooks.not_converged_message = "Mesh Not Converged";
 
-    return this->run_amr_loop(engine, mode, r, this->mesh_abort_flag_, this->max_mesh_iters_,
+    return this->run_amr_loop(engine, mode, r, this->mesh_abort_status_, this->max_mesh_iters_,
                               this->solve_only_first_, this->print_mesh_info_, hooks);
 }

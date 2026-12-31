@@ -2,39 +2,31 @@
 // Tycho (Copyright 2026-present Grant R. Hecht, Apache 2.0 — see LICENSE.txt)
 // =============================================================================
 //
-// The value a tycho transcription hands the model contract.
+// The declaration a tycho transcription fills and lays.
 //
-// Transcription used to write the solver program's own members: it pushed
-// pieces onto the program's three master lists, wrote each piece's thread mode
-// onto the list element it had just appended, staged bounds on the program, and
-// then asked the program to lay itself out. Every one of those was a write into
-// a laid-out object's internals, spread over four call sites and ten separate
-// thread-mode writes.
-//
-// What replaces it is a VALUE. A transcription declares its pieces, their
-// thread modes, its variable bounds and the partition count it wants into a
-// declaration, and hands the whole declaration over once. The layout is then a
-// pure function of that declaration and the partition count actually adopted,
-// which is the property a layout-determinism check asserts against and the
-// property the structural key keys on.
+// A transcription declares its pieces, their thread modes, its variable bounds
+// and the partition count it wants into one value, and lay turns that value
+// into a TranscribedProblem that owns the laid problem.
 
 #pragma once
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <utility>
 #include <vector>
 
 #include <fmt/format.h>
 
-#include <hven/model/aggregate_declaration.h>
-#include <hven/model/non_linear_program.h>
+#include <hven/model/assembly_declaration.h>
 
 #include "tycho/detail/hven_namespaces.h"
 
 namespace tycho::solvers {
+
+class TranscribedProblem;
 
 /// @brief The pieces, thread modes, bounds and partition count one
 ///        transcription declares, gathered into the value the model contract
@@ -56,7 +48,7 @@ class TranscriptionDeclaration {
     /// @param partition_count the requested count; values below 1 request 1,
     ///        matching the solver program's own constructor.
     explicit TranscriptionDeclaration(int partition_count) {
-        this->declaration_.partition_count_ = std::max(partition_count, 1);
+        this->declaration_.partition_count = std::max(partition_count, 1);
     }
 
     /// @brief Declares an objective piece under @p mode.
@@ -65,8 +57,8 @@ class TranscriptionDeclaration {
     /// @return the piece's position in the objective list.
     int add_objective(ObjectiveFunction piece, ThreadingFlags mode) {
         piece.set_thread_mode(mode);
-        this->declaration_.objectives_.push_back(std::move(piece));
-        return int(this->declaration_.objectives_.size()) - 1;
+        this->declaration_.objectives.push_back(std::move(piece));
+        return int(this->declaration_.objectives.size()) - 1;
     }
 
     /// @brief Declares an equality-constraint piece under @p mode.
@@ -75,8 +67,8 @@ class TranscriptionDeclaration {
     /// @return the piece's position in the equality list.
     int add_equality(ConstraintFunction piece, ThreadingFlags mode) {
         piece.set_thread_mode(mode);
-        this->declaration_.equality_constraints_.push_back(std::move(piece));
-        return int(this->declaration_.equality_constraints_.size()) - 1;
+        this->declaration_.equality_constraints.push_back(std::move(piece));
+        return int(this->declaration_.equality_constraints.size()) - 1;
     }
 
     /// @brief Declares an inequality-constraint piece under @p mode.
@@ -85,43 +77,43 @@ class TranscriptionDeclaration {
     /// @return the piece's position in the inequality list.
     int add_inequality(ConstraintFunction piece, ThreadingFlags mode) {
         piece.set_thread_mode(mode);
-        this->declaration_.inequality_constraints_.push_back(std::move(piece));
-        return int(this->declaration_.inequality_constraints_.size()) - 1;
+        this->declaration_.inequality_constraints.push_back(std::move(piece));
+        return int(this->declaration_.inequality_constraints.size()) - 1;
     }
 
-    int objective_count() const { return int(this->declaration_.objectives_.size()); }
-    int equality_count() const { return int(this->declaration_.equality_constraints_.size()); }
-    int inequality_count() const { return int(this->declaration_.inequality_constraints_.size()); }
+    int objective_count() const { return int(this->declaration_.objectives.size()); }
+    int equality_count() const { return int(this->declaration_.equality_constraints.size()); }
+    int inequality_count() const { return int(this->declaration_.inequality_constraints.size()); }
 
     /// @brief The declared objective piece at @p index, for a caller that has
     ///        more to say about a piece it has just declared.
     /// @throws std::invalid_argument if @p index is not a declared position.
     ObjectiveFunction &objective(int index) {
         this->require_index(index, this->objective_count(), "objective");
-        return this->declaration_.objectives_[std::size_t(index)];
+        return this->declaration_.objectives[std::size_t(index)];
     }
 
     /// @brief The declared equality piece at @p index.
     /// @throws std::invalid_argument if @p index is not a declared position.
     ConstraintFunction &equality(int index) {
         this->require_index(index, this->equality_count(), "equality constraint");
-        return this->declaration_.equality_constraints_[std::size_t(index)];
+        return this->declaration_.equality_constraints[std::size_t(index)];
     }
 
     /// @brief The declared inequality piece at @p index.
     /// @throws std::invalid_argument if @p index is not a declared position.
     ConstraintFunction &inequality(int index) {
         this->require_index(index, this->inequality_count(), "inequality constraint");
-        return this->declaration_.inequality_constraints_[std::size_t(index)];
+        return this->declaration_.inequality_constraints[std::size_t(index)];
     }
 
     /// @brief Declares a bound on one primal variable.
     ///
     /// Recorded verbatim and in declaration order; repeated records on one
     /// index are intersected tightest-wins when the bounds are materialized. A
-    /// record that bounds neither side narrows nothing and is dropped here, so
-    /// that a declaration carries the same record list the solver program's own
-    /// staging entry would have kept.
+    /// record that bounds neither side narrows nothing and is dropped here. A
+    /// side at or beyond the engines' infinite-bound threshold is kept as
+    /// given; the engines read it as infinite.
     ///
     /// @param global_index the primal variable the bound applies to.
     /// @param lower the lower side.
@@ -139,21 +131,22 @@ class TranscriptionDeclaration {
         if (lower == -kInf && upper == kInf) {
             return;
         }
-        this->declaration_.variable_bounds_.push_back(
-            hven::solvers::VariableBound{global_index, lower, upper});
+        this->declaration_.variable_bounds.push_back(
+            hven::VariableBound{global_index, lower, upper});
     }
 
-    /// @brief Hands the finished declaration to @p host and lays it out.
+    /// @brief Finishes the declaration, validates it and returns the problem
+    ///        that owns it.
     ///
     /// The dimensions arrive here rather than through the add entries because a
     /// transcription only knows them once every piece is in: the optimal-control
     /// layer counts rows as it indexes, and the row space is the running count it
     /// ends on.
     ///
-    /// @param host the solver program that lays the declaration out.
     /// @param primal_vars the declared primal-variable count.
     /// @param equality_rows the declared equality-row count.
     /// @param inequality_rows the declared inequality-row count.
+    /// @return the problem that owns the laid declaration.
     /// @throws std::invalid_argument if an equality piece reports a negative
     ///         output-row or application count; if the equality pieces share
     ///         rows (an accumulating integrand's shape) and their claimed row
@@ -164,7 +157,8 @@ class TranscriptionDeclaration {
     ///         negative dimensions, an inequality piece row count that does
     ///         not sum to @p inequality_rows, an out-of-range bound index, a
     ///         NaN bound, an inverted record or an empty bound intersection.
-    void lay(NonLinearProgram &host, int primal_vars, int equality_rows, int inequality_rows);
+    std::shared_ptr<TranscribedProblem> lay(int primal_vars, int equality_rows,
+                                            int inequality_rows);
 
   private:
     static void require_index(int index, int count, const char *what) {
@@ -187,8 +181,13 @@ class TranscriptionDeclaration {
     ///         or if the total is outside [0, INT_MAX].
     int equality_piece_rows() const;
 
-    hven::solvers::AggregateDeclaration declaration_;
+    hven::AssemblyDeclaration declaration_;
 };
+
+/// @brief Prints a declared piece's name, sizes, thread policy and index maps
+///        to standard output, for the transcription's statistics report.
+void print_piece(const ObjectiveFunction &piece);
+void print_piece(const ConstraintFunction &piece);
 
 /// @brief Binds a transcription's declaration into a slot for the length of one
 ///        transcription, and clears the slot however that transcription ends.

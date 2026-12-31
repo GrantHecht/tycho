@@ -1,13 +1,15 @@
-"""Direct InteriorPointSolver.solve/optimize and single-trajectory integrate* must
-release the GIL (CODEBASE_REVIEW 1.1).
+"""OptimizationProblem.solve in its solve modes and single-trajectory
+integrate* must release the GIL (CODEBASE_REVIEW 1.1).
 
 Technique: crank sys.setswitchinterval so the interpreter never
 preempts; a parked worker thread can then only run if the measured call
-releases the GIL itself. Deterministic — no timing thresholds.
+releases the GIL itself. The call is repeated for up to ten seconds, because a
+short release can end before a busy machine has woken the worker.
 """
 
 import sys
 import threading
+import time
 import unittest
 
 import _tychopy as ast
@@ -40,13 +42,21 @@ def runs_concurrently(fn):
         flag.set()  # only reachable once this thread re-acquires the GIL
 
     t = threading.Thread(target=worker)
+    old = sys.getswitchinterval()
+    # No involuntary GIL switches from here on. Set before the worker starts, so that
+    # it cannot be waiting for the GIL with the old, short interval.
+    sys.setswitchinterval(300.0)
     t.start()
     parked.wait()
-    old = sys.getswitchinterval()
-    sys.setswitchinterval(300.0)  # no involuntary GIL switches from here on
     try:
         go.set()  # wakes worker at the C level; it still needs the GIL
-        fn()  # if fn holds the GIL throughout, worker cannot run
+        # If fn holds the GIL throughout, worker can never run. If fn releases it
+        # only for a few microseconds, a busy machine may not schedule the worker
+        # in time, so call fn again until it has run or the time is up.
+        deadline = time.monotonic() + 10.0
+        fn()
+        while not flag.is_set() and time.monotonic() < deadline:
+            fn()
         released = flag.is_set()
     finally:
         sys.setswitchinterval(old)
@@ -140,14 +150,18 @@ class TestGilRelease(unittest.TestCase):
         prob.set_vars([-1.0, -1.0])
         prob.add_objective(rosen_obj(), [0, 1])
         prob.add_inequal_con(Args(2).squared_norm() - 2.0, [0, 1])
-        ipm = solvs.InteriorPointSolver()
-        ipm.print_level = 3
+        ipm = solvs.IpmSolver({"common.verbosity": "kSilent"})
         prob.solve(ipm)  # transcribe + first solve (already guarded path)
-        x0 = np.array([-1.0, -1.0])
+        x0 = [-1.0, -1.0]
+
+        def solve_from_start(**kwargs):
+            prob.set_vars(x0)
+            prob.solve(ipm, **kwargs)
+
         cases = {
-            "solve": lambda: [ipm.solve(x0) for _ in range(20)],
-            "optimize": lambda: [ipm.optimize(x0) for _ in range(10)],
-            "solve_optimize": lambda: [ipm.solve_optimize(x0) for _ in range(10)],
+            "solve": lambda: [solve_from_start() for _ in range(20)],
+            "feasible": lambda: [solve_from_start(mode="feasible") for _ in range(10)],
+            "presolve": lambda: [solve_from_start(presolve=True) for _ in range(10)],
         }
         for name, fn in cases.items():
             with self.subTest(method=name):

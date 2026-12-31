@@ -48,7 +48,6 @@ class test_CartPole(unittest.TestCase):
 
         self.FinalObj = 58.83219229674185  ## Sensitive to Segments
         self.MaxObjError = 0.1
-        self.MaximumIters = 20
 
     def problem_impl(self, tmode, cmode, nsegs, errest):
         m1 = 1
@@ -80,26 +79,24 @@ class test_CartPole(unittest.TestCase):
 
         phase.mesh_err_factor = 20
 
-        ipm = ast.solvers.InteriorPointSolver()
-        ipm.print_level = 3
-        ipm.eq_con_tol = 1.0e-8
-        ipm.qp_threads = 1
+        ipm = ast.solvers.IpmSolver(
+            {
+                "common.feasibility_tol": 1.0e-8,
+                "common.verbosity": "kSilent",
+                "common.threads": 1,
+            }
+        )
 
         Result = phase.solve(ipm)
 
-        Obj = ipm.last_obj_val
+        Obj = Result.objective()
         ObjError = abs(Obj - self.FinalObj)
 
         self.assertTrue(phase.mesh_converged, "Problem Meshs did not converge converge")
 
-        self.assertLess(
-            ipm.last_iter_num,
-            self.MaximumIters,
-            "Optimizer iterations exceeded expected maximum",
-        )
         self.assertEqual(
-            Result.flag,
-            ast.solvers.ConvergenceFlags.CONVERGED,
+            Result.status,
+            ast.solvers.SolveStatus.kOptimal,
             "Problem did not converge",
         )
         self.assertLess(

@@ -13,8 +13,12 @@ FIRST solve in the parent's three-solve sequence (time-optimal transfer,
 before the power-optimal/mass-optimal continuation calls), which is the
 self-contained, single-``optimize()`` scenario the corpus contract wants.
 The ``LTModel`` ODE class, boundary values, control-norm path bound, and
-optimizer knobs (``bound_fraction``, ``opt_ls_mode``, ``max_ls_iters``,
-``delta_h``) are copied verbatim from the parent.
+``fraction_to_boundary`` are copied verbatim from the parent; the parent's
+line-search settings (``opt_ls_mode``, ``max_ls_iters``, ``delta_h``) are
+left out. The solver has ``advanced.optimize_line_search_mode``,
+``advanced.max_line_search_backtracks`` and
+``advanced.inertia_correction_initial``, which the default configuration
+does not use.
 
 Perturbation: the parent's initial guess is an actual integrated spiral
 trajectory (``ode.integrator(...).integrate_dense(...)`` propagating the
@@ -45,8 +49,8 @@ before any of the numerically sensitive accumulated-solve-path behavior
 that makes the parent's own multi-solve sequence noisy has a chance to
 manifest.
 
-Deviation from parent: ``phase.optimizer.set_print_level(1)`` omitted
-(cosmetic; harness iteration instrument unaffected at print_level<2).
+Deviation from parent: the parent's ``common.verbosity`` setting is omitted
+(cosmetic).
 """
 
 import numpy as np
@@ -119,11 +123,4 @@ def build():
     return phase
 
 
-def configure(engine):
-    """Problem-owned engine tuning (was baked into ``build()``'s
-    ``phase.optimizer`` before the engine was detached from the problem --
-    see tests/corpus/README.md for the contract)."""
-    engine.set_bound_fraction(0.995)
-    engine.set_opt_ls_mode("L1")
-    engine.set_max_ls_iters(2)
-    engine.set_delta_h(1.0e-6)
+OPTIONS = {"fraction_to_boundary": 0.995}

@@ -352,9 +352,17 @@ def Form1():
     phase.add_lower_norm_bound("Path", [0, 1, 2], 2 * Srad, 1.0)
     phase.add_equal_con("Back", RendCon(Udvec), range(0, 20))
     phase.add_delta_time_objective(1.0)
-    ipm = solvs.IPM()
-    ipm.set_bound_fraction(0.995)
-    ipm.set_print_level(1)
+    # With the classic search and this starting barrier both forms of the problem
+    # reach the same final time. With the other settings we tried, one of them
+    # stopped at a time about 1 % longer.
+    ipm = solvs.IPM(
+        {
+            "common.verbosity": "kSummary",
+            "fraction_to_boundary": 0.995,
+            "barrier_initial": 1e-3,
+        },
+        preset="classic",
+    )
 
     phase.solve(ipm)
 
@@ -413,10 +421,17 @@ def Form2():
     phase.add_equal_con("Last", RendCon2(Udvec, TargetTab), range(0, 14))
     phase.add_upper_delta_time_bound(SimTime)
     phase.add_delta_time_objective(1.0)
-    ipm = solvs.IPM()
-    ipm.set_bound_fraction(0.995)
-
-    ipm.set_print_level(1)
+    # With the classic search and this starting barrier both forms of the problem
+    # reach the same final time. With the other settings we tried, one of them
+    # stopped at a time about 1 % longer.
+    ipm = solvs.IPM(
+        {
+            "common.verbosity": "kSummary",
+            "fraction_to_boundary": 0.995,
+            "barrier_initial": 1e-3,
+        },
+        preset="classic",
+    )
     phase.solve(ipm)
 
     Traj = phase.return_traj()

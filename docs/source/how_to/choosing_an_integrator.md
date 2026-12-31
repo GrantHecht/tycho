@@ -121,7 +121,8 @@ auto traj = integ.integrate_dense(x0, tf, 200);
 ::::
 
 Each element of `traj` is an array with the same layout as the ODE input:
-`[state..., t]`.
+`[state..., t, control..., parameters...]` (the packed `[x, t, u, p]` order;
+the trailing blocks may be empty).
 
 ## Set error tolerances
 
@@ -227,7 +228,7 @@ even if others are more forgiving.
 
 | Algorithm | Order | Cost per step | When to use |
 |-----------|-------|---------------|-------------|
-| `DOPRI54` | 5(4)  | Moderate      | General-purpose default for moderate-accuracy needs; classic Dormand-Prince |
+| `DOPRI54` | 5(4)  | Moderate      | General-purpose workhorse for moderate-accuracy needs; classic Dormand-Prince |
 | `DOPRI87` | 8(7)  | Higher        | Default when no algorithm is specified; best balance of high accuracy and robustness for orbit mechanics |
 | `Tsit5`   | 5(4)  | Low           | Efficient general-purpose propagation; same stage count as DOPRI54 (7) but optimized coefficients give a lower error constant |
 | `BS3`     | 3(2)  | Very low      | Cheap initial guesses at loose tolerances; short-duration propagation |

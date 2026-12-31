@@ -231,15 +231,15 @@ int main() {
     phase.add_delta_time_objective(1.0);
 
     phase.set_num_partitions(8);
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_bound_fraction(0.995);
-    ipm.set_max_iters(2000);
-    ipm.set_print_level(1);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().fraction_to_boundary = 0.995;
+    ipm.options().common.max_iterations = 2000;
+    ipm.options().common.verbosity = hven::Verbosity::kSummary;
 
     std::cout << "ParallelParking: coarse solve (k=" << k1 << ", segs=" << n_segs1 << ")...\n"
               << std::flush;
-    auto flag_coarse = phase.solve(ipm, {.presolve = true}).flag_;
-    if (flag_coarse > tycho::ConvergenceFlags::ACCEPTABLE) {
+    auto flag_coarse = phase.solve(ipm, {.presolve = true}).status_;
+    if (!tycho::solvers::stage_succeeded(flag_coarse)) {
         std::cerr << "ParallelParking (builder): coarse solve FAILED\n";
         return EXIT_FAILURE;
     }
@@ -248,9 +248,10 @@ int main() {
               << std::flush;
     phase.refine_traj_manual(n_segs2);
     phase.sub_variable(PhaseRegionFlags::StaticParams, "k", k2);
-    ipm.set_kkt_tol(1.0e-8);
-    auto flag_refine = phase.solve(ipm).flag_;
-    if (flag_refine > tycho::ConvergenceFlags::ACCEPTABLE) {
+    ipm.options().common.optimality_tol = 1.0e-8;
+    ipm.options().termination.complementarity_tol = 1.0e-6;
+    auto flag_refine = phase.solve(ipm).status_;
+    if (!tycho::solvers::stage_succeeded(flag_refine)) {
         std::cerr << "ParallelParking (builder): refined optimize FAILED\n";
         return EXIT_FAILURE;
     }

@@ -1,14 +1,6 @@
 ///////////////////////////////////////////////////////////////////////////////
 // Determinism pins for the solve(engine, opts) surface.
 //
-// This file used to pin the new solve() surface bit-identical to the five
-// retired mode methods (solve/optimize/solve_optimize/solve_optimize_solve/
-// optimize_solve), back when both surfaces were live on BackendProblemBase.
-// That rework deleted the five methods and the problem-owned optimizer_ they
-// dispatched through, so the "old arm" half of every row
-// below is gone; what survives is what it was already proving on the NEW
-// side alone -- determinism.
-//
 // DIRECT ROWS (mode=Optimal, mode=Feasible) pin BIT-IDENTITY between two
 // independently built problem/engine pairs run through the identical
 // solve(engine, opts) call: same inputs into the same engine code path must
@@ -16,16 +8,13 @@
 // uninitialized read, a nondeterministic reduction order, ...), not expected
 // noise.
 //
-// COMPOSED ROWS (a presolve+main call, and the explicit two-call chains that
-// replace the retired solve_optimize_solve()/optimize_solve() sequencing)
-// pin the same two-run bit-identity, on the chained/staged new surface
-// itself -- see the comment block above that section below for why a
-// composed row's internal WARM-SEEDED chain still reduces to a determinism
-// question once there is no "old fused call" left to compare outcomes
-// against.
+// COMPOSED ROWS (a presolve+main call, and explicit two-call chains) pin the
+// same two-run bit-identity on the chained/staged path: the same chain, made
+// twice from independently built (but identically constructed) problem/engine
+// pairs, must produce the same bits.
 //
 // Every arm is configured for single-threaded, single-partition, fully
-// deterministic evaluation (num_partitions=1, qp_threads=1) so that a
+// deterministic evaluation (num_partitions=1, threads=1) so that a
 // difference in the comparison can only be a defect, never scheduling noise
 // from a parallel reduction. Each arm gets a freshly built problem instance
 // and a freshly constructed engine.
@@ -55,7 +44,7 @@ namespace {
 
 using tycho::solvers::BackendProblemBase;
 using tycho::solvers::EngineRef;
-using tycho::solvers::InteriorPointSolver;
+using tycho::solvers::IpmSolver;
 using tycho::solvers::Mode;
 using tycho::solvers::OptimizationProblem;
 using tycho::solvers::SolveOptions;
@@ -265,9 +254,9 @@ std::unique_ptr<OptimizationProblem> solve_equivalence_build_vf_nlp() {
 
 void solve_equivalence_make_deterministic(BackendProblemBase &prob) { prob.set_num_partitions(1); }
 
-void solve_equivalence_make_engine_deterministic(InteriorPointSolver &engine) {
-    engine.set_qp_threads(1);
-    engine.set_print_level(3);
+void solve_equivalence_make_engine_deterministic(IpmSolver &engine) {
+    engine.options().common.threads = 1;
+    engine.options().common.verbosity = hven::Verbosity::kSilent;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -320,7 +309,7 @@ TEST(SolveEquivalence, DirectOptimal_BrachPhase) {
     auto phase_a = solve_equivalence_build_brach_phase();
     solve_equivalence_make_deterministic(*phase_a);
     const Eigen::VectorXd initial_primal = solve_equivalence_flatten(phase_a->return_traj());
-    InteriorPointSolver ipm_a;
+    IpmSolver ipm_a;
     solve_equivalence_make_engine_deterministic(ipm_a);
     SolveOptions opts;
     opts.mode = Mode::Optimal;
@@ -328,17 +317,17 @@ TEST(SolveEquivalence, DirectOptimal_BrachPhase) {
 
     auto phase_b = solve_equivalence_build_brach_phase();
     solve_equivalence_make_deterministic(*phase_b);
-    InteriorPointSolver ipm_b;
+    IpmSolver ipm_b;
     solve_equivalence_make_engine_deterministic(ipm_b);
     SolveResult result_b = phase_b->solve(&ipm_b, opts);
 
     // Not vacuously green: the fixture must actually converge, and the
     // solution must have genuinely moved off the initial guess.
-    EXPECT_EQ(tycho::ConvergenceFlags::CONVERGED, result_a.flag_);
+    EXPECT_EQ(hven::SolveStatus::kOptimal, result_a.status_);
     EXPECT_GT((solve_equivalence_flatten(phase_a->return_traj()) - initial_primal).norm(), 1e-3);
 
-    // Two-run determinism of the new surface.
-    EXPECT_EQ(result_a.flag_, result_b.flag_);
+    // Two-run determinism.
+    EXPECT_EQ(result_a.status_, result_b.status_);
     EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical(
         "a.primal", "b.primal", solve_equivalence_flatten(phase_a->return_traj()),
         solve_equivalence_flatten(phase_b->return_traj())));
@@ -346,9 +335,8 @@ TEST(SolveEquivalence, DirectOptimal_BrachPhase) {
                                                     phase_a->eq_lmults(), phase_b->eq_lmults()));
     EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical("a.iq_lmults", "b.iq_lmults",
                                                     phase_a->iq_lmults(), phase_b->iq_lmults()));
-    EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical("a.bound_lmults", "b.bound_lmults",
-                                                    ipm_a.result().bound_lmults_,
-                                                    ipm_b.result().bound_lmults_));
+    EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical(
+        "a.bound_lmults", "b.bound_lmults", result_a.bound_lmults_, result_b.bound_lmults_));
     EXPECT_EQ(result_a.stages_.back().objective_, result_b.stages_.back().objective_);
 }
 
@@ -356,7 +344,7 @@ TEST(SolveEquivalence, DirectFeasible_BrachPhase) {
     auto phase_a = solve_equivalence_build_brach_phase();
     solve_equivalence_make_deterministic(*phase_a);
     const Eigen::VectorXd initial_primal = solve_equivalence_flatten(phase_a->return_traj());
-    InteriorPointSolver ipm_a;
+    IpmSolver ipm_a;
     solve_equivalence_make_engine_deterministic(ipm_a);
     SolveOptions opts;
     opts.mode = Mode::Feasible;
@@ -364,19 +352,18 @@ TEST(SolveEquivalence, DirectFeasible_BrachPhase) {
 
     auto phase_b = solve_equivalence_build_brach_phase();
     solve_equivalence_make_deterministic(*phase_b);
-    InteriorPointSolver ipm_b;
+    IpmSolver ipm_b;
     solve_equivalence_make_engine_deterministic(ipm_b);
     SolveResult result_b = phase_b->solve(&ipm_b, opts);
 
-    // A feasibility-only solve can legitimately land on ACCEPTABLE rather
-    // than CONVERGED (test_interior_point_solver_convergence.cpp's
-    // BrachistochroneSolveOnly accepts the same range) -- but it must reach
-    // one of those, and the solution must have moved off the initial guess.
-    EXPECT_LE(result_a.flag_, tycho::ConvergenceFlags::ACCEPTABLE);
+    // A feasibility-only solve can legitimately end kAcceptable rather than
+    // kOptimal -- but it must reach one of those, and the solution must have
+    // moved off the initial guess.
+    EXPECT_TRUE(tycho::solvers::stage_succeeded(result_a.status_));
     EXPECT_GT((solve_equivalence_flatten(phase_a->return_traj()) - initial_primal).norm(), 1e-3);
 
-    // Two-run determinism of the new surface.
-    EXPECT_EQ(result_a.flag_, result_b.flag_);
+    // Two-run determinism.
+    EXPECT_EQ(result_a.status_, result_b.status_);
     EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical(
         "a.primal", "b.primal", solve_equivalence_flatten(phase_a->return_traj()),
         solve_equivalence_flatten(phase_b->return_traj())));
@@ -384,9 +371,8 @@ TEST(SolveEquivalence, DirectFeasible_BrachPhase) {
                                                     phase_a->eq_lmults(), phase_b->eq_lmults()));
     EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical("a.iq_lmults", "b.iq_lmults",
                                                     phase_a->iq_lmults(), phase_b->iq_lmults()));
-    EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical("a.bound_lmults", "b.bound_lmults",
-                                                    ipm_a.result().bound_lmults_,
-                                                    ipm_b.result().bound_lmults_));
+    EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical(
+        "a.bound_lmults", "b.bound_lmults", result_a.bound_lmults_, result_b.bound_lmults_));
     EXPECT_EQ(result_a.stages_.back().objective_, result_b.stages_.back().objective_);
 }
 
@@ -400,7 +386,7 @@ TEST(SolveEquivalence, DirectOptimal_TwoPhaseOcp) {
         initial_primal.resize(p0.size() + p1.size());
         initial_primal << p0, p1;
     }
-    InteriorPointSolver ipm_a;
+    IpmSolver ipm_a;
     solve_equivalence_make_engine_deterministic(ipm_a);
     SolveOptions opts;
     opts.mode = Mode::Optimal;
@@ -408,13 +394,13 @@ TEST(SolveEquivalence, DirectOptimal_TwoPhaseOcp) {
 
     auto bundle_b = solve_equivalence_build_two_phase_ocp();
     solve_equivalence_make_deterministic(*bundle_b.ocp);
-    InteriorPointSolver ipm_b;
+    IpmSolver ipm_b;
     solve_equivalence_make_engine_deterministic(ipm_b);
     SolveResult result_b = bundle_b.ocp->solve(&ipm_b, opts);
 
     // Not vacuously green: the fixture must actually converge, and the
     // solution must have genuinely moved off the initial guess.
-    EXPECT_EQ(tycho::ConvergenceFlags::CONVERGED, result_a.flag_);
+    EXPECT_EQ(hven::SolveStatus::kOptimal, result_a.status_);
     {
         const Eigen::VectorXd p0 = solve_equivalence_flatten(bundle_a.phase0->return_traj());
         const Eigen::VectorXd p1 = solve_equivalence_flatten(bundle_a.phase1->return_traj());
@@ -423,8 +409,8 @@ TEST(SolveEquivalence, DirectOptimal_TwoPhaseOcp) {
         EXPECT_GT((final_primal - initial_primal).norm(), 1e-3);
     }
 
-    // Two-run determinism of the new surface.
-    EXPECT_EQ(result_a.flag_, result_b.flag_);
+    // Two-run determinism.
+    EXPECT_EQ(result_a.status_, result_b.status_);
     EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical(
         "a.phase0.primal", "b.phase0.primal",
         solve_equivalence_flatten(bundle_a.phase0->return_traj()),
@@ -451,9 +437,8 @@ TEST(SolveEquivalence, DirectOptimal_TwoPhaseOcp) {
     EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical("a.link_iq_lmults", "b.link_iq_lmults",
                                                     bundle_a.ocp->active_iq_lmults_,
                                                     bundle_b.ocp->active_iq_lmults_));
-    EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical("a.bound_lmults", "b.bound_lmults",
-                                                    ipm_a.result().bound_lmults_,
-                                                    ipm_b.result().bound_lmults_));
+    EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical(
+        "a.bound_lmults", "b.bound_lmults", result_a.bound_lmults_, result_b.bound_lmults_));
     EXPECT_EQ(result_a.stages_.back().objective_, result_b.stages_.back().objective_);
 }
 
@@ -467,7 +452,7 @@ TEST(SolveEquivalence, DirectFeasible_TwoPhaseOcp) {
         initial_primal.resize(p0.size() + p1.size());
         initial_primal << p0, p1;
     }
-    InteriorPointSolver ipm_a;
+    IpmSolver ipm_a;
     solve_equivalence_make_engine_deterministic(ipm_a);
     SolveOptions opts;
     opts.mode = Mode::Feasible;
@@ -475,14 +460,14 @@ TEST(SolveEquivalence, DirectFeasible_TwoPhaseOcp) {
 
     auto bundle_b = solve_equivalence_build_two_phase_ocp();
     solve_equivalence_make_deterministic(*bundle_b.ocp);
-    InteriorPointSolver ipm_b;
+    IpmSolver ipm_b;
     solve_equivalence_make_engine_deterministic(ipm_b);
     SolveResult result_b = bundle_b.ocp->solve(&ipm_b, opts);
 
-    // A feasibility-only solve can legitimately land on ACCEPTABLE rather
-    // than CONVERGED -- but it must reach one of those, and the solution must
-    // have moved off the initial guess.
-    EXPECT_LE(result_a.flag_, tycho::ConvergenceFlags::ACCEPTABLE);
+    // A feasibility-only solve can legitimately end kAcceptable rather than
+    // kOptimal -- but it must reach one of those, and the solution must have
+    // moved off the initial guess.
+    EXPECT_TRUE(tycho::solvers::stage_succeeded(result_a.status_));
     {
         const Eigen::VectorXd p0 = solve_equivalence_flatten(bundle_a.phase0->return_traj());
         const Eigen::VectorXd p1 = solve_equivalence_flatten(bundle_a.phase1->return_traj());
@@ -491,8 +476,8 @@ TEST(SolveEquivalence, DirectFeasible_TwoPhaseOcp) {
         EXPECT_GT((final_primal - initial_primal).norm(), 1e-3);
     }
 
-    // Two-run determinism of the new surface.
-    EXPECT_EQ(result_a.flag_, result_b.flag_);
+    // Two-run determinism.
+    EXPECT_EQ(result_a.status_, result_b.status_);
     EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical(
         "a.phase0.primal", "b.phase0.primal",
         solve_equivalence_flatten(bundle_a.phase0->return_traj()),
@@ -519,16 +504,15 @@ TEST(SolveEquivalence, DirectFeasible_TwoPhaseOcp) {
     EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical("a.link_iq_lmults", "b.link_iq_lmults",
                                                     bundle_a.ocp->active_iq_lmults_,
                                                     bundle_b.ocp->active_iq_lmults_));
-    EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical("a.bound_lmults", "b.bound_lmults",
-                                                    ipm_a.result().bound_lmults_,
-                                                    ipm_b.result().bound_lmults_));
+    EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical(
+        "a.bound_lmults", "b.bound_lmults", result_a.bound_lmults_, result_b.bound_lmults_));
     EXPECT_EQ(result_a.stages_.back().objective_, result_b.stages_.back().objective_);
 }
 
 TEST(SolveEquivalence, DirectOptimal_VfProblem) {
     auto prob_a = solve_equivalence_build_vf_nlp();
     solve_equivalence_make_deterministic(*prob_a);
-    InteriorPointSolver ipm_a;
+    IpmSolver ipm_a;
     solve_equivalence_make_engine_deterministic(ipm_a);
     SolveOptions opts;
     opts.mode = Mode::Optimal;
@@ -536,29 +520,28 @@ TEST(SolveEquivalence, DirectOptimal_VfProblem) {
 
     auto prob_b = solve_equivalence_build_vf_nlp();
     solve_equivalence_make_deterministic(*prob_b);
-    InteriorPointSolver ipm_b;
+    IpmSolver ipm_b;
     solve_equivalence_make_engine_deterministic(ipm_b);
     SolveResult result_b = prob_b->solve(&ipm_b, opts);
 
     // Self-validating against the known analytic optimum (x0=1, x1=2) rather
     // than only comparing the two runs to each other -- a change that broke
     // both runs identically would otherwise stay invisible here.
-    EXPECT_EQ(tycho::ConvergenceFlags::CONVERGED, result_a.flag_);
+    EXPECT_EQ(hven::SolveStatus::kOptimal, result_a.status_);
     ASSERT_EQ(prob_a->active_variables_.size(), 2);
     EXPECT_NEAR(prob_a->active_variables_[0], 1.0, 1e-6);
     EXPECT_NEAR(prob_a->active_variables_[1], 2.0, 1e-6);
 
-    // Two-run determinism of the new surface.
-    EXPECT_EQ(result_a.flag_, result_b.flag_);
+    // Two-run determinism.
+    EXPECT_EQ(result_a.status_, result_b.status_);
     EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical(
         "a.primal", "b.primal", prob_a->active_variables_, prob_b->active_variables_));
     EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical(
         "a.eq_lmults", "b.eq_lmults", prob_a->active_eq_lmults_, prob_b->active_eq_lmults_));
     EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical(
         "a.iq_lmults", "b.iq_lmults", prob_a->active_iq_lmults_, prob_b->active_iq_lmults_));
-    EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical("a.bound_lmults", "b.bound_lmults",
-                                                    ipm_a.result().bound_lmults_,
-                                                    ipm_b.result().bound_lmults_));
+    EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical(
+        "a.bound_lmults", "b.bound_lmults", result_a.bound_lmults_, result_b.bound_lmults_));
     EXPECT_EQ(result_a.stages_.back().objective_, result_b.stages_.back().objective_);
 }
 
@@ -566,7 +549,7 @@ TEST(SolveEquivalence, DirectFeasible_VfProblem) {
     auto prob_a = solve_equivalence_build_vf_nlp();
     solve_equivalence_make_deterministic(*prob_a);
     const Eigen::VectorXd initial_primal = prob_a->active_variables_;
-    InteriorPointSolver ipm_a;
+    IpmSolver ipm_a;
     solve_equivalence_make_engine_deterministic(ipm_a);
     SolveOptions opts;
     opts.mode = Mode::Feasible;
@@ -574,7 +557,7 @@ TEST(SolveEquivalence, DirectFeasible_VfProblem) {
 
     auto prob_b = solve_equivalence_build_vf_nlp();
     solve_equivalence_make_deterministic(*prob_b);
-    InteriorPointSolver ipm_b;
+    IpmSolver ipm_b;
     solve_equivalence_make_engine_deterministic(ipm_b);
     SolveResult result_b = prob_b->solve(&ipm_b, opts);
 
@@ -582,47 +565,39 @@ TEST(SolveEquivalence, DirectFeasible_VfProblem) {
     // does not apply here -- but the equality constraint's target (x0=1) and
     // the inequality's feasible half-space (x1>=2) both must hold, and the
     // starting guess (0, 0) violates both, so a genuine solve must move.
-    EXPECT_LE(result_a.flag_, tycho::ConvergenceFlags::ACCEPTABLE);
+    EXPECT_TRUE(tycho::solvers::stage_succeeded(result_a.status_));
     ASSERT_EQ(prob_a->active_variables_.size(), 2);
     EXPECT_NEAR(prob_a->active_variables_[0], 1.0, 1e-6);
     EXPECT_GE(prob_a->active_variables_[1], 2.0 - 1e-6);
     EXPECT_GT((prob_a->active_variables_ - initial_primal).norm(), 1e-3);
 
-    // Two-run determinism of the new surface.
-    EXPECT_EQ(result_a.flag_, result_b.flag_);
+    // Two-run determinism.
+    EXPECT_EQ(result_a.status_, result_b.status_);
     EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical(
         "a.primal", "b.primal", prob_a->active_variables_, prob_b->active_variables_));
     EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical(
         "a.eq_lmults", "b.eq_lmults", prob_a->active_eq_lmults_, prob_b->active_eq_lmults_));
     EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical(
         "a.iq_lmults", "b.iq_lmults", prob_a->active_iq_lmults_, prob_b->active_iq_lmults_));
-    EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical("a.bound_lmults", "b.bound_lmults",
-                                                    ipm_a.result().bound_lmults_,
-                                                    ipm_b.result().bound_lmults_));
+    EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical(
+        "a.bound_lmults", "b.bound_lmults", result_a.bound_lmults_, result_b.bound_lmults_));
     EXPECT_EQ(result_a.stages_.back().objective_, result_b.stages_.back().objective_);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-// COMPOSED ROWS: a presolve+main call (replaces the retired solve_optimize()),
-// and the explicit two-call chains that replace the retired
-// solve_optimize_solve()/optimize_solve() sequencing (a main-mode call, then
-// -- only if that stage did not report CONVERGED -- a trailing Feasible-mode
-// call warm-started from the first call's export).
+// COMPOSED ROWS: a presolve+main call, and explicit two-call chains (a
+// main-mode call, then -- only if that stage did not end kOptimal -- a
+// trailing Feasible-mode call warm-started from the first call's export).
 //
-// These pin two-run bit-identity of the new surface alone: the same
-// new-surface chain, made twice from two independently built (but
-// identically constructed) problem/engine pairs, must produce the same
-// bits. There is no retired fused method left to compare outcomes against
-// (BackendProblemBase's five mode methods and the problem-owned optimizer_
-// they dispatched through are gone -- see the file header), so this is a
-// determinism pin, the same shape as the DIRECT ROWS above, on the
-// chained/staged path instead of the single-call one.
+// These pin two-run bit-identity on the chained/staged path: the same chain,
+// made twice from independently built (but identically constructed)
+// problem/engine pairs, must produce the same bits. This is the same
+// determinism pin as the DIRECT ROWS above, on the chained/staged path.
 //
-// The two chain rows (the solve_optimize_solve/optimize_solve replacements)
-// each carry two fixtures: one where the main stage converges (the trailing
-// feasibility pass is skipped) and one where it is capped short of
-// convergence (the trailing pass actually runs) -- both branches of the
-// conditional trailing call are exercised.
+// The two chain rows each carry two fixtures: one where the main stage
+// converges (the trailing feasibility pass is skipped) and one where it is
+// capped short of convergence (the trailing pass actually runs) -- both
+// branches of the conditional trailing call are exercised.
 ///////////////////////////////////////////////////////////////////////////////
 
 namespace {
@@ -642,27 +617,26 @@ solve_equivalence_snapshot(const SolveEquivalenceProbeBrachPhase &phase, double 
                                          phase.eq_lmults(), phase.iq_lmults(), objective};
 }
 
-/// @brief Cap the engine's OPT-stage iteration budget tightly enough that a
+/// @brief Cap the engine's iteration budget tightly enough that a
 /// Brachistochrone-sized problem cannot converge within it (mirrors
 /// test_solve_pipeline.cpp's NonConvergenceIsAValueNotAThrow, one iteration).
 constexpr int kSolveEquivalenceTightMaxIters = 1;
 
-/// @brief Result of running the new-surface chain: `first_opts` on `phase`,
-/// then -- only if that stage's flag is not CONVERGED -- a second
-/// Mode::Feasible call warm-started from the first call's export. `engine` is
-/// reused for both calls, matching the way the old fused methods run every
-/// internal phase on the same engine object.
+/// @brief Result of running the chain: `first_opts` on `phase`, then -- only
+/// if that stage did not end kOptimal -- a second Mode::Feasible call
+/// warm-started from the first call's export. `engine` is reused for both
+/// calls.
 struct SolveEquivalenceChainRun {
     SolveResult final_result;
     bool second_call_ran = false;
 };
 
 SolveEquivalenceChainRun solve_equivalence_run_chain(SolveEquivalenceProbeBrachPhase &phase,
-                                                     InteriorPointSolver &engine,
+                                                     IpmSolver &engine,
                                                      const SolveOptions &first_opts) {
     EngineRef ref = &engine;
     SolveResult r1 = phase.solve(ref, first_opts);
-    if (r1.flag_ != tycho::ConvergenceFlags::CONVERGED) {
+    if (r1.status_ != hven::SolveStatus::kOptimal) {
         SolveOptions opts2;
         opts2.mode = Mode::Feasible;
         opts2.warm = &r1.warm_;
@@ -681,7 +655,7 @@ TEST(SolveEquivalence, ComposedSolveOptimize_BrachPhase) {
     auto new_phase_b = solve_equivalence_build_brach_phase();
     solve_equivalence_make_deterministic(*new_phase_b);
     const Eigen::VectorXd initial_primal = solve_equivalence_flatten(new_phase_b->return_traj());
-    InteriorPointSolver ipm_b;
+    IpmSolver ipm_b;
     solve_equivalence_make_engine_deterministic(ipm_b);
     EngineRef ref_b = &ipm_b;
     SolveResult r_b = new_phase_b->solve(ref_b, opts);
@@ -690,7 +664,7 @@ TEST(SolveEquivalence, ComposedSolveOptimize_BrachPhase) {
 
     auto new_phase_c = solve_equivalence_build_brach_phase();
     solve_equivalence_make_deterministic(*new_phase_c);
-    InteriorPointSolver ipm_c;
+    IpmSolver ipm_c;
     solve_equivalence_make_engine_deterministic(ipm_c);
     EngineRef ref_c = &ipm_c;
     SolveResult r_c = new_phase_c->solve(ref_c, opts);
@@ -701,12 +675,12 @@ TEST(SolveEquivalence, ComposedSolveOptimize_BrachPhase) {
     // and the solution must have genuinely moved off the initial guess --
     // the same anchor the Direct* rows above pin, just against the
     // presolve-then-optimal chain instead of a single stage.
-    EXPECT_EQ(tycho::ConvergenceFlags::CONVERGED, r_b.flag_);
+    EXPECT_EQ(hven::SolveStatus::kOptimal, r_b.status_);
     EXPECT_GT((solve_equivalence_flatten(new_phase_b->return_traj()) - initial_primal).norm(),
               1e-3);
 
-    // Two-run determinism of the new surface.
-    EXPECT_EQ(r_b.flag_, r_c.flag_);
+    // Two-run determinism.
+    EXPECT_EQ(r_b.status_, r_c.status_);
     EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical("newB.primal", "newC.primal", new_snap_b.primal,
                                                     new_snap_c.primal));
     EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical("newB.eq_lmults", "newC.eq_lmults",
@@ -722,10 +696,10 @@ TEST(SolveEquivalence, ComposedSolveOptimizeSolve_Converged_BrachPhase) {
 
     auto new_phase_b = solve_equivalence_build_brach_phase();
     solve_equivalence_make_deterministic(*new_phase_b);
-    InteriorPointSolver ipm_b;
+    IpmSolver ipm_b;
     solve_equivalence_make_engine_deterministic(ipm_b);
     SolveEquivalenceChainRun chain_b = solve_equivalence_run_chain(*new_phase_b, ipm_b, first_opts);
-    // The fixture is meant to converge on the OPT stage, so the trailing
+    // The fixture is meant to converge on the optimality stage, so the trailing
     // feasibility pass must be skipped -- assert the branch actually taken so
     // a fixture regression fails loudly here rather than silently testing the
     // wrong half of the conditional.
@@ -735,14 +709,14 @@ TEST(SolveEquivalence, ComposedSolveOptimizeSolve_Converged_BrachPhase) {
 
     auto new_phase_c = solve_equivalence_build_brach_phase();
     solve_equivalence_make_deterministic(*new_phase_c);
-    InteriorPointSolver ipm_c;
+    IpmSolver ipm_c;
     solve_equivalence_make_engine_deterministic(ipm_c);
     SolveEquivalenceChainRun chain_c = solve_equivalence_run_chain(*new_phase_c, ipm_c, first_opts);
     ASSERT_FALSE(chain_c.second_call_ran);
     const SolveEquivalencePhaseSnapshot new_snap_c =
         solve_equivalence_snapshot(*new_phase_c, chain_c.final_result.stages_.back().objective_);
 
-    EXPECT_EQ(chain_b.final_result.flag_, chain_c.final_result.flag_);
+    EXPECT_EQ(chain_b.final_result.status_, chain_c.final_result.status_);
     EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical("newB.primal", "newC.primal", new_snap_b.primal,
                                                     new_snap_c.primal));
     EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical("newB.eq_lmults", "newC.eq_lmults",
@@ -758,11 +732,11 @@ TEST(SolveEquivalence, ComposedSolveOptimizeSolve_NotConverged_BrachPhase) {
 
     auto new_phase_b = solve_equivalence_build_brach_phase();
     solve_equivalence_make_deterministic(*new_phase_b);
-    InteriorPointSolver ipm_b;
+    IpmSolver ipm_b;
     solve_equivalence_make_engine_deterministic(ipm_b);
-    ipm_b.settings().max_iters_ = kSolveEquivalenceTightMaxIters;
+    ipm_b.options().common.max_iterations = kSolveEquivalenceTightMaxIters;
     SolveEquivalenceChainRun chain_b = solve_equivalence_run_chain(*new_phase_b, ipm_b, first_opts);
-    // This fixture is meant to leave the OPT stage short of convergence, so
+    // This fixture is meant to leave the optimality stage short of convergence, so
     // the trailing feasibility pass must actually run.
     ASSERT_TRUE(chain_b.second_call_ran);
     const SolveEquivalencePhaseSnapshot new_snap_b =
@@ -770,15 +744,15 @@ TEST(SolveEquivalence, ComposedSolveOptimizeSolve_NotConverged_BrachPhase) {
 
     auto new_phase_c = solve_equivalence_build_brach_phase();
     solve_equivalence_make_deterministic(*new_phase_c);
-    InteriorPointSolver ipm_c;
+    IpmSolver ipm_c;
     solve_equivalence_make_engine_deterministic(ipm_c);
-    ipm_c.settings().max_iters_ = kSolveEquivalenceTightMaxIters;
+    ipm_c.options().common.max_iterations = kSolveEquivalenceTightMaxIters;
     SolveEquivalenceChainRun chain_c = solve_equivalence_run_chain(*new_phase_c, ipm_c, first_opts);
     ASSERT_TRUE(chain_c.second_call_ran);
     const SolveEquivalencePhaseSnapshot new_snap_c =
         solve_equivalence_snapshot(*new_phase_c, chain_c.final_result.stages_.back().objective_);
 
-    EXPECT_EQ(chain_b.final_result.flag_, chain_c.final_result.flag_);
+    EXPECT_EQ(chain_b.final_result.status_, chain_c.final_result.status_);
     EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical("newB.primal", "newC.primal", new_snap_b.primal,
                                                     new_snap_c.primal));
     EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical("newB.eq_lmults", "newC.eq_lmults",
@@ -789,11 +763,11 @@ TEST(SolveEquivalence, ComposedSolveOptimizeSolve_NotConverged_BrachPhase) {
 }
 
 TEST(SolveEquivalence, ComposedOptimizeSolve_Converged_BrachPhase) {
-    SolveOptions first_opts; // mode=Optimal, presolve=false: just the OPT stage.
+    SolveOptions first_opts; // mode=Optimal, presolve=false: just the optimality stage.
 
     auto new_phase_b = solve_equivalence_build_brach_phase();
     solve_equivalence_make_deterministic(*new_phase_b);
-    InteriorPointSolver ipm_b;
+    IpmSolver ipm_b;
     solve_equivalence_make_engine_deterministic(ipm_b);
     SolveEquivalenceChainRun chain_b = solve_equivalence_run_chain(*new_phase_b, ipm_b, first_opts);
     ASSERT_FALSE(chain_b.second_call_ran);
@@ -802,14 +776,14 @@ TEST(SolveEquivalence, ComposedOptimizeSolve_Converged_BrachPhase) {
 
     auto new_phase_c = solve_equivalence_build_brach_phase();
     solve_equivalence_make_deterministic(*new_phase_c);
-    InteriorPointSolver ipm_c;
+    IpmSolver ipm_c;
     solve_equivalence_make_engine_deterministic(ipm_c);
     SolveEquivalenceChainRun chain_c = solve_equivalence_run_chain(*new_phase_c, ipm_c, first_opts);
     ASSERT_FALSE(chain_c.second_call_ran);
     const SolveEquivalencePhaseSnapshot new_snap_c =
         solve_equivalence_snapshot(*new_phase_c, chain_c.final_result.stages_.back().objective_);
 
-    EXPECT_EQ(chain_b.final_result.flag_, chain_c.final_result.flag_);
+    EXPECT_EQ(chain_b.final_result.status_, chain_c.final_result.status_);
     EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical("newB.primal", "newC.primal", new_snap_b.primal,
                                                     new_snap_c.primal));
     EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical("newB.eq_lmults", "newC.eq_lmults",
@@ -820,13 +794,13 @@ TEST(SolveEquivalence, ComposedOptimizeSolve_Converged_BrachPhase) {
 }
 
 TEST(SolveEquivalence, ComposedOptimizeSolve_NotConverged_BrachPhase) {
-    SolveOptions first_opts; // mode=Optimal, presolve=false: just the OPT stage.
+    SolveOptions first_opts; // mode=Optimal, presolve=false: just the optimality stage.
 
     auto new_phase_b = solve_equivalence_build_brach_phase();
     solve_equivalence_make_deterministic(*new_phase_b);
-    InteriorPointSolver ipm_b;
+    IpmSolver ipm_b;
     solve_equivalence_make_engine_deterministic(ipm_b);
-    ipm_b.settings().max_iters_ = kSolveEquivalenceTightMaxIters;
+    ipm_b.options().common.max_iterations = kSolveEquivalenceTightMaxIters;
     SolveEquivalenceChainRun chain_b = solve_equivalence_run_chain(*new_phase_b, ipm_b, first_opts);
     ASSERT_TRUE(chain_b.second_call_ran);
     const SolveEquivalencePhaseSnapshot new_snap_b =
@@ -834,15 +808,15 @@ TEST(SolveEquivalence, ComposedOptimizeSolve_NotConverged_BrachPhase) {
 
     auto new_phase_c = solve_equivalence_build_brach_phase();
     solve_equivalence_make_deterministic(*new_phase_c);
-    InteriorPointSolver ipm_c;
+    IpmSolver ipm_c;
     solve_equivalence_make_engine_deterministic(ipm_c);
-    ipm_c.settings().max_iters_ = kSolveEquivalenceTightMaxIters;
+    ipm_c.options().common.max_iterations = kSolveEquivalenceTightMaxIters;
     SolveEquivalenceChainRun chain_c = solve_equivalence_run_chain(*new_phase_c, ipm_c, first_opts);
     ASSERT_TRUE(chain_c.second_call_ran);
     const SolveEquivalencePhaseSnapshot new_snap_c =
         solve_equivalence_snapshot(*new_phase_c, chain_c.final_result.stages_.back().objective_);
 
-    EXPECT_EQ(chain_b.final_result.flag_, chain_c.final_result.flag_);
+    EXPECT_EQ(chain_b.final_result.status_, chain_c.final_result.status_);
     EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical("newB.primal", "newC.primal", new_snap_b.primal,
                                                     new_snap_c.primal));
     EXPECT_TRUE(SolveEquivalenceVectorsBitIdentical("newB.eq_lmults", "newC.eq_lmults",

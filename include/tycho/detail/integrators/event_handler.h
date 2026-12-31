@@ -15,11 +15,12 @@
 #include <vector>
 
 #include <Eigen/Core>
+#include <hven/core/errors.h>
 
 #include "tycho/detail/optimal_control/transcription/lgl_interp_functions.h"
 #include "tycho/detail/optimal_control/transcription/lgl_interp_table.h"
 #include "tycho/detail/hven_namespaces.h"
-#include <hven/detail/interior/typedefs/eigen_types.h>
+#include "tycho/detail/typedefs/eigen_types.h"
 #include "tycho/detail/vf/type_erasure/generic_function.h"
 
 namespace tycho::integrators {
@@ -139,7 +140,7 @@ struct EventHandler {
             // IEEE 754 (NaN < 0 is false). Surface the failure immediately
             // with t/j context so the user can fix the event function.
             if (!std::isfinite(vnext) || !std::isfinite(vprev)) {
-                throw std::runtime_error(
+                throw hven::EvaluationError(
                     "Event function " + std::to_string(j) + " produced non-finite value at t=" +
                     std::to_string(static_cast<double>(xnext[t_var])) +
                     " (vprev=" + std::to_string(vprev) + ", vnext=" + std::to_string(vnext) +

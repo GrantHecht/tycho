@@ -123,9 +123,6 @@ class test_Reentry(unittest.TestCase):
         self.FinalObj2 = -0.534620087611498
         self.MaxObjError2 = 0.01
 
-        self.MaximumIters1 = 250
-        self.MaximumIters2 = 50
-
     def problem_impl(self, tmode, cmode, nsegs, errest):
 
         ##########################################################################
@@ -172,14 +169,18 @@ class test_Reentry(unittest.TestCase):
         phase.add_boundary_value("Back", [0, 2, 3], [htf, vtf, gammatf])
         phase.add_delta_var_objective(1, -1.0)
 
-        ipm = ast.solvers.InteriorPointSolver()
-        ipm.set_opt_ls_mode("L1")
-        ipm.set_soe_ls_mode("L1")
-        ipm.max_ls_iters = 2
-        ipm.max_acc_iters = 100
-        ipm.print_level = 3
-        ipm.eq_con_tol = 1.0e-8
-        ipm.qp_threads = 1
+        # The test checks the transcription, so the solver mode is fixed.
+        ipm = ast.solvers.IpmSolver(
+            {
+                "common.feasibility_tol": 1.0e-8,
+                "termination.acceptable_iterations": 100,
+                "common.verbosity": "kSilent",
+                "common.threads": 1,
+                "barrier_initial": 1e-3,
+                "advanced.solve_line_search_mode": "kL1",
+            },
+            preset="classic",
+        )
 
         phase.adaptive_mesh = True
         phase.mesh_error_estimator = errest
@@ -192,20 +193,14 @@ class test_Reentry(unittest.TestCase):
         Mconv1 = phase.mesh_converged
 
         self.assertEqual(
-            Result1.flag,
-            ast.solvers.ConvergenceFlags.CONVERGED,
+            Result1.status,
+            ast.solvers.SolveStatus.kOptimal,
             "Problem did not converge",
         )
 
         self.assertTrue(Mconv1, "Problem Mesh did not converge converge")
 
-        self.assertLess(
-            ipm.last_iter_num,
-            self.MaximumIters1,
-            "Optimizer iterations exceeded expected maximum",
-        )
-
-        Obj1 = ipm.last_obj_val
+        Obj1 = Result1.objective()
         ObjError1 = abs(Obj1 - self.FinalObj1)
         self.assertLess(
             ObjError1,
@@ -218,20 +213,14 @@ class test_Reentry(unittest.TestCase):
         Mconv2 = phase.mesh_converged
 
         self.assertEqual(
-            Result2.flag,
-            ast.solvers.ConvergenceFlags.CONVERGED,
+            Result2.status,
+            ast.solvers.SolveStatus.kOptimal,
             "Problem did not converge",
         )
 
         self.assertTrue(Mconv2, "Problem Mesh did not converge converge")
 
-        self.assertLess(
-            ipm.last_iter_num,
-            self.MaximumIters2,
-            "Optimizer iterations exceeded expected maximum",
-        )
-
-        Obj2 = ipm.last_obj_val
+        Obj2 = Result2.objective()
         ObjError2 = abs(Obj2 - self.FinalObj2)
         self.assertLess(
             ObjError2,

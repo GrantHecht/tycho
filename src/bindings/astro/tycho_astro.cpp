@@ -39,12 +39,14 @@ void tycho::astro_build(FunctionRegistry &reg, nb::module_ &m) {
     //////////// Binding Misc CPP Functions here for now ////////
     /////////////////////////////////////////////////////////////
 
-    mod.def("modified_dynamics",
-            [](double mu) { return GenericFunction<-1, -1>(MEEDynamics(mu)); },
-            R"doc(Build the MEE two-body dynamics VectorFunction with an RSW-frame non-two-body acceleration (IR=9, OR=6).
+    mod.def(
+        "modified_dynamics", [](double mu) { return GenericFunction<-1, -1>(MEEDynamics(mu)); },
+        R"doc(Build the MEE two-body dynamics VectorFunction with an RSW-frame non-two-body acceleration (IR=9, OR=6).
 
-Returns a VectorFunction suitable for use as the ODE of an optimal-control
-:class:`~tychopy.optimal_control.PhaseInterface`.
+Returns a VectorFunction for the MEE dynamics. To use it as the ODE of an
+optimal-control :class:`~tychopy.optimal_control.PhaseInterface`, wrap it in an
+:class:`~tychopy.optimal_control.ODEBase` subclass that supplies the time slot
+and composes the state and acceleration inputs.
 
 Input layout ``[state(6), a(3)]``:
 
@@ -72,12 +74,15 @@ See Also
 cartesian_dynamics : Equivalent model in Cartesian coordinates.
 )doc");
 
-    mod.def("cartesian_dynamics",
-            [](double mu) { return GenericFunction<-1, -1>(CartesianDynamics(mu)); },
-            R"doc(Build the Cartesian two-body dynamics VectorFunction with a non-two-body acceleration (IR=9, OR=6).
+    mod.def(
+        "cartesian_dynamics",
+        [](double mu) { return GenericFunction<-1, -1>(CartesianDynamics(mu)); },
+        R"doc(Build the Cartesian two-body dynamics VectorFunction with a non-two-body acceleration (IR=9, OR=6).
 
-Returns a VectorFunction suitable for use as the ODE of an optimal-control
-:class:`~tychopy.optimal_control.PhaseInterface`.
+Returns a VectorFunction for the Cartesian dynamics. To use it as the ODE of an
+optimal-control :class:`~tychopy.optimal_control.PhaseInterface`, wrap it in an
+:class:`~tychopy.optimal_control.ODEBase` subclass that supplies the time slot
+and composes the state and acceleration inputs.
 
 Input layout ``[state(6), a(3)]``:
 
@@ -105,11 +110,14 @@ See Also
 modified_dynamics : Equivalent model in Modified Equinoctial Elements.
 )doc");
 
-    mod.def("crtbp_dynamics", [](double mu) { return GenericFunction<-1, -1>(CRTBPDynamics(mu)); },
-            R"doc(Build the CR3BP dynamics VectorFunction in the synodic frame (IR=9, OR=6).
+    mod.def(
+        "crtbp_dynamics", [](double mu) { return GenericFunction<-1, -1>(CRTBPDynamics(mu)); },
+        R"doc(Build the CR3BP dynamics VectorFunction in the synodic frame (IR=9, OR=6).
 
-Returns a VectorFunction suitable for use as the ODE of an optimal-control
-:class:`~tychopy.optimal_control.PhaseInterface`.
+Returns a VectorFunction for the CR3BP dynamics. To use it as the ODE of an
+optimal-control :class:`~tychopy.optimal_control.PhaseInterface`, wrap it in an
+:class:`~tychopy.optimal_control.ODEBase` subclass that supplies the time slot
+and composes the state and acceleration inputs.
 
 Input layout ``[state(6), a(3)]``:
 

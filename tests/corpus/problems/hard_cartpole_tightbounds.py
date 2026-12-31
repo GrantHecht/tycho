@@ -11,8 +11,9 @@ Parent example: ``examples/python_examples/CartPole.py`` — Kelly (2017)'s
 minimum-effort cart-pole swing-up (LGL5, 64 segments, ``F`` bounded in
 ``[-Fmax, Fmax]`` with the parent's ``Fmax = 20`` N). Solver setup
 (dynamics via mass-matrix inversion, boundary values, x path bound,
-squared-force integral objective, ``set_num_partitions(8)`` with eight QP
-threads) is copied verbatim from the parent, with only ``Fmax`` changed.
+squared-force integral objective, ``set_num_partitions(8)`` with
+``common.threads = 8``) is copied verbatim from the parent, with only
+``Fmax`` changed.
 
 Perturbation: ``Fmax`` tightened toward the minimum feasible value, per
 the brief's instruction to bisect manually and set the bound just inside
@@ -45,8 +46,8 @@ objectives at a macroscopically visible level) and does not affect the
 harness's reported ``iterations``/``flag``, only the least-significant
 digits of ``objective``.
 
-Deviation from parent: ``phase.optimizer.set_print_level(1)`` omitted
-(cosmetic; harness iteration instrument unaffected at print_level<2).
+Deviation from parent: the parent's ``common.verbosity`` setting is omitted
+(cosmetic).
 """
 
 import numpy as np
@@ -112,8 +113,4 @@ def build():
     return phase
 
 
-def configure(engine):
-    """Problem-owned engine tuning (was baked into ``build()``'s
-    ``phase.optimizer`` before the engine was detached from the problem --
-    see tests/corpus/README.md for the contract)."""
-    engine.qp_threads = 8
+OPTIONS = {"common.threads": 8}

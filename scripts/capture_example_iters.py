@@ -2,9 +2,10 @@
 """Capture per-example total interior-point solver iteration counts (CBWR gate instrument).
 
 Runs every example registered in run_examples.py's ALL_EXAMPLES (or the
---start:--end slice of it), sums the "Iterations : N" lines the interior-point solver's own
-console printer emits on each example's captured stdout, and writes one CSV
-row per example: (example, total_iters, status).
+--start:--end slice of it), sums the iteration counts on the "iterations"
+lines the solver's console printer emits on each example's captured stdout
+(lines of the form "iterations  N · restoration entries ..."), and writes one
+CSV row per example: (example, total_iters, status).
 
 CBWR environment: every example subprocess is run with MPLBACKEND=Agg (as
 run_examples.py itself does) and MKL_CBWR=AUTO,STRICT, forcing
@@ -16,7 +17,7 @@ solver/library changes).
 CSV schema: header row `example,total_iters,status`, one data row per
 example run, in run_examples.ALL_EXAMPLES order (or the --start:--end slice
 of it). `total_iters` is -1 only when the example timed out; a run whose output
-contains no "Iterations : N" line records 0 with its exit status
+contains no "iterations" line records 0 with its exit status
 unchanged (several examples legitimately print none); `status` is "ok"
 (exit 0), "exitN"
 (nonzero exit N), or "timeout".
@@ -29,12 +30,6 @@ trio excluded as always"). This script does not itself filter them out --
 every example in the selected slice is captured and written to the CSV; the
 exclusion, when it matters, is applied downstream by whatever compares two
 of this script's CSVs.
-
-Reconstruction note: this is the promoted, argparse-ified form of a session
-instrument (itself a reconstruction of an earlier gate instrument lost to a
-/tmp wipe) -- the measurement itself (environment, regex, per-example
-summation) is unchanged from that reconstruction; only the CLI surface
-(positional sys.argv -> argparse) changed.
 """
 
 import argparse
@@ -52,7 +47,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 import run_examples as re_mod
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
-ITER = re.compile(r"Iterations : *([0-9]+)")
+ITER = re.compile(r"^iterations\s+([0-9]+)", re.MULTILINE)
 
 DEFAULT_TIMEOUT = 300
 

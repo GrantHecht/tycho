@@ -132,13 +132,14 @@ NavResult navigate(ODE &ode, const std::vector<Eigen::Vector2d> &points, double 
         ocp.add_forward_link_equal_con(phases.front(), phases.back(), {"x", "y", "t"});
     }
 
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_econ_tol(tol);
-    ipm.set_kkt_tol(tol);
-    const auto status = ocp.solve(ipm, {.presolve = true}).flag_;
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.feasibility_tol = tol;
+    ipm.options().common.optimality_tol = tol;
+    ipm.options().termination.complementarity_tol = 1.0e-6;
+    const auto status = ocp.solve(ipm, {.presolve = true}).status_;
 
     NavResult result;
-    result.converged = (status <= tycho::ConvergenceFlags::ACCEPTABLE);
+    result.converged = (tycho::solvers::stage_succeeded(status));
 
     if (result.converged) {
         for (auto &p : phases) {

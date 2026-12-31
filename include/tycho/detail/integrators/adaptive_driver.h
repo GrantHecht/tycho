@@ -10,7 +10,7 @@
 #include "tycho/detail/integrators/step_controller.h"
 #include "tycho/detail/integrators/stepper.h"
 #include "tycho/detail/hven_namespaces.h"
-#include <hven/detail/interior/typedefs/eigen_types.h>
+#include "tycho/detail/typedefs/eigen_types.h"
 
 #include <Eigen/Core>
 #include <algorithm>
@@ -23,6 +23,8 @@
 #include <utility>
 #include <variant>
 #include <vector>
+
+#include <hven/core/errors.h>
 
 namespace tycho::integrators {
 
@@ -338,7 +340,7 @@ template <IVPAlg Alg, class DODE, class Scalar = double> class AdaptiveDriver {
         bool continueloop = true;
         while (continueloop) {
             if (static_cast<long long>(naccept) + nreject >= cfg.max_steps) {
-                throw std::runtime_error(
+                throw hven::EvaluationError(
                     "AdaptiveDriver exceeded max_steps (" + std::to_string(cfg.max_steps) +
                     ") before reaching tf; the adaptive controller may be stuck in a "
                     "rejection loop, or a fixed-step run requested more steps than the cap "
@@ -372,7 +374,7 @@ template <IVPAlg Alg, class DODE, class Scalar = double> class AdaptiveDriver {
             // Fires only on genuine underflow (h-resolvable steps advance with
             // tnext != t).
             if (continueloop && tnext == xi[ode.t_var()]) {
-                throw std::runtime_error(
+                throw hven::EvaluationError(
                     "AdaptiveDriver: step size underflowed to zero (tnext rounds back to t — no "
                     "progress possible). Either |t| is too large for the step resolution, or the "
                     "state repeatedly produced non-finite (NaN/Inf) derivatives that did not "
@@ -423,7 +425,7 @@ template <IVPAlg Alg, class DODE, class Scalar = double> class AdaptiveDriver {
                 // throw. This mirrors OrdinaryDiffEq, where EEst == NaN fails the
                 // `EEst <= 1` accept test and the step is rejected; an over-large
                 // step into a stiff/near-singular region can often be resolved at
-                // smaller h, so a multiple-shooting / InteriorPointSolver iterate recovers
+                // smaller h, so a multiple-shooting iterate of the solver recovers
                 // internally instead of aborting the whole solve. The controller
                 // cannot derive a growth factor from a non-finite EEst, so we
                 // shrink by the fixed kNonfiniteStepShrink. A genuinely

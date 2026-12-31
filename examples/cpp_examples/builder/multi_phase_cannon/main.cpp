@@ -158,14 +158,13 @@ int main() {
                                       PhaseRegionFlags::ODEParams, pvar);
     }
 
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_opt_ls_mode("L1");
-    ipm.set_print_level(1);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSummary;
 
     std::cout << "Solving multi-phase cannon ...\n" << std::flush;
-    const auto status = ocp.solve(ipm).flag_;
+    const auto status = ocp.solve(ipm).status_;
 
-    if (status > tycho::ConvergenceFlags::ACCEPTABLE) {
+    if (!tycho::solvers::stage_succeeded(status)) {
         std::cerr << "MultiPhaseCannon (builder): FAILED (status " << static_cast<int>(status)
                   << ")\n";
         return 1;

@@ -159,12 +159,14 @@ if __name__ == "__main__":
 
     phase.add_boundary_value("Back", [0, 2, 3], [RF, 0, VF])
 
-    ipm = solvs.IPM()
-    ipm.set_print_level(1)
-    ipm.set_max_acc_iters(500)
-    ipm.set_max_iters(1000)
-    ipm.set_bound_fraction(0.995)
-    ipm.delta_h = 1.0e-5
+    ipm = solvs.IPM(
+        {
+            "common.max_iterations": 1000,
+            "termination.acceptable_iterations": 500,
+            "common.verbosity": "kSummary",
+            "fraction_to_boundary": 0.995,
+        }
+    )
 
     # Scale to be order 1 based on initial guess
     phase.add_delta_time_objective(1 / 100)

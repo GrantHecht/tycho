@@ -73,7 +73,7 @@ ndarray, shape (2, k), dtype int
     obj.def("is_linear", &Derived::is_linear,
             R"doc(Whether this VectorFunction is known to be linear.
 
-A linear function has a constant Jacobian and zero Hessian.  InteriorPointSolver uses
+A linear function has a constant Jacobian and zero Hessian.  The solvers use
 this flag to skip second-derivative computations for linear expressions.
 For type-erased ``GenericFunction`` objects this value is determined at
 construction time and cached; for concrete (statically-typed) functions
@@ -320,14 +320,16 @@ ValueError
         return adjointhessian_body(f, x, lm);
     }, R"doc(Overload accepting Python lists or tuples; see the primary :meth:`adjointhessian` overload.)doc");
 
-    obj.def("computeall",
-            [=](const Derived &f, ConstEigenRef<Eigen::VectorXd> x,
-                ConstEigenRef<Eigen::VectorXd> lm) { return computeall_body(f, x, lm); },
-            R"doc(Evaluate the function value, Jacobian, adjoint gradient, and adjoint Hessian in one call.
+    obj.def(
+        "computeall",
+        [=](const Derived &f, ConstEigenRef<Eigen::VectorXd> x, ConstEigenRef<Eigen::VectorXd> lm) {
+            return computeall_body(f, x, lm);
+        },
+        R"doc(Evaluate the function value, Jacobian, adjoint gradient, and adjoint Hessian in one call.
 
 All four quantities are computed together, sharing internal buffers, which is
 more efficient than invoking them separately.  This is the entry point used
-by InteriorPointSolver during second-order optimization.
+by the solvers during second-order optimization.
 
 Parameters
 ----------

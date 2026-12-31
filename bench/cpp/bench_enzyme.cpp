@@ -3,7 +3,7 @@
 //
 // Phase 1: Jacobian comparisons __enzyme_fwddiff vs FDiffCentArray.
 // Phase 2: Hessian comparisons (full Enzyme path) vs FDiffFwd, plus a
-//          brachistochrone InteriorPointSolver full-solve TTS comparison (acceptance:
+//          brachistochrone IpmSolver full-solve TTS comparison (acceptance:
 //          full-Enzyme TTS ≤ 1.5× FDiff reference TTS — see BM_FullSolve_*
 //          below).
 //
@@ -506,7 +506,7 @@ void BM_Hessian_MEE_Enzyme(benchmark::State &state) {
 }
 
 // -----------------------------------------------------------------------------
-// Phase 2 gate criterion: brachistochrone InteriorPointSolver full-solve TTS comparison.
+// Phase 2 gate criterion: brachistochrone IpmSolver full-solve TTS comparison.
 // Same problem the e2e test runs; benchmarks the entire setup-+-solve cycle.
 // -----------------------------------------------------------------------------
 template <class BrachFunc> inline void bm_brachistochrone_solve_body(benchmark::State &state) {
@@ -554,8 +554,8 @@ template <class BrachFunc> inline void bm_brachistochrone_solve_body(benchmark::
         phase.add_lu_var_bound(PhaseRegionFlags::Path, 4, -0.1, 2.0);
         phase.add_delta_time_objective(1.0, ScaleModes::AUTO);
 
-        tycho::solvers::InteriorPointSolver ipm;
-        auto status = phase.solve(&ipm, {.presolve = true}).flag_;
+        tycho::solvers::IpmSolver ipm;
+        auto status = phase.solve(&ipm, {.presolve = true}).status_;
         benchmark::DoNotOptimize(status);
         benchmark::ClobberMemory();
     }
@@ -601,7 +601,7 @@ BENCHMARK(BM_CR3BP_HessianSIMD_Enzyme)->Name("BM_HessianVecSIMD_Enzyme/CR3BP");
 BENCHMARK(BM_MEE_HessianSIMD_Enzyme)->Name("BM_HessianVecSIMD_Enzyme/MEE");
 
 // Phase 2 gate: full-solve TTS for the brachistochrone.  Each iteration
-// builds the phase + solves via InteriorPointSolver, so the per-iteration cost includes
+// builds the phase + solves via IpmSolver, so the per-iteration cost includes
 // problem setup as well as the solve itself.
 void BM_Solve_Brach_FDiff(benchmark::State &state) {
     bm_brachistochrone_solve_body<tycho_enzyme_test::BrachFDiff>(state);

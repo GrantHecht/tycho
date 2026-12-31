@@ -51,19 +51,17 @@ int main() {
     phase.add_lu_var_bound(PhaseRegionFlags::Path, "x", -50.0, 50.0);
     phase.add_lu_var_bound(PhaseRegionFlags::Path, "u", -50.0, 50.0);
 
-    InteriorPointSolver ipm;
-    ipm.set_opt_ls_mode("L1");
-    ipm.set_soe_ls_mode("L1");
-    ipm.set_max_ls_iters(2);
-    ipm.set_print_level(2);
+    IpmSolver ipm;
+    ipm.options().advanced.solve_line_search_mode = hven::IpmLineSearchMode::kL1;
+    ipm.options().common.verbosity = hven::Verbosity::kWarnings;
     phase.set_num_partitions(1);
 
     // MINDEG ordering — needed for reliable convergence at tf=10000
-    ipm.set_qp_ordering_mode("MINDEG");
+    ipm.options().linear.ordering = hven::IpmOrdering::kMinimumDegree;
 
     phase.set_adaptive_mesh(true);
     phase.set_mesh_tol(1.0e-7);
-    ipm.set_econ_tol(1.0e-7);
+    ipm.options().common.feasibility_tol = 1.0e-7;
     phase.set_max_mesh_iters(10);
     phase.set_mesh_error_estimator(MeshErrorEstimators::DEBOOR);
     phase.set_mesh_error_criteria(MeshErrorAggregation::MAX);
@@ -77,9 +75,9 @@ int main() {
 
     // Optimal-mode solve; if it doesn't fully converge, fall back to a
     // Feasible-mode solve.
-    auto flag = phase.solve(ipm).flag_;
-    if (flag != tycho::ConvergenceFlags::CONVERGED) {
-        flag = phase.solve(ipm, {.mode = Mode::Feasible}).flag_;
+    auto flag = phase.solve(ipm).status_;
+    if (flag != hven::SolveStatus::kOptimal) {
+        flag = phase.solve(ipm, {.mode = Mode::Feasible}).status_;
     }
 
     if (phase.mesh_converged()) {
@@ -88,7 +86,7 @@ int main() {
         std::cerr << "HyperSens (builder): mesh did NOT converge\n";
     }
 
-    if (flag > tycho::ConvergenceFlags::ACCEPTABLE) {
+    if (!tycho::solvers::stage_succeeded(flag)) {
         std::cerr << "HyperSens (builder): solver FAILED (status " << static_cast<int>(flag)
                   << ")\n";
         return 1;

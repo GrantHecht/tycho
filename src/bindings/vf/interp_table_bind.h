@@ -16,6 +16,8 @@
 #pragma once
 #ifdef TYCHO_PYTHON_BINDINGS
 
+#include <string>
+
 // Out-of-class definitions of InterpTable binding functions.
 // Included from src/Bindings/Tycho_VectorFunctions.cpp after all InterpTable
 // headers have been included so all types are complete.

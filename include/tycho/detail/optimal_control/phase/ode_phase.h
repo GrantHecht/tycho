@@ -37,16 +37,16 @@
 #include <Eigen/Sparse>
 
 #include "tycho/detail/hven_namespaces.h"
-#include <hven/detail/interior/typedefs/eigen_types.h>
-#include <hven/detail/interior/utils/flat_map.h>
-#include <hven/detail/interior/utils/function_return_type.h>
-#include <hven/detail/interior/utils/get_core_count.h>
-#include <hven/detail/interior/utils/math_functions.h>
-#include <hven/detail/interior/utils/sizing_helpers.h>
-#include <hven/detail/interior/utils/std_extensions.h>
-#include <hven/detail/interior/utils/thread_pool.h>
-#include <hven/detail/interior/utils/type_name.h>
-#include <hven/detail/interior/utils/type_storage.h>
+#include "tycho/detail/typedefs/eigen_types.h"
+#include "tycho/detail/utils/flat_map.h"
+#include "tycho/detail/utils/function_return_type.h"
+#include "tycho/detail/utils/get_core_count.h"
+#include "tycho/detail/utils/math_functions.h"
+#include "tycho/detail/utils/sizing_helpers.h"
+#include "tycho/detail/utils/std_extensions.h"
+#include "tycho/detail/utils/thread_pool.h"
+#include "tycho/detail/utils/type_name.h"
+#include "tycho/detail/utils/type_storage.h"
 
 namespace tycho::oc {
 
@@ -213,6 +213,8 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
 
     /// @internal
     /// @brief Build a re-integrator over the scaled ODE, wiring in the control interpolant.
+    ///
+    /// The controls are those of the current trajectory.
     /// @return An integrator over the scaled ODE configured to match this phase.
     /// @endinternal
     virtual Integrator<ScaledODE> make_scaled_reintegrator() const {
@@ -227,8 +229,8 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
             varlocs[0] = this->t_var();
 
             double tscale = this->xtup_units_[this->t_var()];
-            auto tabcon = InterpFunction<-1>(std::make_shared<LGLInterpTable>(this->table_), ulocs)
-                              .eval(Arguments<1>(1) * tscale);
+            auto table = std::make_shared<LGLInterpTable>(this->return_traj_table());
+            auto tabcon = InterpFunction<-1>(table, ulocs).eval(Arguments<1>(1) * tscale);
             VectorXd Uscales =
                 this->xtup_units_.segment(this->t_var() + 1, this->u_vars()).cwiseInverse();
             auto ucon = RowScaled<decltype(tabcon)>(tabcon, Uscales);
@@ -244,6 +246,8 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
 
     /// @internal
     /// @brief Build a re-integrator over the unscaled ODE, wiring in the control interpolant.
+    ///
+    /// The controls are those of the current trajectory.
     /// @return An integrator over the ODE configured to match this phase.
     /// @endinternal
     virtual Integrator<DODE> make_reintegrator() const {
@@ -253,7 +257,7 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
             Integ = Integrator<DODE>{this->ode_, this->integrator_.def_step_size_};
         } else {
             Integ = Integrator<DODE>{this->ode_, this->integrator_.def_step_size_,
-                                     std::make_shared<LGLInterpTable>(this->table_)};
+                                     std::make_shared<LGLInterpTable>(this->return_traj_table())};
         }
 
         Integ.copy_settings_from(this->integrator_);
@@ -319,6 +323,9 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
             break;
         }
         }
+
+        // The new table starts with interpolated controls.
+        this->table_.set_blocked_controls(this->control_mode_ == ControlModes::BlockConstant);
     }
 
     /// @internal
@@ -343,7 +350,7 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
                     lgl.enable_vectorization_ = this->enable_vectorization_;
                     this->dynamics_func_index_ =
                         this->indexer_.add_equality(lgl, PhaseRegionFlags::DefectPath, StateT,
-                                                    OParT, empty, ThreadingFlags::ByApplication);
+                                                    OParT, empty, ThreadingFlags::kByApplication);
                 } else {
 
                     using BlockedODE = Blocked_ODE_Wrapper<decltype(ode_t)>;
@@ -352,14 +359,14 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
                     lgl.enable_vectorization_ = this->enable_vectorization_;
                     this->dynamics_func_index_ =
                         this->indexer_.add_equality(lgl, PhaseRegionFlags::BlockDefectPath, StateT,
-                                                    OParT, empty, ThreadingFlags::ByApplication);
+                                                    OParT, empty, ThreadingFlags::kByApplication);
                 }
             } else {
                 LGLType<decltype(ode_t), cs.value> lgl(ode_t);
                 lgl.enable_vectorization_ = this->enable_vectorization_;
                 this->dynamics_func_index_ =
                     this->indexer_.add_equality(lgl, PhaseRegionFlags::DefectPath, StateT, OParT,
-                                                empty, ThreadingFlags::ByApplication);
+                                                empty, ThreadingFlags::kByApplication);
             }
         };
 
@@ -372,7 +379,7 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
                     trap.enable_hessian_sparsity_ = this->enable_hessian_sparsity_;
                     this->dynamics_func_index_ =
                         this->indexer_.add_equality(trap, PhaseRegionFlags::DefectPath, StateT,
-                                                    OParT, empty, ThreadingFlags::ByApplication);
+                                                    OParT, empty, ThreadingFlags::kByApplication);
                 } else {
                     using BlockedODE = Blocked_ODE_Wrapper<decltype(ode_t)>;
 
@@ -381,7 +388,7 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
                     trap.enable_hessian_sparsity_ = this->enable_hessian_sparsity_;
                     this->dynamics_func_index_ =
                         this->indexer_.add_equality(trap, PhaseRegionFlags::BlockDefectPath, StateT,
-                                                    OParT, empty, ThreadingFlags::ByApplication);
+                                                    OParT, empty, ThreadingFlags::kByApplication);
                 }
 
             } else {
@@ -390,7 +397,7 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
                 trap.enable_hessian_sparsity_ = this->enable_hessian_sparsity_;
                 this->dynamics_func_index_ =
                     this->indexer_.add_equality(trap, PhaseRegionFlags::DefectPath, StateT, OParT,
-                                                empty, ThreadingFlags::ByApplication);
+                                                empty, ThreadingFlags::kByApplication);
             }
         };
 
@@ -434,7 +441,7 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
             auto shooter = this->make_shooter();
             this->dynamics_func_index_ =
                 this->indexer_.add_equality(shooter, PhaseRegionFlags::DefectPath, StateT, OParT,
-                                            empty, ThreadingFlags::ByApplication);
+                                            empty, ThreadingFlags::kByApplication);
 
             break;
         }
@@ -489,6 +496,7 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
     /// @return Per-state absolute end-to-end error.
     /// @endinternal
     virtual Eigen::VectorXd calc_global_error() const {
+        this->check_trajectory();
 
         auto CalcError = [&](auto &Integ, const auto &Traj) {
             ODEState<double> Xin;
@@ -542,6 +550,7 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
     /// @endinternal
     virtual void get_meshinfo_deboor(Eigen::VectorXd &tsnd, Eigen::MatrixXd &mesh_errors,
                                      Eigen::MatrixXd &mesh_dist) const {
+        this->check_trajectory();
 
         double T0 = this->active_traj_[0][this->t_var()];
         double TF = this->active_traj_.back()[this->t_var()];
@@ -696,6 +705,7 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
     /// @endinternal
     virtual void get_meshinfo_integrator(Eigen::VectorXd &tsnd, Eigen::MatrixXd &mesh_errors,
                                          Eigen::MatrixXd &mesh_dist) const {
+        this->check_trajectory();
 
         auto CalcError = [&](auto &Integ, const auto &Traj) {
             double T0 = Traj[0][this->t_var()];

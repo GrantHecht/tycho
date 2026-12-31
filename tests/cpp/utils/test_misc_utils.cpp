@@ -6,10 +6,10 @@
 ///////////////////////////////////////////////////////////////////////////////
 
 #include "tycho/detail/hven_namespaces.h"
-#include <hven/detail/interior/utils/function_return_type.h>
-#include <hven/detail/interior/utils/get_core_count.h>
-#include <hven/detail/interior/utils/std_extensions.h>
-#include <hven/detail/interior/utils/type_name.h>
+#include "tycho/detail/utils/function_return_type.h"
+#include "tycho/detail/utils/get_core_count.h"
+#include "tycho/detail/utils/std_extensions.h"
+#include "tycho/detail/utils/type_name.h"
 #include <gtest/gtest.h>
 
 using namespace tycho::utils;
@@ -19,17 +19,17 @@ using namespace tycho::utils;
 ///////////////////////////////////////////////////////////////////////////////
 
 TEST(TypeNameTest, IntName) {
-    auto name = type_name<int>();
+    auto name = tycho::utils::type_name<int>();
     EXPECT_NE(name.find("int"), std::string::npos);
 }
 
 TEST(TypeNameTest, DoubleName) {
-    auto name = type_name<double>();
+    auto name = tycho::utils::type_name<double>();
     EXPECT_NE(name.find("double"), std::string::npos);
 }
 
 TEST(TypeNameTest, ConstRef) {
-    auto name = type_name<const int &>();
+    auto name = tycho::utils::type_name<const int &>();
     // Should contain "int" and either "const" or "&"
     EXPECT_NE(name.find("int"), std::string::npos);
 }

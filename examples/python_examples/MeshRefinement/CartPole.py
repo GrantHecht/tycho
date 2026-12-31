@@ -211,10 +211,13 @@ if __name__ == "__main__":
     phase.add_integral_objective(Args(1)[0] ** 2, [5])
 
     phase.set_num_partitions(8)
-    ipm = solvs.IPM()
-    ipm.qp_threads = 8
-    ipm.set_print_level(1)
-    ipm.eq_con_tol = 1.0e-8
+    ipm = solvs.IPM(
+        {
+            "common.feasibility_tol": 1.0e-8,
+            "common.verbosity": "kSummary",
+            "common.threads": 8,
+        }
+    )
 
     phase.set_adaptive_mesh(True)
 

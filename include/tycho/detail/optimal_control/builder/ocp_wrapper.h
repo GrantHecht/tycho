@@ -15,11 +15,13 @@
 #include "tycho/detail/optimal_control/core/optimal_control_flags.h"
 #include "tycho/detail/optimal_control/phase/optimal_control_problem.h"
 
+#include <string>
+
 namespace tycho {
 
 using oc::OptimalControlProblemBase;
 // Solvers types
-using tycho::solvers::InteriorPointSolver;
+using tycho::solvers::IpmSolver;
 
 /// @ingroup optimal_control
 /// @brief Builder-API multi-phase optimal control problem over @ref Phase wrappers.
@@ -222,9 +224,9 @@ class OptimalControlProblem {
     }
 
     /// @brief Run the engine-driven staged solve on the wrapped problem.
-    /// @param engine The main-stage engine (InteriorPointSolver, SqpSolver, or IpoptSolver).
-    /// @param opts   Mode/presolve/polish/warm options; see @ref
-    ///               tycho::solvers::BackendProblemBase::solve.
+    /// @param engine The main-stage engine (IpmSolver, SqpSolver, or IpoptSolver).
+    /// @param opts   Mode/presolve/polish/warm options; see
+    ///               @c tycho::solvers::BackendProblemBase::solve.
     /// @return The staged solve's result.
     /// @throws std::invalid_argument if no phases have been added.
     tycho::solvers::SolveResult solve(tycho::solvers::EngineRef engine,
@@ -236,24 +238,31 @@ class OptimalControlProblem {
     /// @brief Convenience overloads: the same call, taking a concrete engine
     ///        by lvalue reference so a caller can write `ocp.solve(ipm,
     ///        opts)` directly instead of forming an EngineRef.
-    tycho::solvers::SolveResult solve(InteriorPointSolver &e,
-                                      const tycho::solvers::SolveOptions &opts = {}) {
+    tycho::solvers::SolveResult solve(IpmSolver &e, const tycho::solvers::SolveOptions &opts = {}) {
         check_has_phases("solve");
         return ocp_.solve(e, opts);
     }
+    /// @brief Run the staged solve with an SQP engine.
+    /// @param e     SQP engine to run.
+    /// @param opts  Mode/presolve/polish/warm options.
+    /// @return The staged solve's result.
     tycho::solvers::SolveResult solve(tycho::solvers::SqpSolver &e,
                                       const tycho::solvers::SolveOptions &opts = {}) {
         check_has_phases("solve");
         return ocp_.solve(e, opts);
     }
+    /// @brief Run the staged solve with an Ipopt engine.
+    /// @param e     Ipopt engine to run.
+    /// @param opts  Mode/presolve/polish/warm options.
+    /// @return The staged solve's result.
     tycho::solvers::SolveResult solve(tycho::solvers::IpoptSolver &e,
                                       const tycho::solvers::SolveOptions &opts = {}) {
         check_has_phases("solve");
         return ocp_.solve(e, opts);
     }
 
-    /// @brief Stage a batched (Jet) solve on the wrapped problem; see @ref
-    ///        tycho::solvers::BackendProblemBase::set_jet_job.
+    /// @brief Stage a batched (Jet) solve on the wrapped problem; see
+    ///        @c tycho::solvers::BackendProblemBase::set_jet_job.
     /// @param prototype Non-owning; the caller keeps it alive for the
     ///        duration of any Jet::map call this problem participates in.
     /// @param opts      Copied by value; passed to the per-jet-call clone's
@@ -267,14 +276,20 @@ class OptimalControlProblem {
     /// @brief Convenience overloads: the same call, taking a concrete engine
     ///        by lvalue reference so a caller can write `ocp.set_jet_job(ipm,
     ///        opts)` directly instead of forming an EngineRef.
-    void set_jet_job(InteriorPointSolver &e, tycho::solvers::SolveOptions opts) {
+    void set_jet_job(IpmSolver &e, tycho::solvers::SolveOptions opts) {
         check_has_phases("set_jet_job");
         ocp_.set_jet_job(e, std::move(opts));
     }
+    /// @brief Stage a batched (Jet) solve on the wrapped problem with an SQP engine.
+    /// @param e     SQP engine to run.
+    /// @param opts  Copied by value; passed to the per-jet-call clone's solve().
     void set_jet_job(tycho::solvers::SqpSolver &e, tycho::solvers::SolveOptions opts) {
         check_has_phases("set_jet_job");
         ocp_.set_jet_job(e, std::move(opts));
     }
+    /// @brief Stage a batched (Jet) solve on the wrapped problem with an Ipopt engine.
+    /// @param e     Ipopt engine to run.
+    /// @param opts  Copied by value; passed to the per-jet-call clone's solve().
     void set_jet_job(tycho::solvers::IpoptSolver &e, tycho::solvers::SolveOptions opts) {
         check_has_phases("set_jet_job");
         ocp_.set_jet_job(e, std::move(opts));
@@ -299,7 +314,7 @@ class OptimalControlProblem {
     /// @param n  Number of partitions.
     ///
     /// The QP (linear-solver) thread count is a separate setting, set on
-    /// whichever InteriorPointSolver engine is passed to solve().
+    /// whichever IpmSolver is passed to solve().
     void set_num_partitions(int n) { ocp_.set_num_partitions(n); }
 
     /// @brief Access the wrapped base problem.

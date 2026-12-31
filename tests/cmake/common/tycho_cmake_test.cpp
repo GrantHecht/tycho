@@ -19,9 +19,6 @@
 #if FMT_USE_LOCALE != 0
 #error "FMT_USE_LOCALE must be 0 (set by tycho)"
 #endif
-#ifndef TYCHO_DEFAULT_QP_THREADS
-#error "TYCHO_DEFAULT_QP_THREADS must be defined by tycho"
-#endif
 
 #ifndef TYCHO_TEST_NAME
 #define TYCHO_TEST_NAME "unknown"

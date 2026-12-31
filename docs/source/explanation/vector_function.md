@@ -37,9 +37,10 @@ on demand:
 
 These are exactly the quantities the optimizer needs to assemble its
 Karush–Kuhn–Tucker (KKT) system: for a constraint the $\lambda_i$ are Lagrange
-multipliers; for an objective there is a single scaling factor. The derivatives
-are **analytic and exact**, not finite differences, and they are delivered
-through one fused call so the solver never reconstructs them numerically.
+multipliers; for an objective there is a single scaling factor. For the
+built-in and composed primitives the derivatives are **analytic and exact**, not
+finite differences, and they are delivered through one fused call so the solver
+never reconstructs them numerically.
 
 **It is symbolic.** When you write `vf.sin(theta) * v` in Python, no arithmetic
 happens. You are assembling an *expression* — a recipe — that is compiled and
@@ -217,9 +218,11 @@ By default Tycho differentiates a custom `compute_impl` analytically only if you
 also provide hand-coded derivative methods; otherwise you can select a
 finite-difference or compiler-AD mode. The mechanics — the `compute_impl`
 contract, the derivative modes, and how dispatch chooses among them — are
-covered under [Under the hood](#under-the-hood). The Python DSL never exposes
-these knobs: every function you build in Python is composed of analytic
-primitives, so its derivatives are analytic and exact end to end.
+covered under [Under the hood](#under-the-hood). The Python DSL exposes no
+derivative-mode knob: functions composed from its primitives are analytic,
+while the wrappers over Python and Numba callables (`PyVectorFunction`,
+`PyScalarFunction`, `NumbaVectorFunction`, `NumbaScalarFunction`) use forward
+finite differences.
 
 :::{note}
 To check a hand-written analytic derivative against finite differences, use
@@ -466,5 +469,3 @@ The two organizing ideas: a VectorFunction is a *differentiable, symbolic* map
 that carries its own derivatives, and it operates at two levels — a zero-overhead
 compiled kernel via CRTP, and a uniform runtime object via `GenericFunction`.
 Everything else is detail in service of those two ideas.
-</content>
-</invoke>

@@ -46,15 +46,14 @@ int main() {
         phase.add_integral_objective(GenericFunction<-1, 1>(obj_expr), {"u"});
     }
 
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_opt_ls_mode("L1");
-    ipm.set_kkt_tol(1.0e-10);
-    ipm.set_print_level(0);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.optimality_tol = 1.0e-10;
+    ipm.options().termination.complementarity_tol = 1.0e-6;
     phase.set_num_partitions(1);
 
-    const auto flag = phase.solve(ipm).flag_;
+    const auto flag = phase.solve(ipm).status_;
 
-    if (flag > tycho::ConvergenceFlags::ACCEPTABLE) {
+    if (!tycho::solvers::stage_succeeded(flag)) {
         std::cerr << "BrysonDenham (builder): FAILED (status " << static_cast<int>(flag) << ")\n";
         return EXIT_FAILURE;
     }

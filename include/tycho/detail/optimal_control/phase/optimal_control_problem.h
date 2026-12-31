@@ -35,25 +35,24 @@
 #include <Eigen/Sparse>
 
 #include "tycho/detail/hven_namespaces.h"
-#include <hven/detail/interior/typedefs/eigen_types.h>
-#include <hven/detail/interior/utils/flat_map.h>
-#include <hven/detail/interior/utils/function_return_type.h>
-#include <hven/detail/interior/utils/get_core_count.h>
-#include <hven/detail/interior/utils/math_functions.h>
-#include <hven/detail/interior/utils/sizing_helpers.h>
-#include <hven/detail/interior/utils/std_extensions.h>
-#include <hven/detail/interior/utils/thread_pool.h>
-#include <hven/detail/interior/utils/type_name.h>
-#include <hven/detail/interior/utils/type_storage.h>
+#include "tycho/detail/typedefs/eigen_types.h"
+#include "tycho/detail/utils/flat_map.h"
+#include "tycho/detail/utils/function_return_type.h"
+#include "tycho/detail/utils/get_core_count.h"
+#include "tycho/detail/utils/math_functions.h"
+#include "tycho/detail/utils/sizing_helpers.h"
+#include "tycho/detail/utils/std_extensions.h"
+#include "tycho/detail/utils/thread_pool.h"
+#include "tycho/detail/utils/type_name.h"
+#include "tycho/detail/utils/type_storage.h"
 
 namespace tycho::oc {
 
 // Solvers types
+using tycho::solvers::AmrLoopOutcome;
 using tycho::solvers::BackendProblemBase;
 using tycho::solvers::EngineRef;
-using tycho::solvers::InteriorPointSolver;
 using tycho::solvers::Mode;
-using tycho::solvers::NonLinearProgram;
 using tycho::solvers::PhaseResult;
 using tycho::solvers::SolveOptions;
 using tycho::solvers::SolveResult;
@@ -62,6 +61,7 @@ using tycho::solvers::StageOutput;
 // VF types
 using vf::Arguments;
 using vf::GenericFunction;
+using vf::IOScaled;
 using vf::StackedOutputs;
 
 /// @ingroup optimal_control
@@ -70,7 +70,7 @@ using vf::StackedOutputs;
 /// Owns a collection of @ref ODEPhase objects and the link constraints,
 /// inequalities, and objectives that couple them (plus a shared link-parameter
 /// vector). It transcribes all phases and links into one shared NLP and drives
-/// InteriorPointSolver to solve or optimize the combined problem, coordinating adaptive mesh
+/// the solver to solve or optimize the combined problem, coordinating adaptive mesh
 /// refinement across phases.
 struct OptimalControlProblemBase : BackendProblemBase {
     using VectorXi = Eigen::VectorXi; ///< @brief Convenience alias for an integer vector.
@@ -118,10 +118,17 @@ struct OptimalControlProblemBase : BackendProblemBase {
     std::map<int, LinkConstraint> link_inequalities_; ///< Link inequality constraints by index.
     std::map<int, LinkObjective> link_objectives_;    ///< Link objectives by index.
 
-    VectorXd active_link_params_;       ///< Current shared link-parameter values.
-    Eigen::VectorXd lp_units_;          ///< Scaling units for the link parameters.
-    bool auto_scaling_ = false;         ///< Whether automatic scaling is enabled.
-    bool sync_objective_scales_ = true; ///< Whether objective scales track auto-scaling.
+    VectorXd active_link_params_; ///< Current shared link-parameter values.
+    Eigen::VectorXd lp_units_;    ///< Scaling units for the link parameters.
+    bool auto_scaling_ = false;   ///< Whether automatic scaling is enabled.
+    /// @brief Whether the automatically scaled objectives of all phases and links share one
+    /// scale factor.
+    ///
+    /// When true, all of them get one common factor, the mean of their own factors. If automatic
+    /// scaling is off for the phase of an objective in AUTO scale mode, or off for the problem in
+    /// case of a link objective, the common factor is 1. When false, each keeps its own factor.
+    /// The phases' own sync_objective_scales_ have no effect here.
+    bool sync_objective_scales_ = true;
 
     std::map<std::string, Eigen::VectorXi> LPidxs; ///< Named link-parameter variable groups.
 
@@ -188,8 +195,8 @@ struct OptimalControlProblemBase : BackendProblemBase {
     /// @return The link-parameter vector.
     VectorXd return_link_params() { return this->active_link_params_; }
 
-    bool multipliers_loaded_ = false;  ///< Whether Lagrange multipliers are available.
-    bool post_opt_info_valid_ = false; ///< Whether post-solve constraint/multiplier data is valid.
+    bool multipliers_loaded_ = false;  ///< Whether the last solve reported Lagrange multipliers.
+    bool post_opt_info_valid_ = false; ///< Whether post-solve constraint values match the layout.
 
     /// @brief Invalidate cached post-solve constraint/multiplier data.
     void invalidate_post_opt_info() { this->post_opt_info_valid_ = false; };
@@ -232,8 +239,10 @@ struct OptimalControlProblemBase : BackendProblemBase {
     bool solve_only_first_ = true; ///< Only solve (not optimize) on the first mesh iteration.
 
     int max_mesh_iters_ = 10; ///< Maximum mesh-refinement iterations.
-    tycho::ConvergenceFlags mesh_abort_flag_ =
-        tycho::ConvergenceFlags::DIVERGING; ///< Solver flag that aborts the mesh loop.
+    /// The mesh loop stops at a status at least this severe, in hven::severity's order;
+    /// kInfeasible and kStalled are below the default, so the loop goes on to the next mesh
+    /// after them. A main stage that ends kTimeLimit always stops the loop.
+    hven::SolveStatus mesh_abort_status_ = hven::SolveStatus::kDiverging;
 
     bool mesh_converged_ = false; ///< Whether all adaptive phases have converged.
 
@@ -247,6 +256,15 @@ struct OptimalControlProblemBase : BackendProblemBase {
                 phase->set_auto_scaling(autoscale);
             }
         }
+        this->reset_transcription();
+        this->invalidate_post_opt_info();
+    }
+
+    /// @brief Enable or disable objective-scale synchronization and reset transcription.
+    /// @param sync  Whether the automatically scaled objectives of all phases and links share one
+    ///              scale factor.
+    void set_sync_objective_scales(bool sync) {
+        this->sync_objective_scales_ = sync;
         this->reset_transcription();
         this->invalidate_post_opt_info();
     }
@@ -1274,7 +1292,8 @@ struct OptimalControlProblemBase : BackendProblemBase {
     /// @brief Return the residual values of a link equality constraint from the last solve.
     /// @param index  Link-equality-constraint index.
     /// @return Per-application residual vectors.
-    /// @throws std::invalid_argument if no solve has been run or the index is unknown.
+    /// @throws std::invalid_argument if the last solve measured no constraint values or the
+    ///         index is unknown.
     std::vector<Eigen::VectorXd> return_link_equal_con_vals(int index) const {
         if (!this->post_opt_info_valid_) {
             throw std::invalid_argument(" Post optimization info unavailable.");
@@ -1286,7 +1305,8 @@ struct OptimalControlProblemBase : BackendProblemBase {
         }
 
         int Gindex = this->link_equalities_.at(index).global_index_;
-        auto c_index_ = this->nlp_->equality_constraints_[Gindex].index_data_.c_index_;
+        auto c_index_ =
+            this->problem_->declaration().equality_constraints[Gindex].index_data.c_index;
         int offset = this->num_phase_eq_cons_.sum();
 
         std::vector<Eigen::VectorXd> Allvals;
@@ -1304,11 +1324,13 @@ struct OptimalControlProblemBase : BackendProblemBase {
     /// @brief Return the Lagrange multipliers of a link equality constraint from the last solve.
     /// @param index  Link-equality-constraint index.
     /// @return Per-application multiplier vectors.
-    /// @throws std::invalid_argument if no solve has been run or the index is unknown.
+    /// @throws std::invalid_argument if no solve has been run, if the last solve reported no
+    ///         multipliers, or if the index is unknown.
     std::vector<Eigen::VectorXd> return_link_equal_con_lmults(int index) const {
-        if (!this->post_opt_info_valid_) {
-            throw std::invalid_argument(" Post optimization info unavailable.");
-        }
+        tycho::solvers::require_post_opt_multipliers(
+            this->post_opt_info_valid_, this->multipliers_loaded_,
+            " Post optimization info unavailable.",
+            " Post optimization info unavailable. The ");
         if (this->link_equalities_.count(index) == 0) {
             throw std::invalid_argument(fmt::format(
                 "No Equality Constraint with index {0:} exists in Optimal Control Problem.",
@@ -1316,7 +1338,8 @@ struct OptimalControlProblemBase : BackendProblemBase {
         }
 
         int Gindex = this->link_equalities_.at(index).global_index_;
-        auto c_index_ = this->nlp_->equality_constraints_[Gindex].index_data_.c_index_;
+        auto c_index_ =
+            this->problem_->declaration().equality_constraints[Gindex].index_data.c_index;
         int offset = this->num_phase_eq_cons_.sum();
 
         std::vector<Eigen::VectorXd> Allvals;
@@ -1334,7 +1357,8 @@ struct OptimalControlProblemBase : BackendProblemBase {
     /// @brief Return the residual values of a link inequality constraint from the last solve.
     /// @param index  Link-inequality-constraint index.
     /// @return Per-application residual vectors.
-    /// @throws std::invalid_argument if no solve has been run or the index is unknown.
+    /// @throws std::invalid_argument if the last solve measured no constraint values or the
+    ///         index is unknown.
     std::vector<Eigen::VectorXd> return_link_inequal_con_vals(int index) const {
         if (!this->post_opt_info_valid_) {
             throw std::invalid_argument(" Post optimization info unavailable.");
@@ -1345,7 +1369,8 @@ struct OptimalControlProblemBase : BackendProblemBase {
                 index));
         }
         int Gindex = this->link_inequalities_.at(index).global_index_;
-        auto c_index_ = this->nlp_->inequality_constraints_[Gindex].index_data_.c_index_;
+        auto c_index_ =
+            this->problem_->declaration().inequality_constraints[Gindex].index_data.c_index;
         int offset = this->num_phase_iq_cons_.sum();
 
         std::vector<Eigen::VectorXd> Allvals;
@@ -1363,11 +1388,13 @@ struct OptimalControlProblemBase : BackendProblemBase {
     /// @brief Return the Lagrange multipliers of a link inequality constraint from the last solve.
     /// @param index  Link-inequality-constraint index.
     /// @return Per-application multiplier vectors.
-    /// @throws std::invalid_argument if no solve has been run or the index is unknown.
+    /// @throws std::invalid_argument if no solve has been run, if the last solve reported no
+    ///         multipliers, or if the index is unknown.
     std::vector<Eigen::VectorXd> return_link_inequal_con_lmults(int index) const {
-        if (!this->post_opt_info_valid_) {
-            throw std::invalid_argument(" Post optimization info unavailable.");
-        }
+        tycho::solvers::require_post_opt_multipliers(
+            this->post_opt_info_valid_, this->multipliers_loaded_,
+            " Post optimization info unavailable.",
+            " Post optimization info unavailable. The ");
         if (this->link_inequalities_.count(index) == 0) {
             throw std::invalid_argument(fmt::format(
                 "No Inequality Constraint with index {0:} exists in Optimal Control Problem.",
@@ -1375,7 +1402,8 @@ struct OptimalControlProblemBase : BackendProblemBase {
         }
 
         int Gindex = this->link_inequalities_.at(index).global_index_;
-        auto c_index_ = this->nlp_->inequality_constraints_[Gindex].index_data_.c_index_;
+        auto c_index_ =
+            this->problem_->declaration().inequality_constraints[Gindex].index_data.c_index;
         int offset = this->num_phase_iq_cons_.sum();
 
         std::vector<Eigen::VectorXd> Allvals;
@@ -1425,7 +1453,58 @@ struct OptimalControlProblemBase : BackendProblemBase {
     Eigen::VectorXd get_input_scale(LinkFlags lflag, Eigen::Vector<PhaseRegionFlags, -1> regs,
                                     std::vector<VectorXi> phases_to_link,
                                     std::vector<VectorXi> XtUVars, std::vector<VectorXi> OPVars,
-                                    std::vector<VectorXi> SPVars, std::vector<VectorXi> LVars);
+                                    std::vector<VectorXi> SPVars,
+                                    std::vector<VectorXi> LVars) const;
+
+    /// @internal
+    /// @brief Whether a link function needs scaling: the problem's auto-scaling is on, or any
+    ///        phase the link reads has its own auto-scaling on.
+    /// @param func  The link function.
+    /// @return True when the link function must be wrapped in its input and output scales.
+    /// @endinternal
+    template <class LinkFunc> bool link_scaling_active(const LinkFunc &func) const {
+        if (this->auto_scaling_) {
+            return true;
+        }
+        for (const auto &ptl : func.phases_to_link_) {
+            for (int i = 0; i < ptl.size(); i++) {
+                if (this->phases[ptl[i]]->auto_scaling_) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /// @internal
+    /// @brief Output scales a link function is wrapped with.
+    /// @param func  The link function.
+    /// @return The function's output scales when the problem's auto-scaling is on, ones otherwise.
+    /// @endinternal
+    template <class LinkFunc> Eigen::VectorXd link_output_scales(const LinkFunc &func) const {
+        if (this->auto_scaling_) {
+            return func.output_scales_;
+        }
+        return Eigen::VectorXd::Ones(func.func_.output_rows());
+    }
+
+    /// @internal
+    /// @brief Wrap a link function in its input and output scales when any scaling applies.
+    /// @param link  The link function.
+    /// @return The wrapped function, or the function itself when no input or output is scaled.
+    /// @endinternal
+    template <class LinkFunc>
+    auto scaled_link_function(const LinkFunc &link) const -> decltype(link.func_) {
+        if (!this->link_scaling_active(link)) {
+            return link.func_;
+        }
+        Eigen::VectorXd input_scales =
+            this->get_input_scale(link.link_flag_, link.phase_reg_flags_, link.phases_to_link_,
+                                  link.xtu_vars_, link.op_vars_, link.sp_vars_, link.link_params_);
+        Eigen::VectorXd output_scales = this->link_output_scales(link);
+        return decltype(link.func_)(
+            IOScaled<decltype(link.func_)>(link.func_, input_scales, output_scales));
+    }
 
     /// @internal
     /// @brief Sample representative inputs for a link function, used to seed auto-scaling.
@@ -1449,7 +1528,9 @@ struct OptimalControlProblemBase : BackendProblemBase {
     /// @endinternal
     void check_transcriptions() {
         for (int i = 0; i < this->phases.size(); i++) {
-            if (this->phases[i]->do_transcription_) {
+            // A phase that was solved on its own is laid out for that solve.
+            if (this->phases[i]->do_transcription_ ||
+                this->phases[i]->indexer_.problem_ != this->problem_) {
                 this->do_transcription_ = true;
             }
         }
@@ -1457,12 +1538,9 @@ struct OptimalControlProblemBase : BackendProblemBase {
 
     /// @internal
     /// @brief Declare every phase's pieces into the shared declaration.
-    /// @param nlp The program the declaration will be laid on, which each phase
-    ///            indexer reads its constraint rows back out of afterwards.
     /// @param declaration The declaration every phase declares into.
     /// @endinternal
-    void transcribe_phases(std::shared_ptr<NonLinearProgram> nlp,
-                           tycho::solvers::TranscriptionDeclaration &declaration);
+    void transcribe_phases(tycho::solvers::TranscriptionDeclaration &declaration);
 
     /// @internal
     /// @brief Validate that no two phases share a name or pointer.
@@ -1651,6 +1729,10 @@ struct OptimalControlProblemBase : BackendProblemBase {
     /// @endinternal
     void update_objective_scales(double scale);
 
+    /// @brief Convert a stage's solver-scale objective to the caller's scale.
+    double objective_in_caller_scale(double solver_value, const Eigen::VectorXd &x,
+                                     std::string *error_note = nullptr) const override;
+
     /// @brief Transcribe the problem into its NLP, optionally printing diagnostics.
     /// @param showstats  Whether to print problem-size statistics.
     /// @param showfuns   Whether to print per-function details.
@@ -1678,8 +1760,7 @@ struct OptimalControlProblemBase : BackendProblemBase {
     void jet_release() override {
         this->init_partitions();
         this->print_mesh_info_ = true;
-        this->nlp_ = std::shared_ptr<NonLinearProgram>();
-        this->provider_ = std::shared_ptr<tycho::solvers::TranscribedAggregate>();
+        this->problem_.reset();
         for (auto &phase : this->phases)
             phase->jet_release();
         this->reset_transcription();
@@ -1706,21 +1787,28 @@ struct OptimalControlProblemBase : BackendProblemBase {
     /// @return True if all adaptive phases have converged.
     /// @endinternal
     bool check_meshs(bool printinfo) {
-        this->mesh_converged_ = true;
+        this->mesh_converged_ = false;
+        for (auto &phase : this->phases) {
+            if (phase->adaptive_mesh_) {
+                phase->mesh_converged_ = false;
+            }
+        }
+        bool converged = true;
         for (auto &phase : this->phases) {
             if (phase->adaptive_mesh_) {
                 if (!phase->check_mesh())
-                    mesh_converged_ = false;
+                    converged = false;
             }
         }
-
-        return this->mesh_converged_;
+        this->mesh_converged_ = converged;
+        return converged;
     }
     /// @internal
     /// @brief Refine the mesh of every adaptive phase that has not yet converged.
     /// @param printinfo  Whether to print per-phase mesh info.
     /// @endinternal
     void update_meshs(bool printinfo) {
+        this->mesh_converged_ = false;
         for (auto &phase : this->phases) {
             if (phase->adaptive_mesh_) {
                 if (!phase->mesh_converged_) {
@@ -1775,56 +1863,29 @@ struct OptimalControlProblemBase : BackendProblemBase {
             this->transcribe();
     }
 
-    /// @brief solve() hook: mark this problem, and every phase in it, as
-    ///        needing transcription again. Both levels matter: this problem's
-    ///        own transcribe() reads each phase's transcription, and
-    ///        check_transcriptions() consults the phases' flags.
-    void invalidate_transcription() override {
-        this->reset_transcription();
-        for (auto phase : this->phases) {
-            phase->reset_transcription();
-        }
-    }
-
     /// @brief solve() hook: the packed multi-phase decision-variable
     ///        vector (make_solver_input()).
     Eigen::VectorXd initial_primal() const override { return this->make_solver_input(); }
 
     /// @brief solve() hook: write a stage's output back across every
-    ///        phase -- full post-opt residuals when the engine reported them
-    ///        (StageOutput::eq_cons_/iq_cons_ wide enough to split), else
-    ///        multipliers only, invalidated on this problem and every phase.
-    ///
-    /// A stage can also end with NO prices at all: the SQP engine leaves its
-    /// multiplier vectors empty on an infeasible or numerical-error exit
-    /// (engines.cpp says so in the notes it attaches), and an Ipopt run that
-    /// aborts before finalize_solution can hand back short ones. Splitting
-    /// such a vector per phase would read past its end at every phase offset
-    /// -- silently, since Eigen's own bounds assert is compiled out of this
-    /// project's Release build -- so the declared row counts are checked
-    /// first. Too short, and the whole problem records "this stage reported
-    /// no prices": per-phase multipliers cleared, post-optimality info
-    /// invalidated here and on every phase. The primal is still written back
-    /// either way; a stage that gave up still moved the iterate.
-    ///
-    /// The comparison is `>=`, not `==`: the interior-point engine's
-    /// MakeConstraint fixed-variable treatment appends internal equality rows
-    /// behind the declared ones, and collect_solver_multipliers below is
-    /// written to address the declared rows from the FRONT for exactly that
-    /// reason.
+    ///        phase -- constraint values whenever the engine measured them,
+    ///        with multipliers when it reported prices and without them
+    ///        otherwise.
     void accept_stage(const StageOutput &out) override {
         this->collect_solver_output(out.primal_);
 
         const int eq_rows = this->num_phase_eq_cons_.sum() + this->num_link_eq_cons_;
         const int iq_rows = this->num_phase_iq_cons_.sum() + this->num_link_iq_cons_;
         const bool have_multipliers =
-            out.eq_lmults_.size() >= eq_rows && out.iq_lmults_.size() >= iq_rows;
-        const bool have_residuals = (out.eq_cons_.size() > 0 || out.iq_cons_.size() > 0) &&
-                                    out.eq_cons_.size() >= eq_rows &&
-                                    out.iq_cons_.size() >= iq_rows;
+            tycho::solvers::stage_has_multipliers(out, eq_rows, iq_rows);
+        const bool have_residuals = tycho::solvers::stage_has_residuals(out, eq_rows, iq_rows);
 
         if (have_multipliers && have_residuals) {
             this->collect_post_opt_info(out.eq_cons_, out.eq_lmults_, out.iq_cons_, out.iq_lmults_);
+            return;
+        }
+        if (have_residuals) {
+            this->collect_post_opt_constraints(out.eq_cons_, out.iq_cons_);
             return;
         }
         if (have_multipliers) {
@@ -1838,21 +1899,20 @@ struct OptimalControlProblemBase : BackendProblemBase {
         }
     }
 
-    /// @brief solve() hook: one @ref PhaseResult per phase, index-keyed the
+    /// @brief solve() hook: one @c PhaseResult per phase, index-keyed the
     ///        same way `this->phases` is, reusing the SAME per-phase offset
     ///        bookkeeping (`num_phase_vars_`/`num_phase_eq_cons_`/
     ///        `num_phase_iq_cons_`) that `collect_solver_output`/
     ///        `collect_solver_multipliers` above already split the full
     ///        primal/dual vectors by -- never re-derived independently. Each
-    ///        phase's slice is copied out of `r.warm_` (the final stage's
-    ///        own declared-space export) when it is big enough to hold that
-    ///        slice, so every field is a value snapshot, never a view into
-    ///        any phase's post-solve state; when the deciding stage's engine
-    ///        exported no warm payload (or a short one -- run_engine_stage
-    ///        documents this as possible), the corresponding slice is left
-    ///        empty rather than reading past the export's own size. Link
-    ///        rows/params (if any) are deliberately excluded -- they belong
-    ///        to no single phase.
+    ///        phase's slice is copied out of `r.eq_lmults_`, `r.iq_lmults_`
+    ///        and `r.bound_lmults_` (the deciding stage's multipliers) when
+    ///        they are big enough to hold that slice, so every field is a
+    ///        value snapshot, never a view into any phase's post-solve state;
+    ///        when the deciding stage reported no multipliers (or a short
+    ///        vector), the corresponding slice is left empty rather than
+    ///        reading past its end. Link rows/params (if any) are
+    ///        deliberately excluded -- they belong to no single phase.
     void fill_phase_results(SolveResult &r) const override {
         r.phases_.reserve(r.phases_.size() + this->phases.size());
         for (int i = 0; i < this->phases.size(); i++) {
@@ -1864,30 +1924,42 @@ struct OptimalControlProblemBase : BackendProblemBase {
             pr.eq_count_ = this->num_phase_eq_cons_[i];
             pr.iq_start_ = (i > 0) ? this->num_phase_iq_cons_.segment(0, i).sum() : 0;
             pr.iq_count_ = this->num_phase_iq_cons_[i];
-            // r.warm_ can be smaller than the declared space (or empty) when
-            // the deciding stage's engine exported no warm payload --
-            // run_engine_stage documents this as possible. Leave the slice
-            // empty rather than reading past the export's own size (an
-            // out-of-range Eigen segment, silently OOB under Release/NDEBUG).
-            if (r.warm_.eq_lmults_.size() >= pr.eq_start_ + pr.eq_count_) {
-                pr.eq_lmults_ = r.warm_.eq_lmults_.segment(pr.eq_start_, pr.eq_count_);
+            // The deciding stage's multipliers can be smaller than the
+            // declared space (or empty) when that stage reported none. Leave
+            // the slice empty rather than reading past the vector's own size
+            // (an out-of-range Eigen segment, silently OOB under
+            // Release/NDEBUG).
+            if (r.eq_lmults_.size() >= pr.eq_start_ + pr.eq_count_) {
+                pr.eq_lmults_ = r.eq_lmults_.segment(pr.eq_start_, pr.eq_count_);
             }
-            if (r.warm_.iq_lmults_.size() >= pr.iq_start_ + pr.iq_count_) {
-                pr.iq_lmults_ = r.warm_.iq_lmults_.segment(pr.iq_start_, pr.iq_count_);
+            if (r.iq_lmults_.size() >= pr.iq_start_ + pr.iq_count_) {
+                pr.iq_lmults_ = r.iq_lmults_.segment(pr.iq_start_, pr.iq_count_);
             }
-            if (r.warm_.bound_lmults_.size() >= pr.var_start_ + pr.var_count_) {
-                pr.bound_lmults_ = r.warm_.bound_lmults_.segment(pr.var_start_, pr.var_count_);
+            if (r.bound_lmults_.size() >= pr.var_start_ + pr.var_count_) {
+                pr.bound_lmults_ = r.bound_lmults_.segment(pr.var_start_, pr.var_count_);
             }
             r.phases_.push_back(std::move(pr));
         }
     }
 
-    /// @brief solve() hook: mirrors the old adaptive_mesh_ gate.
+    /// @brief solve() hook: whether adaptive mesh refinement is enabled.
     bool adaptive_mesh_enabled() const override { return this->adaptive_mesh_; }
+
+    /// @brief solve() hook: this problem and every phase it holds share one
+    ///        concurrency latch with standalone phase solves.
+    std::vector<const void *> solve_identities() const override {
+        std::vector<const void *> identities;
+        identities.reserve(this->phases.size() + 1);
+        identities.push_back(this);
+        for (const auto &phase : this->phases) {
+            identities.push_back(static_cast<const BackendProblemBase *>(phase.get()));
+        }
+        return identities;
+    }
 
     /// @brief solve() hook: the multi-phase adaptive-mesh loop, built on
     ///        run_engine_stage. Defined in optimal_control_problem.cpp.
-    tycho::ConvergenceFlags run_adaptive_mesh(EngineRef engine, Mode mode, SolveResult &r) override;
+    AmrLoopOutcome run_adaptive_mesh(EngineRef engine, Mode mode, SolveResult &r) override;
 
     /// @internal
     /// @brief Assemble the full problem decision vector from all phases and link params.
@@ -1897,6 +1969,7 @@ struct OptimalControlProblemBase : BackendProblemBase {
         VectorXd Vars(this->num_prob_vars_);
 
         for (int i = 0; i < this->phases.size(); i++) {
+            this->phases[i]->check_trajectory(i);
             int Start = 0;
             if (i > 0)
                 Start = this->num_phase_vars_.segment(0, i).sum();
@@ -1975,16 +2048,17 @@ struct OptimalControlProblemBase : BackendProblemBase {
     }
 
     /// @internal
-    /// @brief Distribute post-optimization constraint values and multipliers.
+    /// @brief Distribute post-optimization constraint values and optional multipliers.
     /// @param EC  Equality-constraint residuals for the whole problem.
-    /// @param EM  Equality-constraint multipliers for the whole problem.
     /// @param IC  Inequality-constraint residuals for the whole problem.
-    /// @param IM  Inequality-constraint multipliers for the whole problem.
+    /// @param EM  Equality-constraint multipliers, or null when none were reported.
+    /// @param IM  Inequality-constraint multipliers, or null when none were reported.
     /// @endinternal
-    void collect_post_opt_info(const VectorXd &EC, const VectorXd &EM, const VectorXd &IC,
-                               const VectorXd &IM) {
-        this->multipliers_loaded_ = true;
+    void set_post_opt_info(const VectorXd &EC, const VectorXd &IC, const VectorXd *EM,
+                           const VectorXd *IM) {
+        const bool have_multipliers = EM != nullptr && IM != nullptr;
         this->post_opt_info_valid_ = true;
+        this->multipliers_loaded_ = have_multipliers;
 
         for (int i = 0; i < this->phases.size(); i++) {
             int EStart = 0;
@@ -1993,20 +2067,52 @@ struct OptimalControlProblemBase : BackendProblemBase {
             int IStart = 0;
             if (i > 0)
                 IStart = this->num_phase_iq_cons_.segment(0, i).sum();
-            this->phases[i]->collect_post_opt_info(EC.segment(EStart, this->num_phase_eq_cons_[i]),
-                                                   EM.segment(EStart, this->num_phase_eq_cons_[i]),
-                                                   IC.segment(IStart, this->num_phase_iq_cons_[i]),
-                                                   IM.segment(IStart, this->num_phase_iq_cons_[i]));
+            const int eq_count = this->num_phase_eq_cons_[i];
+            const int iq_count = this->num_phase_iq_cons_[i];
+            if (have_multipliers) {
+                this->phases[i]->collect_post_opt_info(
+                    EC.segment(EStart, eq_count), EM->segment(EStart, eq_count),
+                    IC.segment(IStart, iq_count), IM->segment(IStart, iq_count));
+            } else {
+                this->phases[i]->collect_post_opt_constraints(EC.segment(EStart, eq_count),
+                                                              IC.segment(IStart, iq_count));
+            }
         }
         // Addressed from the front for the same reason as in
         // collect_solver_multipliers above: rows the solver added itself sit
         // behind the link rows, so the link block is a segment, not a tail.
         const int link_eq_start = this->num_phase_eq_cons_.sum();
         const int link_iq_start = this->num_phase_iq_cons_.sum();
-        this->active_eq_lmults_ = EM.segment(link_eq_start, this->num_link_eq_cons_);
-        this->active_iq_lmults_ = IM.segment(link_iq_start, this->num_link_iq_cons_);
         this->active_eq_cons_ = EC.segment(link_eq_start, this->num_link_eq_cons_);
         this->active_iq_cons_ = IC.segment(link_iq_start, this->num_link_iq_cons_);
+        if (have_multipliers) {
+            this->active_eq_lmults_ = EM->segment(link_eq_start, this->num_link_eq_cons_);
+            this->active_iq_lmults_ = IM->segment(link_iq_start, this->num_link_iq_cons_);
+        } else {
+            this->active_eq_lmults_.resize(0);
+            this->active_iq_lmults_.resize(0);
+        }
+    }
+
+    /// @internal
+    /// @brief Distribute post-optimization constraint values and multipliers.
+    /// @param EC  Equality-constraint residuals for the whole problem.
+    /// @param EM  Equality-constraint multipliers for the whole problem.
+    /// @param IC  Inequality-constraint residuals for the whole problem.
+    /// @param IM  Inequality-constraint multipliers for the whole problem.
+    /// @endinternal
+    void collect_post_opt_info(const VectorXd &EC, const VectorXd &EM, const VectorXd &IC,
+                               const VectorXd &IM) {
+        this->set_post_opt_info(EC, IC, &EM, &IM);
+    }
+
+    /// @internal
+    /// @brief Distribute post-optimization constraint values with no multipliers.
+    /// @param EC  Equality-constraint residuals for the whole problem.
+    /// @param IC  Inequality-constraint residuals for the whole problem.
+    /// @endinternal
+    void collect_post_opt_constraints(const VectorXd &EC, const VectorXd &IC) {
+        this->set_post_opt_info(EC, IC, nullptr, nullptr);
     }
 
   public:

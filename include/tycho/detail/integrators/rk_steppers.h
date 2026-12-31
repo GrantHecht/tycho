@@ -16,7 +16,7 @@
 
 #include "tycho/detail/integrators/rk_coeffs.h"
 #include "tycho/vector_functions.h"
-#include <stdexcept>
+#include <hven/core/errors.h>
 #include <type_traits>
 
 namespace tycho::integrators {
@@ -254,7 +254,7 @@ struct RKStepper : VectorFunction<RKStepper<DODE, RKOp>, SZ_SUM<DODE::IRC, 1>::v
             // path relies on the pad-lane time fix (§3.4).
             if constexpr (std::is_floating_point_v<Scalar>) {
                 if (h == Scalar(0.0)) {
-                    throw std::invalid_argument(
+                    throw hven::EvaluationError(
                         "RKStepper: zero step size (tf == t0) in the STM adjoint-Hessian path; "
                         "the 1/h scaling is undefined.");
                 }

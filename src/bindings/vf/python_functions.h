@@ -128,7 +128,7 @@ struct NumbaVectorFunction
         this->set_hess_fd_steps(hs);
     }
     NumbaVectorFunction(int irr, int orr, const FType &f)
-        : NumbaVectorFunction(irr, orr, f, 1.0e-6, 1.0e-6) {}
+        : NumbaVectorFunction(irr, orr, f, 1.0e-6, 5.0e-6) {}
     NumbaVectorFunction(const FType &f) : NumbaVectorFunction(IRR, ORR, f) {}
     NumbaVectorFunction(const FType &f, double js, double hs)
         : NumbaVectorFunction(IRR, ORR, f, js, hs) {}
@@ -143,7 +143,8 @@ struct NumbaVectorFunction
 // ───────────────────────────────────────────────────────────────────
 template <int IRR, int ORR> struct TychoBind<PyVectorFunction<IRR, ORR>> {
     static void build(nb::module_ &m, const char *name) {
-        auto obj = nb::class_<PyVectorFunction<IRR, ORR>>(m, name,
+        auto obj = nb::class_<PyVectorFunction<IRR, ORR>>(
+            m, name,
             R"doc(VectorFunction defined by an arbitrary Python callable, with finite-difference derivatives.
 
 Wrap any Python function ``f(x, *args)`` as a first-class VectorFunction that can
@@ -154,7 +155,7 @@ length ``o_rows``.  Jacobians and Hessians are approximated automatically using
 forward finite differences.
 
 Because the Python GIL must be acquired on every evaluation, ``PyVectorFunction``
-cannot execute in parallel across InteriorPointSolver solver threads — calls are serialized by
+cannot execute in parallel across evaluation threads — calls are serialized by
 the GIL.  For parallel-safe evaluation, use ``NumbaVectorFunction`` instead.
 
 Parameters
@@ -252,7 +253,8 @@ GIL, so parallel calls are serialized.  Attempting to set this to ``True`` raise
 // ── TychoBind<NumbaVectorFunction> ───────────────────────────────────────────────────────────────
 template <int IRR, int ORR> struct TychoBind<NumbaVectorFunction<IRR, ORR>> {
     static void build(nb::module_ &m, const char *name) {
-        auto obj = nb::class_<NumbaVectorFunction<IRR, ORR>>(m, name,
+        auto obj = nb::class_<NumbaVectorFunction<IRR, ORR>>(
+            m, name,
             R"doc(VectorFunction defined by a Numba JIT-compiled C callback, with finite-difference derivatives.
 
 Wrap a Numba ``@cfunc``-decorated (or any compatible C-ABI) function as a
@@ -264,7 +266,7 @@ attribute of a Numba ``@cfunc`` object.
 
 Unlike ``PyVectorFunction``, evaluation does NOT hold the Python GIL, so
 ``NumbaVectorFunction`` instances can safely be evaluated in parallel across
-InteriorPointSolver solver threads once ``thread_safe`` is set to ``True``.  Jacobians and
+evaluation threads once ``thread_safe`` is set to ``True``.  Jacobians and
 Hessians are approximated automatically using forward finite differences.
 
 Parameters
@@ -281,7 +283,7 @@ jstepsize : float, optional
     Relative forward finite-difference step for Jacobian approximation (default 1e-6).
     The effective step for input ``i`` is ``jstepsize * max(1, |x_i|)``.
 hstepsize : float, optional
-    Relative forward finite-difference step for Hessian approximation (default 1e-6).
+    Relative forward finite-difference step for Hessian approximation (default 5e-6).
     The effective step for input ``i`` is ``hstepsize * max(1, |x_i|)``.
 )doc");
         obj.def(nb::init<int, int, const typename NumbaVectorFunction<IRR, ORR>::FType &, double,
@@ -326,9 +328,9 @@ hstepsize : float
             obj.def(nb::init<const typename NumbaVectorFunction<IRR, ORR>::FType &>());
         }
         obj.def_rw("thread_safe", &NumbaVectorFunction<IRR, ORR>::thread_safe_,
-            R"doc(Whether this function is safe to call from multiple threads simultaneously.
+                   R"doc(Whether this function is safe to call from multiple threads simultaneously.
 
-Set to ``True`` to allow InteriorPointSolver solver threads to evaluate this function in
+Set to ``True`` to allow several threads to evaluate this function in
 parallel without acquiring the Python GIL.  The underlying C callback must
 itself be thread-safe (i.e., it must not use shared mutable state).
 Defaults to ``False``.

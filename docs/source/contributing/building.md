@@ -6,9 +6,9 @@ Tycho is a CMake + nanobind project. A successful build produces:
 - `tychopy/` — a pure-Python package that wraps it
 - Optionally: HTML documentation, C++ examples, C++ tests, benchmarks
 
-Both `_tychopy.so` and the `tychopy/` package are installed into the
-active Python environment's `site-packages` by the build step, so you
-can `import tychopy` immediately after building.
+Both `_tychopy.so` and the `tychopy/` package are copied by the build step
+into your Python user site-packages directory (the environment's site-packages
+on Windows), so you can `import tychopy` immediately after building.
 
 ## Prerequisites
 
@@ -22,7 +22,7 @@ conda activate tycho
 pip install numpy scipy matplotlib spiceypy seaborn
 ```
 
-For all 32 Python example scripts to run (some need extra packages):
+For all 34 Python example scripts to run (some need extra packages):
 
 ```bash
 conda install -n tycho -c conda-forge basemap
@@ -63,8 +63,8 @@ flags.
 | Linux / WSL2           | `linux-clang-conda`         |
 | Windows x64            | `x64-Clang-Release`         |
 
-Each platform has its own setup steps below; the configure-and-build
-pair at the end is identical:
+For macOS and Linux the configure-and-build pair is the same; Windows
+builds into the preset's own output directory (see below):
 
 ```bash
 cmake --preset <preset-name>
@@ -151,7 +151,7 @@ see `CMakePresets.json` for the exact files used.
 
 ```bat
 cmake --preset x64-Clang-Release
-cd build & ninja -j6 all
+cmake --build --preset x64-Clang-Release
 ```
 
 ## Building a wheel
@@ -219,11 +219,11 @@ The most commonly overridden CMake variables:
 
 | Variable                      | Purpose                                                                   |
 | ----------------------------- | ------------------------------------------------------------------------- |
-| `BUILD_SPHINX_DOCS`           | `ON` to build documentation (needs the `docs` optional extra installed).  |
+| `BUILD_SPHINX_DOCS`           | `ON` to build documentation (needs the `docs` extra and Doxygen).         |
 | `BUILD_CPP_EXAMPLES`          | `ON` to build C++ examples under `examples/cpp_examples/`.                |
 | `BUILD_CPP_TESTS`             | `ON` to build C++ unit tests (Google Test via FetchContent).              |
 | `BUILD_CPP_BENCHMARKS`        | `ON` to build benchmarks (Google Benchmark via FetchContent).             |
-| `TYCHO_FP_MODE`               | Floating-point mode: `STRICT`, `SAFER_FAST` (default), or `FAST`.         |
+| `TYCHO_FP_MODE`               | Floating-point mode of tycho and hven: `STRICT` or `SAFER_FAST` (default). |
 | `TYCHO_HEAVY_COMPILE_JOBS`    | Override the auto-detected heavy-TU job-pool depth (default: 1 per 10 GB).|
 
 Pass with `-D`, e.g.
@@ -234,11 +234,13 @@ cmake --preset linux-clang-conda -DBUILD_CPP_TESTS=ON -DBUILD_CPP_BENCHMARKS=ON
 
 ## Subsequent builds
 
-After the first configure, rebuilds are just:
+On macOS and Linux, after the first configure, rebuilds are just:
 
 ```bash
 cd build && ninja -j6
 ```
+
+On Windows use `cd out\build\x64-Clang-Release && ninja -j6`.
 
 If you change `CMakeLists.txt` or any of the preset cache variables,
 re-run the configure step before rebuilding. Ninja itself will pick up

@@ -18,6 +18,8 @@
 
 #include "dense_function_base_bind.h"
 
+#include <string>
+
 namespace tycho {
 
 using namespace tycho::vf;
@@ -759,18 +761,14 @@ list of tuple
 
         bind::DenseBaseBuild<Integrator<DODE>>(obj);
 
-        obj.def_rw("enable_vectorization", &Integrator<DODE>::enable_vectorization_,
-                   R"doc(Enable SIMD-vectorized batch integration when available (bool, default ``True``).
+        obj.def_rw(
+            "enable_vectorization", &Integrator<DODE>::enable_vectorization_,
+            R"doc(Enable SuperScalar (SIMD) evaluation where supported (bool, default ``True``).
 
-When ``True``, batch integration methods pack multiple trajectories into
-SuperScalar (SIMD) lanes and evaluate the ODE and RK stages in parallel
-across the batch.  Only has an effect when the underlying ODE supports
-vectorization (``is_vectorizable = True``).
-
-See Also
---------
-vectorize_batch_calls : further controls whether SuperScalar evaluation
-    is used for batch calls.
+Controls SuperScalar evaluation of the integrator when used as a
+VectorFunction and of single-trajectory STM computation.  Only has an effect
+when the underlying ODE supports vectorization (``is_vectorizable = True``).
+Batch integration methods are controlled solely by :attr:`vectorize_batch_calls`.
 )doc");
 
         // def_step_size routes through set_initial_step_size so Python writes
@@ -930,13 +928,14 @@ If the root-finding loop has not converged within this many iterations and
 the interval has not reached :attr:`event_abscissa_tol`, integration stops at
 the best current estimate of the event location.
 )doc");
-        obj.def_rw("vectorize_batch_calls", &Integrator<DODE>::vectorize_batch_calls_,
-                   R"doc(Use SuperScalar evaluation for batch integration calls (bool, default ``True``).
+        obj.def_rw(
+            "vectorize_batch_calls", &Integrator<DODE>::vectorize_batch_calls_,
+            R"doc(Use SuperScalar evaluation for batch integration calls (bool, default ``True``).
 
-When ``True`` and :attr:`enable_vectorization` is also ``True``, batch
-methods pack multiple trajectories into SIMD lanes per call.  Disable
-to force scalar per-trajectory evaluation (useful for debugging or when
-the ODE is not vectorizable).
+When ``True``, batch methods pack multiple trajectories into SIMD lanes per
+call.  Disable to force scalar per-trajectory evaluation (useful for debugging
+or when the ODE is not vectorizable).  This switch alone controls batch calls;
+:attr:`enable_vectorization` does not affect them.
 )doc");
 
         // Controller + stats + HW-initdt API
@@ -1000,9 +999,10 @@ ErrorNormType
         obj.def("get_naccept", &Integrator<DODE>::get_naccept,
                 R"doc(Return the number of accepted steps from the last integration call.
 
-For the single-trajectory :meth:`integrate_stm_parallel` with more than
-one thread, this reflects the main-thread segments only; per-worker
-counts are not aggregated.
+For the single-trajectory :meth:`integrate_stm_parallel` run on the thread
+pool, this reflects the main-thread segments only; per-worker counts are not
+aggregated.  When the call runs inline (one thread, one segment, or called
+from a pool worker) it reflects all segments.
 
 Returns
 -------
@@ -1012,9 +1012,10 @@ int
         obj.def("get_nreject", &Integrator<DODE>::get_nreject,
                 R"doc(Return the number of rejected steps from the last integration call.
 
-For the single-trajectory :meth:`integrate_stm_parallel` with more than
-one thread, this reflects the main-thread segments only; per-worker
-counts are not aggregated.
+For the single-trajectory :meth:`integrate_stm_parallel` run on the thread
+pool, this reflects the main-thread segments only; per-worker counts are not
+aggregated.  When the call runs inline (one thread, one segment, or called
+from a pool worker) it reflects all segments.
 
 Returns
 -------

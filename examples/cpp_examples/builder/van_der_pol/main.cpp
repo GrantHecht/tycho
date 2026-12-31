@@ -53,16 +53,14 @@ int main() {
         phase.add_integral_objective(GenericFunction<-1, 1>(obj_expr), {"x0", "x1", "u"});
     }
 
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_print_level(0);
+    tycho::solvers::IpmSolver ipm;
     phase.set_num_partitions(8);
-    ipm.set_qp_threads(8);
-    // Use individual tol setters so bar_tol keeps its default.
-    ipm.set_kkt_tol(1.0e-8);
-    ipm.set_econ_tol(1.0e-8);
-    ipm.set_icon_tol(1.0e-8);
+    ipm.options().common.threads = 8;
+    ipm.options().common.optimality_tol = 1.0e-8;
+    ipm.options().termination.complementarity_tol = 1.0e-6;
+    ipm.options().common.feasibility_tol = 1.0e-8;
 
-    const auto flag = phase.solve(ipm).flag_;
+    const auto flag = phase.solve(ipm).status_;
 
     auto traj = phase.return_traj();
     std::cout << std::fixed << std::setprecision(6);

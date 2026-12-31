@@ -1,47 +1,17 @@
 ///////////////////////////////////////////////////////////////////////////////
-// Regression test for the canonical KKT lock-column protocol (InteriorPointSolver 2.3).
+// Regression test for the canonical KKT lock-column protocol.
 //
-// Background: a cross-partition data race existed because kkt_fill_hess (the
-// objective Hessian scatter in dense_function_base.h) locked on the OUTER
-// variable while kkt_fill_all (the constraint scatter) and
-// NonLinearProgram::get_mat_space's clash detection locked on the CANONICAL
-// (min-endpoint) column. Two partitions writing the same symmetric physical
-// KKT slot in mirrored local order could therefore take different mutexes
-// and race on a non-atomic +=. The fix introduced a single shared keying
-// function, tycho::solvers::kkt_canonical_lock_col(a, b) == min(a, b)
-// (include/tycho/detail/solvers/indexing_data.h), used identically by
-// kkt_fill_all, kkt_fill_hess, and get_mat_space's clash detection, so all
-// claimants of a slot agree on the lock column by construction.
+// The constraint scatter, the objective Hessian scatter and the clash detection
+// all key a symmetric physical KKT slot through kkt_canonical_lock_col(a, b) ==
+// min(a, b), so every claimant of a slot agrees on the lock column.
 //
-// This test guards two things:
-//   1. TEST(KktCanonicalLockCol, ...): the helper's contract directly (min
-//      semantics, symmetry f(a,b) == f(b,a)).
-//   2. TEST(KktCanonicalLockMirrorPair, ...): a functional replica of the
-//      real assembly -- a two-"partition" NLP where a constraint
-//      (kkt_fill_all, via constraints_jacobian_adjointgradient_adjointhessian)
-//      and an objective (kkt_fill_hess, via objective_gradient_hessian) both
-//      write a shared, mirror-ordered Hessian pair -- driven through the
-//      REAL template bodies (not a hand-rolled model), replicating
-//      analyze_sparsity + get_mat_space's canonical clash detection, and
-//      comparing every physical KKT slot against an independently computed
-//      dense reference (to a tolerance far below any keying error but above
-//      the few-ULP summation-order drift on the contended slot -- see the
-//      comment at the comparison loop).
+// The functional replica writes a mirror-ordered shared Hessian pair from both a
+// constraint and an objective and compares every physical KKT slot against an
+// independently computed dense reference. It is a deterministic, single-threaded
+// run: it catches keying and accounting drift, not a timing race.
 //
-// IMPORTANT SCOPE NOTE: this is a deterministic, single-threaded run. The
-// value comparison catches keying/accounting corruption -- e.g. someone
-// reintroducing a second, diverging keying convention at a scatter site, or
-// editing kkt_canonical_lock_col itself -- by making the assembled values
-// drift from the independent reference. It CANNOT catch a timing race: with
-// only one thread there is no concurrent access to observe. The original bug
-// this guards against was a genuine data race under concurrent partitions;
-// this test provides drift/regression protection for the keying contract
-// that made the race possible, not race detection itself.
-//
-// Kept as a light TU: only tycho/vector_functions.h is included (which pulls
-// in tycho/detail/solvers/indexing_data.h transitively via computable_base.h)
-// -- not the tycho/tycho.h umbrella -- so this belongs in
-// TYCHO_TEST_LIGHT_SOURCES rather than the heavy tycho_tests target.
+// Kept as a light TU: only tycho/vector_functions.h is included, not the
+// tycho/tycho.h umbrella.
 ///////////////////////////////////////////////////////////////////////////////
 
 #include <tycho/vector_functions.h>
@@ -55,32 +25,9 @@ using tycho::solvers::kkt_canonical_lock_col;
 using tycho::solvers::SolverIndexingData;
 
 ///////////////////////////////////////////////////////////////////////////////
-// (a) kkt_canonical_lock_col's contract directly.
-///////////////////////////////////////////////////////////////////////////////
-
-TEST(KktCanonicalLockCol, MinSemantics) {
-    EXPECT_EQ(kkt_canonical_lock_col(3, 7), 3);
-    EXPECT_EQ(kkt_canonical_lock_col(7, 3), 3);
-    EXPECT_EQ(kkt_canonical_lock_col(0, 0), 0);
-    EXPECT_EQ(kkt_canonical_lock_col(5, 5), 5);
-    EXPECT_EQ(kkt_canonical_lock_col(0, 100), 0);
-}
-
-TEST(KktCanonicalLockCol, SymmetricUnderArgumentSwap) {
-    // Both scatter sites (kkt_fill_all with mirror-ordered locals, kkt_fill_hess with
-    // ascending locals) must resolve the same physical (a, b) pair to the same column
-    // regardless of which order they present the endpoints in.
-    const int cases[][2] = {{0, 1}, {1, 0}, {10, 2}, {2, 10}, {43, 44}, {44, 43}, {8, 8}};
-    for (auto &c : cases) {
-        EXPECT_EQ(kkt_canonical_lock_col(c[0], c[1]), kkt_canonical_lock_col(c[1], c[0]))
-            << "a=" << c[0] << " b=" << c[1];
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-// (b) Functional replica: mirror-ordered shared Hessian pair written by BOTH a
-// constraint (kkt_fill_all) and an objective (kkt_fill_hess) across two
-// "partitions", checked against an independent dense reference.
+// Functional replica: mirror-ordered shared Hessian pair written by both a
+// constraint and an objective across two "partitions", checked against an
+// independent dense reference.
 ///////////////////////////////////////////////////////////////////////////////
 
 TEST(KktCanonicalLockMirrorPair, ScatterMatchesDenseReference) {

@@ -88,24 +88,23 @@ if __name__ == "__main__":
     phase.add_lu_var_bound("Path", 0, -50, 50)
     phase.add_lu_var_bound("Path", 2, -50, 50)
 
-    # Enable line searches
-    ipm = solvs.IPM()
-    ipm.set_opt_ls_mode("L1")
-    ipm.set_soe_ls_mode("L1")
-    ipm.set_max_ls_iters(2)
-
-    ipm.print_level = 2
+    # Line searches for feasibility solves only
+    ipm = solvs.IPM(
+        {
+            "common.verbosity": "kWarnings",
+            "common.threads": 1,
+            "advanced.solve_line_search_mode": "kL1",
+        }
+    )
     phase.set_num_partitions(1)
-    ipm.qp_threads = 1
 
     """
-    For tf=10000.0 this problem is so sensitve that the static pivoting order 
+    For tf=10000.0 this problem is so sensitve that the static pivoting order
     produced by the default METIS method is structurally singular despite
-    the problem being well posed.However, MINDEG Ordering is stable for this problem
-    Comment it out , enable console printing, and watch the number of peturbed pivots (PPS)
-    and flying red colors to see what im talking about
+    the problem being well posed. However, minimum-degree ordering is stable
+    for this problem.
     """
-    ipm.set_qp_ordering_mode("MINDEG")
+    ipm.options["linear.ordering"] = "kMinimumDegree"
 
     ###########################################################################
     ############# The New Adaptive Mesh Interface #############################
@@ -120,8 +119,8 @@ if __name__ == "__main__":
 
     ## Set Error tolerance on mesh:
     phase.set_mesh_tol(1.0e-7)  # default = 1.0e-6
-    ## Make sure to set optimizer Econtol to be the same as or smaller than MeshTol
-    ipm.set_eq_con_tol(1.0e-7)
+    ## Make sure optimizer feasibility_tol is no larger than MeshTol
+    ipm.options["common.feasibility_tol"] = 1.0e-7
 
     ## Set Max number of mesh iterations:
     phase.set_max_mesh_iters(10)  # default = 10
@@ -173,7 +172,10 @@ if __name__ == "__main__":
     if not result:
         result = phase.solve(ipm, mode="feasible", warm=result)
 
-    if phase.mesh_converged:
+    if phase.mesh_converged and result.status in (
+        solvs.SolveStatus.kOptimal,
+        solvs.SolveStatus.kAcceptable,
+    ):
         print("Fly it")
     else:
         print("Dont fly it")

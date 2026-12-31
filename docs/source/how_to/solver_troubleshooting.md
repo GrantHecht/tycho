@@ -1,469 +1,528 @@
 # How to troubleshoot a failing solve
 
-InteriorPointSolver does not fail in one way. A solve that does not return `CONVERGED`
-has usually failed for a reason that is visible in the iteration table —
-residuals climbing, step lengths collapsing, a perturbation column that
-never returns to zero — and each of those signatures points at a different
-part of the algorithm. This page is organized by what you see, not by what
-the code does.
+A solve that fails does not raise. It returns a result that says how it ended.
+This page starts from what you see in that result and says what to do about it.
+It is about the two built-in engines, the interior point engine and the SQP
+engine; Ipopt has its own section in the {ref}`Solvers reference <solvers-python>`.
+{doc}`Configuring the solver </tutorials/basics/solver_configuration>` shows the
+same steps on one small problem that you can run.
 
-**Before you change anything, try a preset.** The globalization mechanisms
-are not independent: filter acceptance requires a monotone barrier
-safeguard, restoration composes with the recovery chain, and the inertia
-mode changes what the factorization reports back to the ladder. A preset
-applies a combination that has been measured on a 17-problem solver corpus,
-and for three of them on the 34-example suite. Hand-tuning individual fields is
-the *second* move, once a preset has told you which family of mechanism
-helps:
+The samples assume a `phase` with constraints and an objective. An
+{py:class}`~tychopy.optimal_control.OptimalControlProblem` has the same `solve()`
+call and returns the same result.
+
+## Read the result
 
 ```python
 import tychopy.solvers as slv
 
 ipm = slv.IPM(preset="filter_l1")
+result = phase.solve(ipm)
+
+for stage in result.stages:
+    print(stage.role, stage.engine_name, stage.status, stage.stop_reason, stage.iterations)
+    print("  message:   ", stage.message)
+    print("  violations:", stage.eq_violation, stage.iq_violation)
+    print("  optimality:", stage.kkt_residual)
+    print("  details:   ", stage.engine_details)
+    print("  notes:     ", stage.engine_notes)
+```
+
+- **`result.status`** names the kind of ending. `result.converged()`, or
+  `bool(result)`, is true for `kOptimal` and `kAcceptable`.
+- **`stop_reason`** says which exit produced the status. It is `kNone` where the
+  status already says it.
+- **`message`** says the same in a sentence. It is written for people; compare
+  statuses in a program, not messages.
+- **`stages`** has one entry for each engine run: presolve, main (one for each mesh
+  iteration) and polish. `result.status` is the status of the last one. Look for the
+  first stage that went wrong.
+- **`eq_violation`** and **`iq_violation`** are the largest violations of the
+  equality and inequality constraints at the returned point. `NaN` means that the
+  engine did not measure them. `engine_details["feasibility"]` also covers the
+  limits on the variables.
+- **`engine_details`** has the engine's counters and measures, **`engine_notes`** its
+  remarks in words, for example why there are no multipliers.
+  {ref}`The reference <diagnostics-of-the-last-solve>` lists all keys.
+
+| Status | Go to |
+| --- | --- |
+| `kIterationLimit`, `kStalled` | [The iteration limit, or a stall](#the-iteration-limit-or-a-stall) |
+| `kDiverging` | [The solve diverges](#the-solve-diverges) |
+| `kInfeasible` | [Locally infeasible](#locally-infeasible) |
+| `kNumericalError` with `kNonFiniteStart`, `kNonFiniteIterate` or `kEvaluationFailure` | [The model has no value](#the-model-has-no-value) |
+| `kNumericalError` with another stop reason | [Numerical errors and rank deficiency](#numerical-errors-and-rank-deficiency) |
+| `kTimeLimit`, `kWorkLimit` | You set `common.time_limit_seconds` or `common.max_factorizations`, and the solve reached it. |
+| A long solve with the SQP engine | [The SQP engine runs for a very long time](#the-sqp-engine-runs-for-a-very-long-time) |
+
+`kOptimal` has its limits too. It says that the first-order conditions hold on this
+mesh. The point need not be the best solution, or even a minimum. If the answer looks
+wrong, solve again from another guess.
+
+## Watch the iterations
+
+The option `common.verbosity` controls what the engine prints. Each level adds to
+the one before it: `kSilent`, `kWarnings` (warnings and the last line), `kSummary`,
+`kIterations` (one row for each iteration), `kDetail`.
+
+```python
+ipm.options["common.verbosity"] = "kIterations"
+```
+
+These are rows from a phase that has no solution (shortened):
+
+```text
+ iter t      objective stat_scl feas_scl comp_scl     step  lgmu alpha_pr alpha_du ls lg(rg) codes
+    0 B  0.0000000e+00 0.00e+00 1.00e+00 1.00e+00        -  -1.0        -        -  -      -
+    1 B  4.3244417e-01 9.73e+00 8.19e-01 8.50e-01 9.90e-01  -1.7 1.81e-01 1.54e-01  0      -
+    4 B  8.7484637e-01 1.25e+04 7.55e-01 2.40e+00 5.49e-03  -1.7 7.73e-04 2.35e-01  0      -
+    5 B  8.7499846e-01 1.90e+08 7.55e-01 3.69e+02 3.09e-04  -1.7 3.43e-05 5.24e-01  0      -
+    6 B  9.9169695e-01 1.00e+07 6.54e-02 3.68e+00 7.29e-01  -1.7 1.00e+00 9.94e-01  0   -4.0 i
+      - restoration entered at iter 8: theta 9.1e-01
+   10 R  7.9523997e+02 9.96e+02 5.16e-04 1.23e-01 1.08e-01  -1.2 4.32e-03 2.65e-02  0      -
+   17 R  7.5520838e+02 3.34e-09 6.03e-14 7.75e-07 6.74e-04  -6.4 1.00e+00 1.00e+00  0      -
+      ! restoration exited at iter 17: locally_infeasible, theta 8.1e-02, threshold 1.0e-04
+exit        Infeasible (restoration_locally_infeasible) -- locally infeasible (uncertified: restoration reached a locally infeasible point)
+```
+
+| Column | Meaning |
+| --- | --- |
+| `t` | `B`: a normal step. `R`: a step of feasibility restoration, which sets the objective aside and only reduces the violation. |
+| `objective` | Your objective; in an `R` row, the objective of restoration. |
+| `stat_scl`, `feas_scl`, `comp_scl` | Optimality, constraint violation and complementarity. The solve is done when all three are below their tolerances. |
+| `step` | The largest change of a variable in the step that led to this row. |
+| `lgmu` | Logarithm (base 10) of the barrier parameter. |
+| `alpha_pr`, `alpha_du` | Step lengths. 1 is a full step. |
+| `ls` | How often the step was shortened because it was not accepted. |
+| `lg(rg)` | Logarithm of the shift that was added to the linear system; `-` where none was needed. |
+| `codes` | `s` second-order correction, `k` step shortened, `m` step rejected, `i` shift added, `x` the model had no value, `w` watchdog, `r` rollback. |
+
+What to look for:
+
+- The residual that does not fall is the one to explain. In the rows above it is
+  `feas_scl`, which stands still at 0.755.
+- `alpha_pr` near zero in row after row: a limit or the acceptance test blocks every
+  step.
+- An objective or a `step` that keeps growing: a variable is running away, and the
+  model lacks a [limit](#1-the-model).
+
+The SQP engine prints other step columns: `radius` is its trust region, and `v` says
+whether the step was accepted (`F`, `H`), was rejected (`J`), or led to feasibility
+restoration (`Q`).
+
+## The iteration limit, or a stall
+
+**What you see.** `kIterationLimit`: the solve used up `common.max_iterations`. Or
+`kStalled`: the iteration stopped making progress before that.
+
+**What to do.** Look at the last rows of the table and at the trajectory.
+
+- *The residuals were still falling.* The solve needs more iterations. The phase
+  holds the last point, so continue from there:
+
+  ```python
+  if result.status == slv.SolveStatus.kIterationLimit:
+      ipm.options["common.max_iterations"] = 3000
+      result = phase.solve(ipm, warm=result)
+  ```
+
+- *The solve used the SQP engine on a large problem.* See
+  [The SQP engine runs for a very long time](#the-sqp-engine-runs-for-a-very-long-time).
+- *A variable has run away*, for example to a final time of $-10^7$. More iterations
+  will not help. Give it a [limit](#1-the-model).
+- *Most iterations were spent in restoration*
+  (`engine_details["restoration_iters"]`). The solver was looking for a feasible point
+  and did not find one. Treat it as [locally infeasible](#locally-infeasible).
+- *A residual stands still slightly above its tolerance.* The tolerances are absolute,
+  so a badly scaled problem can stop at its rounding level. Scale it before you loosen
+  a tolerance.
+- *Nothing of this fits.* Go through [What to change](#what-to-change-in-this-order).
+
+By default the engine returns the last iterate. With `common.return_best` set to
+`"kOnLimit"` it returns the best iterate when it stops at an iteration, work or time
+limit. With `"kOnAnyNonOptimal"` it also does so for every other status except `kOptimal`,
+`kInfeasible` and `kInterrupted`. The message then says so.
+
+*Very many iterations with short steps.* By default Tycho limits constraint violations
+tightly (see [The preset](#4-the-preset)), which can slow a solve down. Use a smaller
+`barrier_initial` when the start guess is good, or set
+`experimental.ipm.violation_limit_factor` to a larger value, up to 1e4 (hven's own value).
+
+(the-sqp-engine-runs-for-a-very-long-time)=
+## The SQP engine runs for a very long time
+
+**What you see.** A solve with `SqpSolver` runs long, ends with `kIterationLimit`
+where more iterations do not help, or ends with `kTimeLimit` after you set
+`common.time_limit_seconds`.
+
+**Why.** hven's default SQP method keeps a dense matrix whose size is the number
+of free directions: the variables minus the active constraints (equality
+constraints, and limits that hold exactly at the current point). Its built-in
+size limit for this matrix is 3,000. It gets slow from about 2,000 free
+directions, and past 3,000 a solve can run for a very long time; no time limit
+is set by default. What counts is the number of free directions, not the number
+of variables: a large problem with many active limits can still be quick. In a
+collocation problem the defect constraints fix the states, so the free
+directions are roughly the control values at the nodes that are not at a limit,
+plus free parameters and free times.
+
+**What to do.**
+
+- Solve with the interior-point engine, `IpmSolver`.
+- Select hven's other active-set method, the walk, by setting
+  `experimental.sqp.active_set_kernel` to `False`. The option is experimental: hven
+  can change or remove it in any release. On macOS the walk can need very much
+  memory on a large problem, until the system ends the process without a status; leave
+  `qp.max_iterations` unset with the walk, or use `IpmSolver`.
+- Set `common.time_limit_seconds`. The solve then ends with the status
+  `kTimeLimit` when it reaches the limit. The limit counts for each stage
+  (presolve, main, polish) and each mesh iteration, not for the whole `solve()`
+  call; a main stage that reaches it ends the mesh loop, and a `polish=` stage
+  after it still runs. The walk checks the limit only between iterations, so its
+  solve can run past it.
+
+```python
+sqp = slv.SQP({
+    "experimental.sqp.active_set_kernel": False,
+    "common.time_limit_seconds": 60.0,
+})
+result = phase.solve(sqp)
+```
+
+## The solve diverges
+
+**What you see.** `kDiverging`, from the interior-point engine only. A residual or the
+step is no longer finite, a variable has become extremely large, or a residual stayed
+above its `termination.divergence_*_tol`.
+
+**What it usually means.** Either a variable runs away because nothing limits it, or
+the violation cannot be reduced any further and the multipliers grow instead.
+The preset `classic` has no feasibility restoration and never reports
+`kInfeasible`. It can end this way where another preset ends "locally infeasible".
+
+**What to do.** Look at the trajectory for the variable that ran away and give it a
+limit. If no variable did, solve once with `filter_l1`: it tells you whether the
+solve is stuck at an infeasible point.
+
+## Locally infeasible
+
+**What you see.** `kInfeasible`, with a message that begins with "locally
+infeasible". The interior-point engine adds the stop reason
+`kRestorationLocallyInfeasible`.
+
+**What it means.** The solver stopped at a point that violates the constraints and
+found no way to reduce the violation from there. There is no feasible point *near this
+one*, as far as the solver can see. It does **not** say that the problem has no
+solution.
+
+The SQP engine can add a proof about this one point:
+`engine_details["infeasibility_certified"]` is 1.0 when the constraints, linearized
+there, have no solution within the variable limits. That proves something about the
+whole problem only if the equality constraints are linear and the inequality
+constraints convex.
+
+**What you can still read:**
+
+| | Interior-point engine | SQP engine |
+| --- | --- | --- |
+| The point: `phase.return_traj()` | yes | yes |
+| Constraint values: `eq_violation`, `phase.return_equal_con_vals(i)`, `phase.return_inequal_con_vals(i)`, `phase.return_traj_error()` | no (`NaN`; the methods raise `ValueError`) | yes |
+| Multipliers and `result.warm` | no | no |
+
+An empty `result.warm` does no harm: a solve that gets it as `warm=` starts without
+it and says so in `engine_notes["warm_payload"]`.
+
+**What to do.** First find out which constraints are in the way. The trajectory often
+shows it: a control at its limit all the way, or an end point that was not reached. The
+constraint values show it exactly. After an interior-point solve, run the SQP engine
+from the point where it ended:
+
+```python
+check = phase.solve(slv.SQP())
+print(check.status, check.stages[-1].eq_violation)
+print(phase.return_equal_con_vals(0))   # values of the first equality constraint
+```
+
+Then check the model. Common causes are boundary values that contradict each other, a
+control too weak for the time or distance, a path limit that the boundary values do not
+respect, and a free phase length [without a lower limit](#1-the-model). Take one
+group of constraints out at a time until the problem solves.
+
+If the model is right, try another start guess. Load it before you solve again,
+because the phase still holds the point where the last solve ended:
+
+```python
+phase.set_traj(new_guess, 32)
+result = phase.solve(ipm)
+```
+
+## The model has no value
+
+A model has no value where it divides by zero, takes the root or logarithm of a
+negative number, or leaves a data table.
+
+**At the start point.** The status is `kNumericalError` with stop reason
+`kNonFiniteStart`, and the message says what was not finite. Repair the guess. A phase
+uses the dynamics to put your guess on its mesh, so a bad guess can give `NaN` before
+any solve:
+
+```python
+import numpy as np
+
+print(np.isfinite(phase.return_traj()).all())
+```
+
+The SQP engine does not start from a `NaN`. It raises `ValueError`.
+
+**At a trial point.** The engine rejects the point and tries a shorter step. It counts
+these points in `engine_details["evaluation_errors"]` and keeps the last reason in
+`engine_notes["last_evaluation_error"]`. Both keys are there only if it happened. In a
+solve that converged they need no action.
+
+If no step gets around the bad region, the solve ends `kNumericalError` with
+`kNonFiniteIterate` or `kEvaluationFailure`, or `kStalled` with a high count. The cure is
+a limit that keeps the variable where the model has a value:
+
+```python
+phase.add_lower_var_bound("Path", 0, 0.1)   # state 0 stays above 0.1
+```
+
+The interior-point engine keeps its iterates inside such limits on variables. It
+does not do that for limits on functions, such as `add_lower_func_bound`: those
+hold only at the solution. Leave some room, because the dynamics are also evaluated
+between the nodes, where no limit applies.
+
+`classic` gives up sooner than the other presets here: it tries only a few shorter steps
+and has no restoration.
+
+By default Tycho limits constraint violations tightly (see [The preset](#4-the-preset)).
+Near such a point this can slow the solve down or leave it stuck, with very many
+iterations and short steps. Use a smaller `barrier_initial` when the start guess is
+good, or set `experimental.ipm.violation_limit_factor` to a larger value, up to 1e4
+(hven's own value).
+
+## Numerical errors and rank deficiency
+
+**What you see.** `kNumericalError` with stop reason `kNone` and the message "numerical
+error": the engine could not factorize its linear system. Or earlier signs in the
+table: the warning `KKT matrix may be rank deficient`, and a number in `lg(rg)` with
+the code `i` in most rows. `engine_details["inertia_corrections"]` counts these shifts.
+A few of them are normal.
+
+**What it usually means.** Constraints depend on each other: one is given twice, the
+boundary values say more than the dynamics leave open, or a control has no effect. Or
+the iterates went to a place where the numbers are extreme: a variable ran away, or
+something that the model divides by is close to zero.
+
+**What to do.**
+
+1. Look for the constraint that is there twice. The solve can converge all the same,
+   but the multipliers of such constraints are not unique.
+2. Look at the trajectory for a variable with an extreme value, and give it a
+   [limit](#1-the-model).
+3. Scale the problem.
+4. Try `soc_proximal` or `soc_recovery_l1`. Both add a small shift to the linear system
+   in every iteration, which makes it solvable when constraints depend on each other.
+   They do not repair the model.
+
+The SQP engine has more stop reasons for this status. Those that begin with
+`kRestoration` mean that it looked for a feasible point and could neither find one nor
+report the problem as infeasible. Treat them as [locally infeasible](#locally-infeasible).
+
+## The mesh refinement stops
+
+With an adaptive mesh there are two answers, and you need both: `result.status` for the
+last solve, and `phase.mesh_converged` for the mesh.
+
+```python
+result = phase.solve(ipm)
+print(result.status, phase.mesh_converged)
+print([stage.engine_notes.get("mesh_check") for stage in result.stages])
+```
+
+- *`kOptimal`, but the mesh did not converge.* Refinement reached `max_mesh_iters`.
+  Allow more iterations with `phase.set_max_mesh_iters(n)`, start with more segments,
+  or ask for less with `phase.set_mesh_tol(tol)`.
+- *There is a note `mesh_check`.* The trajectory of that stage could not be used to
+  check or refine the mesh, and the note says why. If the stage had converged, the
+  model has no value somewhere on the way between the nodes; limit the variable
+  [as above](#the-model-has-no-value). If it had not, find out first why the solve
+  failed.
+- *Refinement goes on although the solves fail.* It stops at `kDiverging` and
+  `kNumericalError`, and when a main stage reaches its time limit, but not at
+  `kInfeasible` or at the iteration limit. To stop at every solve that does not converge:
+
+  ```python
+  phase.mesh_abort_status = slv.SolveStatus.kIterationLimit
+  ```
+
+{doc}`How to refine the mesh adaptively </how_to/mesh_refinement>` has the settings.
+
+## The solve raises
+
+`solve()` raises in these cases:
+
+- **An exception from your own Python function** passes through unchanged.
+- **A wrong option** raises when you set it: `KeyError` for an unknown name, `TypeError`
+  for a wrong type, `ValueError` for a bad value or for two options that do not fit
+  together.
+- **Limits that contradict each other** raise `ValueError`. The message names the phase,
+  the region and the variable.
+- **Arguments that do not fit together**, for example `presolve=True` with the SQP
+  engine, or a `warm=` from a different problem, raise `ValueError`.
+  {ref}`The reference <solvers-python>` has the list.
+- **An error in the mesh check** after a solve that converged raises too, unless the
+  model just had no value.
+
+## What to change, in this order
+
+### 1. The model
+
+Tycho adds no limits by itself and does not warn about missing ones. Limits are the
+change that helps most, and they cost one line each.
+
+**A lower limit on a free phase length.** Where the final time is free, always add one,
+above zero and safely below the time you expect:
+
+```python
+phase.add_lower_delta_time_bound(0.1)
+```
+
+Without it the solver can shrink the phase to nothing. There every small step raises
+the violation, and a problem that has a solution ends "locally infeasible". Or the time
+becomes negative and runs away. We solved a minimum-time phase (a point mass moved from
+rest to rest) from nine start guesses, with `filter_l1` and `classic`, with and without
+presolve. Without the limit, 10 of the 36 solves ended at the iteration limit with a
+negative final time, most of them below $-10^6$. With it, all 36 converged.
+
+**Limits that follow from the physics.** Give a state or control the range that it can
+have, even a generous one. This matters most where the objective can improve without end
+while the constraints are violated: the search then follows the objective far away from
+every feasible point.
+
+```python
+phase.add_lu_var_bound("Path", 0, 0.0, 10.0)
+```
+
+**A lower limit above zero on what you divide by**, such as a mass or a radius. From a
+poor guess the solver can otherwise end at zero or below, and even call that point
+optimal. We solved a small ascent problem from three guesses that ended with a negative
+mass. Without a limit, two of the three solves reported `kOptimal` for a trajectory whose
+mass falls to zero. With a lower limit of 0.1 on the mass, all three found the same trajectory,
+whose mass never falls below 0.71.
+
+**Scaling.** Variables and constraints should have values near 1. See
+{doc}`How to scale variables and constraints </how_to/scaling>`.
+
+```python
+phase.set_auto_scaling(True)
+```
+
+### 2. The start guess
+
+The solver finds a solution near its start. The end of the guess matters most: let
+it end where the solution should end. A guess that stops beside the target, with an
+obstacle in between, can leave the solver at a place where no small step helps.
+
+### 3. Presolve
+
+```python
 result = phase.solve(ipm, presolve=True)
 ```
 
-`apply_preset` assigns exactly nine fields and touches nothing else — your
-tolerances, iteration caps, threading, and print settings survive it. The
-five names, and the exact fields each assigns, are in the
-{doc}`solver reference </reference/python/solvers>`. A one-line summary:
+The presolve stage solves the constraints only, and the main stage starts from the point
+it found. That helps when the guess is rough. The stage does not look at the objective,
+so its point can also be a worse start. Try both. A presolve stage that reaches the
+iteration limit is no failure by itself: the main stage runs all the same.
 
-| Preset | Reach for it when |
+### 4. The preset
+
+| Preset | What it is |
 | --- | --- |
-| `classic` | You want the shipped defaults back after experimenting. |
-| `filter_l1` | Steps are rejected that look like they should have been accepted; or you need a feasibility-restoration certificate. |
-| `soc_recovery_l1` | Repeated rejection *and* an ill-conditioned KKT system — this is the everything-on recovery arm. |
-| `soc_proximal` | Rank deficiency or heavy Hessian perturbation, without the l1 elastic machinery. |
-| `merit_l1` | You want the modernized penalty-based merit test rather than filter or funnel bookkeeping. For a wrong-basin guess, try [call shape](#call-shape-staged-solve-then-single-optimize) as an independent lever before reaching for a different preset. |
+| `filter_l1` | Filter search with feasibility restoration. Can report "locally infeasible". Needs good limits on the variables. |
+| `classic` | A simple merit search without restoration. Strong when the guess is good. |
+| `soc_proximal` | The merit search with second-order corrections, a simple form of restoration and a shift in every iteration. For constraints that depend on each other. |
+| `soc_recovery_l1` | Like `soc_proximal`, with the restoration of `filter_l1` and more ways to recover from rejected steps. |
+| `merit_l1` | A newer merit test with the restoration of `filter_l1`. |
 
-`funnel` acceptance appears in none of the five presets; select it by hand
-if you want it.
+Without `preset=` the engine uses hven's default search, which is `filter_l1` with
+second-order corrections, and a tight limit on constraint violations (factor 1.1)
+that Tycho adds. The limit works in the filter search only: the default and
+`preset="filter_l1"`. `merit_l1` ignores it. `classic`, `soc_proximal` and
+`soc_recovery_l1` refuse the key. To get hven's own behaviour on a search
+that uses the limit, set `"experimental.ipm.violation_limit_factor": 1e4` (hven's
+default).
 
-## Read the iteration table first
+A tight limit can slow a solve down: you see very many iterations with short
+steps. If the start guess is good, a smaller `barrier_initial` avoids that; or use
+a larger factor, up to 1e4 (hven's own value).
 
-With `print_level = 0` every iteration prints a row. The columns you will
-actually use when diagnosing:
-
-| Column | Field | What a bad value looks like |
-| --- | --- | --- |
-| `mu Val` | Barrier parameter | Stops decreasing while residuals are still large. |
-| `KKT Inf` | Dual (KKT) error | Climbing over several iterations, or frozen. |
-| `ECons Inf` / `ICons Inf` | Constraint infeasibility | Plateaus orders of magnitude above `eq_con_tol`. |
-| `AlphaP` / `AlphaD` | Primal and dual step lengths | Collapsing toward `1e-6` and below. |
-| `LS` | Backtracking trials used this iteration | Pinned at `max_ls_iters` (default `2`). |
-| `PPS` | Perturbed pivots in the factorization | Persistently nonzero. |
-| `HF` | Factorization attempts this iteration | Repeatedly greater than one. |
-| `HPert` | Cumulative Hessian-diagonal perturbation | Grows and never returns to zero. |
-
-`wide_console = True` adds the largest multipliers, the raw step length
-(`AlphaT`), and the merit value.
-The table is the per-iteration view; the *outcome* view — which mechanism
-fired how often, where the time went, whether an evaluation threw — is the
-read-only `optimizer.last_*` properties, which is what you want in a
-script. The full list, including the `-1` / `-1.0` not-applicable sentinel
-convention, is under
-{ref}`Diagnostics of the last solve <diagnostics-of-the-last-solve>`. Each
-rung below names the ones worth reading for that signature.
-
-## The failure-signature ladder
-
-### The residuals diverge
-
-**What you see.** `KKT Inf` or `ECons Inf` climbing by orders of magnitude
-across consecutive iterations, then a `DIVERGING` exit. A non-finite
-residual aborts immediately; a merely large one has to persist for three
-consecutive iterates before the stage gives up, so a single bad excursion
-is not what you are looking at.
-
-**What it usually means.** The Newton step is being taken in a region where
-the linearization is not informative. Overwhelmingly the cause is
-conditioning rather than globalization: a state in metres sitting next to
-one in radians makes every step length a compromise.
-
-**First move.** Fix the scaling before touching the solver — see
-{doc}`How to scale variables and constraints </how_to/scaling>`. Supplying
-units and enabling auto-scaling resolves more divergences than any preset
-will. Only once the problem is scaled is `apply_preset("filter_l1")` or
-`apply_preset("soc_recovery_l1")` worth trying: both replace the free-mode
-barrier update with the monitored governor, which is what stops a runaway
-barrier decrease.
-
-**Second move.** `barrier_governor = BarrierGovernors.monitored` on its
-own; a larger `max_ls_iters` so the backtrack has more rungs to fall back
-to before the step is taken as-is.
-
-**Diagnostics.** `converge_flag`, `last_iter_num`, and the `AlphaP` /
-`AlphaD` columns. Step lengths that stay near `1.0` while residuals climb
-mean nothing is restraining the step — the feasibility stage runs
-`soe_ls_mode = NOLS` by default, which accepts the full
-fraction-to-the-boundary step with no backtrack at all — set it to
-`AUGLANG` or `L1` if the stage needs restraining.
-
-### The solve stops at a locally infeasible point
-
-**What you see.** A yellow line reading `Feasibility restoration converged
-to a locally infeasible point (infeasibility ... > ...); stopping (not
-converged).`, or `Feasibility phase stalled with its restoration budget
-exhausted and no relative improvement over the violation at its last
-restoration entry`. `ECons Inf` sits on a plateau far above `eq_con_tol`
-and stays there.
-
-**What it usually means.** The solver reached a stationary point of the
-constraint violation that is not feasible. That is frequently a modelling
-result rather than a solver result: boundary conditions that over-specify
-the problem, a path bound the dynamics cannot respect, or a mesh too coarse
-for any collocated trajectory to satisfy the defects — for the last of
-these see
-{doc}`How to refine the mesh adaptively </how_to/mesh_refinement>`.
-
-**First move.** Note that *neither message can appear with the default
-settings*: both are emitted from the restoration path, and
-`restoration_mode` defaults to `off`. Turning restoration on is therefore
-partly a diagnostic move — it is what gets the solver to tell you the
-point is locally infeasible instead of silently returning `NOTCONVERGED`.
-`apply_preset("filter_l1")` (nested l1 elastic restoration) or
-`apply_preset("soc_proximal")` (proximal mode-switch restoration) both do
-this.
-
-**Second move.** Swap the two restoration modes against each other —
-`l1_nested` relaxes each row with a pair of elastic slacks and has a
-cheaper soft pre-stage before it commits, while `proximal_switch` simply
-swaps the objective and carries no elastic bookkeeping. Raise
-`max_feas_rest` above its default of `2` if the budget is being exhausted.
-Then go back to the model and relax the constraint the elastic slacks are
-absorbing.
-
-**Diagnostics.** `last_feas_rest_entries` and `last_feas_rest_iters` (both
-`-1` when `restoration_mode` is `off`), and the fifth bucket of
-`last_recovery_depth_histogram`, which counts rejections that escalated all
-the way to restoration.
-
-### Steps are repeatedly rejected
-
-**What you see.** `AlphaP` collapsing toward `1e-8`, `LS` pinned at
-`max_ls_iters` every iteration, the objective and the violation trading
-places without either improving, and the iteration budget burning down.
-
-**What it usually means.** The acceptance test is rejecting steps that are
-in fact good. A full Newton step that reduces constraint violation while
-raising the objective (or the reverse) fails a scalar merit test even
-though it makes real progress — the Maratos effect. Backtracking makes this
-worse rather than better, because the shortened step inherits the same
-defect.
-
-**First move.** `apply_preset("soc_recovery_l1")`, which enables the whole
-recovery chain: second-order correction (`max_soc = 4`), extended
-backtracking (`ls_extended_iters = 2`), and the watchdog. Alternatively
-`apply_preset("filter_l1")` — a filter is the direct structural answer,
-since it stops requiring a single scalar to improve at all.
-
-**Second move.** Enable the links individually, in dispatch order:
-`max_soc = 4` first (it is the cheapest — one back-substitution on the
-already-computed factorization), then `ls_extended_iters = 2`, then
-`watchdog = True`. Raising `max_ls_iters` and lowering `alpha_red` widen
-the plain backtrack but do not address the cause.
-
-**Diagnostics.** `last_soc_steps` and `last_watchdog_activations` tell you
-whether the mechanism you enabled actually fired — both are ordinary
-counters, so `0` means "enabled and never fired" *or* "off".
-`last_recovery_depth_histogram` is the one to read: its buckets are
-`[second-order correction, extended backtracking, watchdog, unresolved,
-restoration]`, and a large "unresolved" bucket means the chain is being
-dispatched and losing. Under filter acceptance, `last_filter_size` and
-`last_filter_resets` show whether the filter is accumulating pairs or being
-cleared repeatedly.
-
-### Rank-deficiency or heavy-perturbation warnings
-
-**What you see.** `Warning: Potential Rank Deficiency Detected` on the
-console; `HPert` growing and never returning to zero; `HF` above one on
-most iterations; `PPS` persistently nonzero; and, in the exit block,
-`KKT Factor Status : NumericalIssue`.
-
-**What it usually means.** The KKT matrix does not have the inertia the
-algorithm expects. The constraint Jacobian may be rank-deficient — a
-duplicated or linearly dependent constraint, an over-specified boundary
-condition, a control that does not actually appear in the dynamics — or the
-Hessian block is strongly indefinite at that iterate.
-
-**First move.** `apply_preset("soc_proximal")` or
-`apply_preset("soc_recovery_l1")`. Both select
-`inertia_mode = proximal_regularization`, which bakes a small persistent
-primal shift and an always-on barrier-scaled dual shift into the base
-matrix instead of discovering every iteration that the unperturbed
-factorization has the wrong inertia. The dual shift on the constraint-row
-diagonals is what makes a rank-deficient Jacobian factorizable.
-
-**Second move.** `inertia_mode = InertiaModes.proximal_regularization`
-alone. Raise `delta_h` (the first shift the ladder tries) if the ladder is
-starting too small and escalating repeatedly. `qp_pivot_perturb` is the
-exponent of the threshold `1e-<value>` below which the sparse solver
-perturbs a pivot rather than failing the factorization, so a *lower*
-exponent perturbs more aggressively.
-
-**Diagnostics.** `last_prox_reg_primal` and `last_prox_reg_dual`, sampled
-at the last factorized iteration; the `HPert`, `HF`, and `PPS` columns for
-the per-iteration history.
-
-Regularization makes a singular system factorizable. It does not make a
-genuinely redundant constraint set well-posed, and it will not tell you
-which constraint is redundant. If the warning fires from the very first
-iteration, the shifts are treating a symptom — go find the duplicated
-constraint.
-
-### A slow crawl near the solution
-
-**What you see.** Residuals hovering one or two decades above tolerance for
-hundreds of iterations, `mu Val` no longer decreasing, and an exit at
-`max_iters` with `ACCEPTABLE` or `NOTCONVERGED`.
-
-**What it usually means.** Either the barrier parameter is being driven
-down faster than the iterate can follow — the free-mode update is
-optimistic by design — or the constraint residual has hit a floor set by
-the discretization rather than by the optimizer.
-
-**First move.** `apply_preset("filter_l1")` or `apply_preset("soc_proximal")`;
-both switch `barrier_governor` to `monitored`, which hands off to a fixed
-barrier parameter when free-mode progress stalls and re-enters free mode
-once progress resumes.
-
-**Second move.** `barrier_governor = BarrierGovernors.monitored` on its
-own. If the constraint residual is the one stuck, tighten the mesh before
-tightening the solver — a residual floor at the discretization error will
-not move for any solver setting (see
-{doc}`How to refine the mesh adaptively </how_to/mesh_refinement>`). If the
-answer is good enough where it is, `return_best = True` with an appropriate
-`best_criteria` returns the best iterate rather than the last one, and the
-`acc_*` tolerances decide when `ACCEPTABLE` is declared.
-
-**Diagnostics.** `last_monotone_switches` and `last_monotone_iters` (both
-`-1` unless the governor is `monitored`): many switches with many monotone
-iterations means the free mode is not the problem, the subproblems are.
-`last_iter_num` against `max_iters` confirms you ran out of budget rather
-than stalling.
-
-### The solve raises instead of returning
-
-**What you see.** A `RuntimeError` out of `optimize()` or `solve()`, or a
-solve that exits `ACCEPTABLE` earlier than expected, with
-`optimizer.last_eval_exception` holding a non-empty message.
-
-**What it usually means.** A trial point could not be evaluated at all — an
-iterate that stepped outside an interpolation table's domain, a negative
-argument to a square root in the dynamics. The acceptance machinery absorbs
-these and treats the trial as rejected, so the solve continues when it can:
-to full recovery, to a graceful exit at an already-acceptable iterate, or
-into restoration. It raises only when none of those paths is available.
-
-**First move.** Read `last_eval_exception` — it names the failure. Then
-give the solver somewhere to go: any preset with a restoration mode
-(`filter_l1`, `soc_recovery_l1`, `soc_proximal`) converts a dead end into a
-restoration entry.
-
-**Second move.** Bound the variable that leaves the valid domain, so the
-fraction-to-the-boundary rule keeps trial points inside it, rather than
-relying on the solver to reject its way out.
-
-## Which mechanism to reach for
-
-One row per mechanism, independent of the presets that bundle them. All of
-these compose: any acceptance strategy pairs with either barrier governor,
-either restoration mode, and the watchdog. The values named below are
-members of the enums re-exported from `tychopy.solvers`:
+If one of the default search and `classic` fails, try the other next. With Tycho's limit the two
+solve about as many of Tycho's own example problems, but not the same ones. From a good guess
+`classic` often needs fewer iterations. With a good guess, a smaller first barrier parameter can
+also save many iterations, with either search; with a poor one it does not help:
 
 ```python
-import tychopy.solvers as slv
-
-ipm = slv.IPM()
-ipm.acceptance_strategy = slv.AcceptanceStrategies.filter
-ipm.barrier_governor = slv.BarrierGovernors.monitored
+ipm = slv.IPM({"barrier_initial": 1e-3})
 ```
 
-| Mechanism | What it does | When it helps | Cost |
-| --- | --- | --- | --- |
-| `acceptance_strategy = classic_merit` | Fused backtracking search on a scalar merit function. The default. | Baseline. Cheapest per iteration; no extra state. | None — this is the reference behaviour. |
-| `acceptance_strategy = merit` | Modernized penalty-based merit test with an explicitly updated penalty parameter. | The classic merit test is rejecting good steps but you do not want filter/funnel bookkeeping. | One penalty parameter of per-solve state; needs a matching `merit_penalty_rule`. |
-| `merit_penalty_rule = wmno` / `flexible` | Single penalty value updated from the directional-derivative condition, versus a penalty *interval* where a step is accepted if it improves the merit for any value in the interval. | `flexible` when a single penalty value keeps overshooting between iterations. Read only under `merit`. | `flexible` tracks two parameters instead of one. |
-| `acceptance_strategy = funnel` | Collapses acceptance history into one scalar upper bound on constraint violation, tightened as accepted iterates stay inside it. | Repeated rejection where a filter's memory is more than you need. In no preset — hand-select. | Requires `barrier_governor = monitored` (or `never_monotone`). |
-| `acceptance_strategy = filter` | Keeps a set of non-dominated (violation, objective) pairs; a trial is acceptable if no stored pair dominates it. | The structural answer to repeated rejection of good steps. | Requires `barrier_governor = monitored`; stores a growing pair set; worst single-example iteration tails of any preset arm. |
-| `barrier_governor = monitored` | Watches the KKT error and hands off to a fixed (monotone) barrier parameter when free-mode progress stalls, re-entering free mode when it resumes. | Barrier parameter outrunning the iterate: divergence early, or a stall near the solution. | Monotone phases are slower per unit of progress; resets acceptance state at every barrier event. |
-| `restoration_mode = proximal_switch` | On a ladder-exhausted rejection, keeps the same barrier algorithm running but swaps the objective for a proximal term pulling primals back to the entry point. | Feasibility-hostile problems, when you want the simpler of the two modes. | Extra iterations spent ignoring the objective; refuses entry near feasibility or once `max_feas_rest` is spent. |
-| `restoration_mode = l1_nested` | Solves the l1 elastic reformulation as a condensed in-place phase reusing the outer KKT system, after a cheaper soft pre-stage. | A stall at a genuinely infeasible point the elastic reformulation can relax productively. | Elastic-slack bookkeeping on every row; the most machinery of any restoration option. |
-| `inertia_mode = proximal_regularization` | Bakes a decaying primal shift and an always-on barrier-scaled dual shift into the base matrix each iteration, instead of only shifting on a wrong-inertia report. | Rank deficiency, singular factorizations, persistent perturbation. | Every step is slightly more conservative than the true Newton step. |
-| `max_soc = 4` | After a *first-trial* rejection that did not reduce the violation, re-solves the same KKT system on the live factorization with a corrected constraint right-hand side. | Maratos-effect rejection. The cheapest recovery link. | One back-substitution per correction, no refactorization. |
-| `ls_extended_iters = 2` | Extra external calls to the acceptance backtrack once the normal cap and second-order correction are exhausted. | Rejection that second-order correction alone does not fix. | Bounded extra trial-point evaluations per rejected step. |
-| `watchdog = True` | After repeated shortened iterations, allows a bounded window of trial iterations under relaxed acceptance before reverting to the armed point. | Oscillation where every individual step looks worse but the sequence is going somewhere. | Holds a snapshot of the armed iterate; can spend a window and revert with nothing gained. |
+### 5. The other engine
 
-## What these mechanisms are, briefly
-
-Citations below are transcribed from the source headers under
-`hven/detail/globalization/` in the solver library, which carry the full
-rule-by-rule derivations.
-
-**Filter acceptance and the switching skeleton.** The filter stores
-non-dominated (θ, φ) pairs — constraint violation against barrier objective
-— and accepts a trial that no stored pair dominates within a margin. It
-shares a switching condition and an F-type Armijo test with the funnel
-strategy. Both follow Wächter & Biegler, "On the implementation of an
-interior-point filter line-search algorithm for large-scale nonlinear
-programming", Math. Program. 106(1):25-57 (2006); the acceptability margins
-are that paper's Eqs. (18a)/(18b) and augmentation its Eq. (17). The
-practical details the paper leaves open — the barrier-objective ceiling
-test, the filter-reset heuristic, the exact dominance comparison — follow
-the COIN-OR Ipopt reference implementation.
-
-**Funnel acceptance.** One scalar width τ bounds the constraint violation;
-every accepted iterate lies inside the funnel, and each accepted
-feasibility-improving step tightens it. From Kiessling, Leyffer & Vanaret,
-"A Unified Funnel Restoration SQP Algorithm", arXiv:2409.09208, with
-constants taken from Vanaret's Uno solver.
-
-**The modernized merit test.** Two penalty rules. WMNO is Waltz, Morales,
-Nocedal & Orban, "An interior algorithm for nonlinear optimization that
-combines line search and trust region steps", Math. Program. 107:391-408
-(2006), §3.1 — a single penalty ν updated from the directional-derivative
-condition. Flexible is Curtis & Nocedal, "Flexible penalty functions for
-nonlinear constrained optimization", IMA J. Numer. Anal. 28(4):749-769
-(2008) — a penalty *interval* [π_l, π_u], where a step is accepted if it
-reduces the merit for at least one π in the interval.
-
-**Second-order correction.** Wächter & Biegler 2006, §2.4. A correction
-re-solves the same KKT system on the live factorization with the constraint
-block of the right-hand side replaced by an accumulated corrected value,
-then re-runs the full acceptance backtrack on the corrected direction, so
-the corrected trial faces the same acceptance criteria the ordinary step
-faced.
-
-**The watchdog.** The Chamberlain, Powell, Lemaréchal & Pedersen (1982)
-watchdog technique ("The watchdog technique for forcing convergence in
-algorithms for constrained optimization", Mathematical Programming Study
-16, 1-17), with arming and trial-window constants from the reference
-interior-point implementation in Wächter & Biegler (2006).
-
-**The monitored barrier governor.** Reproduces the KKT-error path of
-Ipopt's adaptive (free ↔ fixed) barrier strategy, with the fixed mode being
-the standalone Fiacco-McCormick monotone update; constants are Ipopt's
-shipped option defaults, pinned to a tagged release in the header.
-
-**Restoration.** The nested l1 mode's elastic reformulation, penalty
-parameter, proximity weight, reference scaling, and closed-form elastic
-slack initialization are transcribed from a pinned coin-or/Ipopt commit
-(`IpRestoIpoptNLP`, `IpRestoIterateInitializer`, `IpRestoMinC_1Nrm`). The
-proximal mode-switch concept — same barrier algorithm, objective swapped
-for a scalar-weighted proximal term rather than a nested solve — follows
-Knitro's documented `bar_switchobj=scalarprox` behaviour, with entry and
-exit mechanics derived from Ipopt's restoration phase and Uno's phase
-switching.
-
-**Proximal primal-dual regularization.** The dual shift matches Ipopt's
-`perturb_always_cd` semantics with its shipped
-`jacobian_regularization_value` / `_exponent` constants (Wächter & Biegler,
-Math. Program. 106(1):25-57, 2006). The persistent primal shift is in the
-Cipolla-Gondzio / Friedlander-Orban lineage of proximal-stabilized
-interior-point methods (S. Cipolla & J. Gondzio, arXiv:2205.01775, 2022 /
-JOTA 197 (2023) 1061-1103; M. P. Friedlander & D. Orban, Math. Prog. Comp.
-4 (2012) 71-107); its per-iteration decay rule is a Tycho composition and
-carries no direct literature reference.
-
-(call-shape-staged-solve-then-single-optimize)=
-## Call shape: staged solve, then single optimize
-
-The staged shape is the default and should stay the default:
+The two engines fail on different problems, so on a small problem it is worth trying the
+other one. On a large phase and from a rough guess the SQP engine is slow; its strength is a
+start close to the solution.
+{doc}`The reference </reference/python/solvers>` says which engine is for what. The SQP
+engine has no presets, and it cannot run the presolve stage. An interior-point
+engine can run that stage for it:
 
 ```python
-result = phase.solve(ipm, presolve=True)   # feasibility presolve stage, then optimization
+result = phase.solve(slv.SQP())
+result = phase.solve(slv.SQP(), presolve=ipm)
 ```
 
-The feasibility stage runs the `SOE` algorithm mode: the objective is
-dropped from the KKT system and the primal block is shifted, making the
-step a Newton step on the constraints alone. From a rough initial guess
-this is the right thing to do — it produces an iterate where the linearized
-constraints are meaningful before the objective is allowed to pull on
-anything, and it keeps the optimizer from chasing objective reductions
-through regions the model does not describe.
+### 6. Single options
 
-What the optimization stage inherits from it is the *point* it landed on,
-and only that. The multipliers a feasibility stage ends on price the
-constraint residual it was minimizing, not the objective, so the stage that
-follows derives its own — seeding it with the feasibility stage's prices
-measurably costs it iterations. The same holds when you pass a
-`mode="feasible"` result to a later call as `warm=`.
+Change one option at a time, and only when you know what it should do.
+`ipm.options.describe(name)` explains each of them.
 
-Its weakness follows directly from its strength. The feasibility stage is
-objective-blind: it lands on whichever feasible point is nearest the guess,
-and the optimization stage that follows is a local method that cannot leave
-that basin. When the initial guess is in the wrong basin, staging *commits*
-you to the wrong basin.
+| Option | When |
+| --- | --- |
+| `common.max_iterations` | The residuals were still falling at the limit. |
+| `barrier_initial` | Smaller for a good guess or a warm start. |
+| `advanced.max_second_order_corrections` | Set it to 4 if a preset has it at 0 and good steps are rejected (`k` and `m` in many rows). |
+| `advanced.inertia_mode` | `"kProximalRegularization"` adds the shift of `soc_proximal` to another preset. |
+| `common.feasibility_tol`, `common.optimality_tol` | Last. A looser tolerance changes the answer, not the difficulty. |
 
-For those problems, hand the whole problem to a single call instead, with no
-presolve stage:
+## Literature
 
-```python
-result = phase.solve(ipm)           # objective present from iteration 0
-```
+The methods behind the options, for readers who want the details:
 
-The measured case, re-measured after variable bounds became native solver
-bounds: under the `merit_l1` configuration — merit acceptance with the
-classic adaptive governor and nested l1 restoration — the corpus scores
-9 converged + 2 acceptable under the corpus problems' own call shapes. Call
-shape still changes individual outcomes: run the same corpus through a
-single main-stage-only call per problem instead (no presolve) and three
-problems move. `hard_mountaincar_badguess` moves from converged at iteration
-164 to acceptable at iteration 195; `hard_hypersens_stiff` moves from
-acceptable at iteration 123 to acceptable at iteration 72; and the zermelo
-wrong-basin problem moves from **diverging** to **failing** — worse, not
-better, under native bounds (this problem's own module docstring already
-flags its exact iteration count and objective near this failure as
-order-sensitive from run to run; the status change is the stable part of
-the measurement). The combined corpus total is unchanged either way (11 of
-17 converged-or-acceptable); which individual problems land where is not.
-
-So: keep the presolve-then-optimize shape (`presolve=True`) as the default,
-and do not assume a single no-presolve call is a strict improvement — call
-shape is a lever independent of the acceptance mechanism, and it can move an
-individual problem in either direction. When a solve converges to something
-you believe is the wrong answer, or the feasibility stage itself is where
-the trouble lives, trying the other call shape is still worth a measurement;
-just measure it rather than assume it will help.
-
-## Honest limits
-
-Presets are not silver bullets, and the measurements say so plainly.
-
-Across the 34-example suite, the three example-measured presets
-(`soc_proximal` +27%, `filter_l1` +31%, `soc_recovery_l1` +42%) sit at
-**median iteration parity** with the stock defaults while raising the
-aggregate iteration count and carrying severe single-example tails —
-`filter_l1` costs DionysusLowThrust +609% and MinimumTimeToClimb +395%.
-What a preset changes is the tail of the distribution, not its centre: it
-buys you problems that previously failed, at the price of iterations on
-problems that were already fine. That is why none of them is the default.
-
-The corpus also retains problems that nothing in the matrix solves. The
-committed-point class is the named example:
-BettsLowThrustCentralShooting fails identically under all three preset
-arms — a committed-point integrator failure inside the feasibility stage,
-recorded as that stage's next frontier rather than as something a
-globalization setting can reach. No combination of acceptance strategy,
-governor, restoration mode, or inertia mode moves it.
-
-If you have worked the ladder above and the problem still does not solve,
-the next move is usually the model: the scaling, the mesh, the constraint
-set, or the initial guess — not another solver setting.
+- **Filter search, second-order correction, restoration, and the barrier schedule of
+  the filter search:** A. Wächter and L. T. Biegler, "On the implementation of an
+  interior-point filter line-search algorithm for large-scale nonlinear programming",
+  Math. Program. 106(1):25–57 (2006).
+- **Funnel** (`advanced.acceptance_mode = "kFunnel"`, and the SQP engine):
+  D. Kiessling, S. Leyffer and C. Vanaret, "A Unified Funnel Restoration SQP
+  Algorithm", arXiv:2409.09208.
+- **The merit test of `merit_l1`:** R. A. Waltz, J. L. Morales, J. Nocedal and D. Orban,
+  "An interior algorithm for nonlinear optimization that combines line search and trust
+  region steps", Math. Program. 107:391–408 (2006). Its variant `kFlexible`: F. E. Curtis
+  and J. Nocedal, "Flexible penalty functions for nonlinear constrained optimization",
+  IMA J. Numer. Anal. 28(4):749–769 (2008).
+- **Watchdog** (in `soc_recovery_l1`): R. M. Chamberlain, M. J. D. Powell,
+  C. Lemaréchal and H. C. Pedersen, "The watchdog technique for forcing convergence in
+  algorithms for constrained optimization", Math. Program. Study 16:1–17 (1982).
+- **The shift of `soc_proximal` and `soc_recovery_l1`:** S. Cipolla and J. Gondzio,
+  arXiv:2205.01775, for its lower limit; the shift on the constraints follows the
+  solver Ipopt.
 
 ## See also
 
-- {doc}`Configuring the solver </tutorials/basics/solver_configuration>` — a
-  runnable walkthrough of this ladder on one problem: a failing solve, its
-  diagnostics, the preset that fixes it, and the hand-set fields that
-  reproduce the preset exactly.
-- {doc}`Solvers reference </reference/python/solvers>` — every setting,
-  every `last_*` diagnostic and its sentinel convention, the exact fields
-  each preset assigns, and the measured preset behaviour table.
-- {doc}`How to scale variables and constraints </how_to/scaling>` — the
-  first thing to fix when residuals diverge or step lengths collapse.
-- {doc}`How to refine the mesh adaptively </how_to/mesh_refinement>` — when
-  the constraint residual has hit a discretization floor the solver cannot
-  cross.
-- {doc}`Direct collocation in Tycho </explanation/direct_collocation>` —
-  how the NLP the solver sees is assembled.
+- {doc}`Configuring the solver </tutorials/basics/solver_configuration>` — one failing
+  problem taken to a solution, step by step.
+- {doc}`Solvers reference </reference/python/solvers>` — engines, options, results and
+  warm starts in full.
+- {doc}`How to scale variables and constraints </how_to/scaling>`
+- {doc}`How to refine the mesh adaptively </how_to/mesh_refinement>`
+- {doc}`Direct collocation in Tycho </explanation/direct_collocation>` — how the problem
+  that the solver sees is assembled.

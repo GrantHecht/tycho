@@ -13,7 +13,10 @@
 // =============================================================================
 
 #pragma once
+#include <limits>
 #include <vector>
+
+#include <hven/core/errors.h>
 
 #include "tycho/detail/optimal_control/interp/interp_type.h"
 #include "tycho/detail/vf/core/vector_function.h"
@@ -402,6 +405,29 @@ struct InterpTable2D {
     }
 
     /// @internal
+    /// @brief Throws @p Error when the query is outside the table range.
+    ///
+    /// A direct query outside the table is a bad argument (`std::invalid_argument`);
+    /// @ref InterpFunction2D throws `hven::EvaluationError`, which a solver
+    /// answers with a shorter step.
+    /// @tparam Error  Exception type to throw.
+    /// @param x  Query x coordinate.
+    /// @param y  Query y coordinate.
+    /// @endinternal
+    template <class Error> void require_in_range(double x, double y) const {
+        double xeps = std::numeric_limits<double>::epsilon() * xtotal_;
+        if (!(x >= (xs_[0] - xeps) && x <= (xs_[xs_.size() - 1] + xeps))) {
+            throw Error(fmt::format("InterpTable2D: query x={} is outside table x range [{}, {}]",
+                                    x, xs_[0], xs_[xs_.size() - 1]));
+        }
+        double yeps = std::numeric_limits<double>::epsilon() * ytotal_;
+        if (!(y >= (ys_[0] - yeps) && y <= (ys_[ys_.size() - 1] + yeps))) {
+            throw Error(fmt::format("InterpTable2D: query y={} is outside table y range [{}, {}]",
+                                    y, ys_[0], ys_[ys_.size() - 1]));
+        }
+    }
+
+    /// @internal
     /// @brief Core interpolation kernel writing the value and requested derivatives.
     /// @param x       Query x coordinate.
     /// @param y       Query y coordinate.
@@ -414,18 +440,7 @@ struct InterpTable2D {
     void interp_impl(double x, double y, int deriv, double &z, Eigen::Vector2<double> &dzxy,
                      Eigen::Matrix2<double> &d2zxy) const {
 
-        double xeps = std::numeric_limits<double>::epsilon() * xtotal_;
-        if (x < (xs_[0] - xeps) || x > (xs_[xs_.size() - 1] + xeps)) {
-            throw std::invalid_argument(
-                fmt::format("InterpTable2D: query x={} is outside table x range [{}, {}]", x,
-                            xs_[0], xs_[xs_.size() - 1]));
-        }
-        double yeps = std::numeric_limits<double>::epsilon() * ytotal_;
-        if (y < (ys_[0] - yeps) || y > (ys_[ys_.size() - 1]) + yeps) {
-            throw std::invalid_argument(
-                fmt::format("InterpTable2D: query y={} is outside table y range [{}, {}]", y,
-                            ys_[0], ys_[ys_.size() - 1]));
-        }
+        this->require_in_range<std::invalid_argument>(x, y);
 
         auto [xelem, yelem] = get_xyelems(x, y);
 
@@ -603,6 +618,7 @@ struct InterpFunction2D : VectorFunction<InterpFunction2D, 2, 1, DenseDerivative
     inline void compute_impl(CVecRef<InType> x, CVecRef<OutType> fx_) const {
         typedef typename InType::Scalar Scalar;
         VecRef<OutType> fx = fx_.const_cast_derived();
+        this->tab->template require_in_range<hven::EvaluationError>(x[0], x[1]);
         fx[0] = this->tab->interp(x[0], x[1]);
     }
     /// @internal
@@ -621,6 +637,7 @@ struct InterpFunction2D : VectorFunction<InterpFunction2D, 2, 1, DenseDerivative
         VecRef<OutType> fx = fx_.const_cast_derived();
         MatRef<JacType> jx = jx_.const_cast_derived();
 
+        this->tab->template require_in_range<hven::EvaluationError>(x[0], x[1]);
         auto [z, dzdx] = this->tab->interp_deriv1(x[0], x[1]);
         fx[0] = z;
         jx = dzdx.transpose();
@@ -652,6 +669,7 @@ struct InterpFunction2D : VectorFunction<InterpFunction2D, 2, 1, DenseDerivative
         VecRef<AdjGradType> adjgrad = adjgrad_.const_cast_derived();
         MatRef<AdjHessType> adjhess = adjhess_.const_cast_derived();
 
+        this->tab->template require_in_range<hven::EvaluationError>(x[0], x[1]);
         auto [z, dzdx, d2zdx] = this->tab->interp_deriv2(x[0], x[1]);
         fx[0] = z;
         jx = dzdx.transpose();

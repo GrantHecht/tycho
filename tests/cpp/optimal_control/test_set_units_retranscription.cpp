@@ -12,7 +12,7 @@
 // (ode_phase_base.h) read xtup_units_ live at every solve. So pre-fix, a
 // solved phase that then called set_units() kept the stale NLP built against
 // the OLD units while packing/unpacking with the NEW ones -- an
-// inconsistently-scaled problem -- on the next solve_optimize().
+// inconsistently-scaled problem -- on the next solve().
 //
 // Exercised here by enabling auto-scaling, solving once, calling set_units()
 // with non-unit units, and solving again: the re-solved result must match a
@@ -38,28 +38,30 @@ TEST_F(SetUnitsRetranscription, ResolveMatchesFreshPhase) {
 
     auto reused = make_brach_phase(20);
     reused->set_auto_scaling(true);
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_print_level(3);
-    auto reused_status1 = reused->solve(&ipm, {.presolve = true}).flag_;
-    EXPECT_LE(reused_status1, tycho::ConvergenceFlags::ACCEPTABLE);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSilent;
+    ipm.options().common.threads = 1;
+    auto reused_status1 = reused->solve(&ipm, {.presolve = true}).status_;
+    EXPECT_TRUE(tycho::solvers::stage_succeeded(reused_status1));
 
     reused->set_units(units);
-    auto reused_status2 = reused->solve(&ipm, {.presolve = true}).flag_;
-    EXPECT_LE(reused_status2, tycho::ConvergenceFlags::ACCEPTABLE);
+    auto reused_status2 = reused->solve(&ipm, {.presolve = true}).status_;
+    EXPECT_TRUE(tycho::solvers::stage_succeeded(reused_status2));
 
     auto fresh = make_brach_phase(20);
     fresh->set_auto_scaling(true);
-    tycho::solvers::InteriorPointSolver ipm_fresh;
-    ipm_fresh.set_print_level(3);
+    tycho::solvers::IpmSolver ipm_fresh;
+    ipm_fresh.options().common.verbosity = hven::Verbosity::kSilent;
+    ipm_fresh.options().common.threads = 1;
     fresh->set_units(units);
-    auto fresh_status = fresh->solve(&ipm_fresh, {.presolve = true}).flag_;
-    EXPECT_LE(fresh_status, tycho::ConvergenceFlags::ACCEPTABLE);
+    auto fresh_status = fresh->solve(&ipm_fresh, {.presolve = true}).status_;
+    EXPECT_TRUE(tycho::solvers::stage_succeeded(fresh_status));
 
     double reused_tf = reused->return_traj().back()[reused->t_var()];
     double fresh_tf = fresh->return_traj().back()[fresh->t_var()];
 
     // Suite-precedent tolerances for solved-trajectory comparison at
-    // ACCEPTABLE-level convergence (see test_control_modes.cpp).
+    // acceptable-level convergence (see test_control_modes.cpp).
     EXPECT_NEAR(reused_tf, 1.8013, 0.02);
     EXPECT_NEAR(fresh_tf, 1.8013, 0.02);
     EXPECT_NEAR(reused_tf, fresh_tf, 0.02);

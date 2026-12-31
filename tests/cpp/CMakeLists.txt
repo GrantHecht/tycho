@@ -53,12 +53,9 @@ set(TYCHO_TEST_LIGHT_SOURCES
     integrators/test_rk_tableau_consistency.cpp
     vector_functions/test_fd_coeffs.cpp
     solvers/test_kkt_canonical_lock.cpp
-    # Boundary pins for the model contract. Light because it reaches only the
-    # solver library's own headers -- no tycho/tycho.h, no VectorFunction.
-    solvers/test_model_contract_pins.cpp
     # The solve-call value types (Mode/StageResult/PhaseResult/SolveResult).
-    # Light for the same reason: only solve_types.h and the solver library's
-    # own warm-start header, no tycho/tycho.h, no VectorFunction.
+    # Light: only solve_types.h and the solver library's own warm-start header,
+    # no tycho/tycho.h, no VectorFunction.
     solvers/test_solve_types.cpp
 )
 
@@ -176,27 +173,12 @@ set(TYCHO_TEST_HEAVY_SOURCES
     solvers/test_interior_point_solver_convergence.cpp
     solvers/test_solver_interfaces.cpp
     solvers/test_jet_batch.cpp
-    solvers/test_nlp_structure.cpp
-    solvers/test_soc.cpp
-    solvers/test_soc_generic_acceptance.cpp
-    solvers/test_feasibility_switch.cpp
-    solvers/test_feasibility_stall.cpp
-    solvers/test_divergence_persistence.cpp
-    solvers/test_inertia_regularization.cpp
     solvers/test_ipopt_backend_dispatch.cpp
     solvers/test_eval_exception_recovery.cpp
-    # UNITY-BATCH RULE for new solver tests appended below this line: with
-    # UNITY_BUILD_BATCH_SIZE 8, the solvers block above ends mid-batch --
-    # unity_13 currently holds only test_eval_exception_recovery.cpp (see the
-    # file-local names eval_except_above / EvalExceptGuardedSquare /
-    # build_eval_except_nlp), so the NEXT file appended here merges into that
-    # same unity TU. Give every file-local (anonymous-namespace or free
-    # function/class) symbol in a new solver test a name that is unique across
-    # tests/cpp/ (the existing files in this block follow a per-test-file
-    # prefix convention, e.g. ProxResto*, L1Resto*, MonGov*, Filter*, Funnel*
-    # -- grep the prefix before reusing it), the same convention documented on
-    # the SKIP_UNITY_BUILD_INCLUSION entries below.
-    solvers/test_interior_point_solver_presets.cpp # file-local prefix: PresetGate*
+    # Unity batches: a new file appended here shares a translation unit with
+    # its neighbours. An anonymous namespace does not separate files inside a
+    # batch, so give every file-local name a prefix that is unique across
+    # tests/cpp/, or list the file under SKIP_UNITY_BUILD_INCLUSION below.
     solvers/test_nlp_variable_bounds.cpp # file-local prefix: NlpVarBounds*
     # Pulls optimal_control/oc_test_utils.h for the end-to-end phase solves (the
     # brachistochrone builder that header exists to share with solver tests).
@@ -204,20 +186,21 @@ set(TYCHO_TEST_HEAVY_SOURCES
     # OC test, appended here rather than in the OptimalControl block so the
     # unity batching of every file above stays exactly as it was.
     optimal_control/test_phase_native_var_bounds.cpp # file-local prefix: NativeVarBounds*
-    solvers/test_nlp_problem_cross_check.cpp # file-local prefix: NlpCrossCheck*/nlp_cross_check_*
-    # The three-door conversion-equivalence suite. Kept standalone below
-    # (SKIP_UNITY_BUILD_INCLUSION) so iterating on it does not rebuild the
-    # whole trailing unity batch.
-    solvers/test_conversion_equivalence.cpp # file-local prefix: ConvEquiv*/conv_equiv_*
-    # The transcribed problem as a Level 2 provider. Standalone below, for the
-    # same reason the suite above is.
-    solvers/test_level2_provider.cpp # file-local prefix: Level2Provider*/l2_provider_*
     # The engine handle layer (EngineRef naming, SqpSolver's feasibility-mode
     # refusal, IpoptSolver's absent-build refusal, clone_prototype).
     solvers/test_solve_pipeline.cpp # file-local prefix: SolvePipeline*/solve_pipeline_*
     # Determinism pins for the solve(engine, opts) surface (the file's own
     # header explains what these rows used to compare against).
     solvers/test_solve_equivalence.cpp # file-local prefix: SolveEquivalence*/solve_equivalence_*
+    # What a transcription declares, and that a VectorFunction problem solves
+    # like the same problem written as an hven::Nlp.
+    solvers/test_transcribed_problem.cpp # file-local prefix: transcribed_problem_*
+    # tycho's callback view of a declaration (the SQP engine and Ipopt use it).
+    solvers/test_pieces_nlp.cpp # file-local prefix: pieces_nlp_*
+    # What the solver does when a model cannot be evaluated at a trial point.
+    solvers/test_unevaluable_trial.cpp # file-local prefix: unevaluable_trial_*
+    # result.objective() in the caller's scale with automatic scaling on.
+    optimal_control/test_objective_scaling.cpp # file-local prefix: objective_scaling_*
 )
 
 #-------------------------------------------------------------------------------
@@ -387,16 +370,6 @@ set_source_files_properties(
     PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
 )
 
-# test_conversion_equivalence.cpp: keep standalone. It is a large, self-
-# contained TU whose file-local models would otherwise merge into the trailing
-# solver unity batch, and holding it apart keeps the edit-build loop on this
-# suite to one TU.
-set_source_files_properties(
-    solvers/test_conversion_equivalence.cpp
-    solvers/test_level2_provider.cpp
-    PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
-)
-
 # Reduce optimization level for tests to improve compile time.
 # With Clang/GCC, the last -O flag takes precedence over -O3 from COMPILE_FLAGS.
 # Tests don't need -O3 — correctness is unaffected by optimization level.
@@ -536,10 +509,8 @@ set(_tycho_raw_member_diagnostic "error: no member named")
 # default build.
 set(_tycho_seam_probe_gf_dynamic_or_into_objective_regex
     "hven objective adapter: only GenericFunction<IR, 1>")
-set(_tycho_seam_probe_unregistered_expression_regex
-    "hven constraint adapter: no SolverInterfaceAdapter<T> specialization")
 
-foreach(_probe gf_dynamic_or_into_objective unregistered_expression)
+foreach(_probe gf_dynamic_or_into_objective)
     add_library(seam_compile_fail_${_probe} OBJECT EXCLUDE_FROM_ALL
         solvers/compile_fail/${_probe}.cpp)
     target_compile_options(seam_compile_fail_${_probe} PRIVATE ${COMPILE_FLAGS})

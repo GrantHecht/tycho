@@ -132,9 +132,13 @@ def navigate(A, B, vM=1, wF=uniformWind):
     phase.add_delta_time_objective(1.0)
 
     # 5. Optimize
-    ipm = solvs.IPM()
-    ipm.set_eq_con_tol(tol)
-    ipm.set_kkt_tol(tol)
+    ipm = solvs.IPM(
+        {
+            "common.optimality_tol": tol,
+            "termination.complementarity_tol": 1.0e-6,
+            "common.feasibility_tol": tol,
+        }
+    )
     phase.solve(ipm, presolve=True)
 
     return phase.return_traj()

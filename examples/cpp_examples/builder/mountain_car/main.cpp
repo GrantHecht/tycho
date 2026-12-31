@@ -55,13 +55,14 @@ int main() {
 
     phase.add_delta_time_objective(0.01);
 
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_opt_ls_mode("L1");
-    ipm.set_print_level(1);
+    tycho::solvers::IpmSolver ipm;
+    // The start guess is good; a small starting barrier keeps the solver near it.
+    ipm.options().barrier_initial = 1.0e-3;
+    ipm.options().common.verbosity = hven::Verbosity::kSummary;
 
-    const auto flag = phase.solve(ipm, {.presolve = true}).flag_;
+    const auto flag = phase.solve(ipm, {.presolve = true}).status_;
 
-    if (flag > tycho::ConvergenceFlags::ACCEPTABLE) {
+    if (!tycho::solvers::stage_succeeded(flag)) {
         std::cerr << "MountainCar (builder): FAILED (status " << static_cast<int>(flag) << ")\n";
         return EXIT_FAILURE;
     }

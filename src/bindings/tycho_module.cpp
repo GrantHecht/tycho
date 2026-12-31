@@ -20,6 +20,8 @@
 #include "utils/tycho_utils.h"
 #include "vf/tycho_vector_functions.h"
 
+#include <string>
+
 namespace tycho {
 void vector_functions_build(FunctionRegistry &reg, nb::module_ &m);
 void solvers_build(FunctionRegistry &reg, nb::module_ &m);
@@ -158,7 +160,7 @@ NB_MODULE(_tychopy, m) {
 
     FunctionRegistry reg(m);        // Must be built first
     vector_functions_build(reg, m); // Must be built second
-    solvers_build(reg, m);          // Builds Third so that InteriorPointSolver shows up better in autocomplete
+    solvers_build(reg, m); // Builds Third so that the solvers show up better in autocomplete
     optimal_control_build(reg, m);
     utils_build(m);
     astro_build(reg, m);

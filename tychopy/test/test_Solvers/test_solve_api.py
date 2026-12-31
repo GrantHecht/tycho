@@ -1,6 +1,6 @@
 """The solve() binding surface: solve(engine, mode=, presolve=, polish=,
-warm=), the Mode/SolveResult/StageResult/PhaseResult/WarmStartData types and
-their pickling, and the IPM/SqpSolver kwargs constructors."""
+warm=), the Mode/SolveResult/StageResult/PhaseResult/WarmStart types and
+their pickling, and the IPM/SqpSolver options constructors."""
 
 import pickle
 
@@ -36,10 +36,28 @@ def _rosenbrock_problem():
     return prob
 
 
-def _quiet_ipm(**kwargs):
-    ipm = solvs.IPM(**kwargs)
-    ipm.print_level = 0
-    return ipm
+def _quiet_ipm(options=None):
+    return solvs.IPM({"common.verbosity": "kSilent", **(options or {})})
+
+
+class _BoundedControlOde(oc.ODEBase):
+    """xdot = u, with the control pushed onto its upper bound."""
+
+    def __init__(self):
+        args = oc.ODEArguments(1, 1)
+        u = args.u_var(0)
+        super().__init__(u, 1, 1)
+
+
+def _bounded_phase():
+    ode = _BoundedControlOde()
+    traj_ig = [[0.0, t, 0.0] for t in np.linspace(0.0, 1.0, 20)]
+    phase = ode.phase("LGL3", traj_ig, 4)
+    phase.add_boundary_value("Front", [0, 1], [0.0, 0.0])
+    phase.add_boundary_value("Back", [1], [1.0])
+    phase.add_integral_objective((Args(1)[0] - 2.0) ** 2, [2])
+    phase.add_lu_var_bound("Path", 2, -1.0, 1.0)
+    return phase
 
 
 # ---------------------------------------------------------------------------
@@ -49,7 +67,7 @@ def _quiet_ipm(**kwargs):
 
 def test_solve_accepts_mode_enum():
     r = _small_problem().solve(_quiet_ipm(), mode=solvs.Mode.Optimal)
-    assert r.flag == solvs.ConvergenceFlags.CONVERGED
+    assert r.status == solvs.SolveStatus.kOptimal
 
 
 @pytest.mark.parametrize("mode_str", ["optimal", "feasible", "Optimal", "FEASIBLE"])
@@ -118,7 +136,17 @@ def test_result_stage_role_and_engine_name():
     r = _small_problem().solve(_quiet_ipm())
     assert len(r.stages) == 1
     assert r.stages[0].role == "main"
-    assert r.stages[0].engine_name == "InteriorPointSolver"
+    assert r.stages[0].engine_name == "IpmSolver"
+
+
+def test_ipm_stage_reports_timing_breakdown():
+    r = _small_problem().solve(_quiet_ipm())
+    stage = r.stages[0]
+    keys = ("preprocessing_seconds", "evaluation_seconds", "kkt_seconds")
+    for key in keys:
+        assert key in stage.engine_details
+        assert stage.engine_details[key] >= 0.0
+    assert sum(stage.engine_details[key] for key in keys) <= stage.wall_time_s + 1e-3
 
 
 def test_result_presolve_and_main_stage_roles():
@@ -146,7 +174,7 @@ def test_polish_engine_instance_runs_polish_stage():
     assert [s.role for s in r.stages] == ["main", "polish"]
 
 
-def test_warm_accepts_solve_result_and_warm_start_data():
+def test_warm_accepts_solve_result_and_warm_start():
     r1 = _small_problem().solve(_quiet_ipm())
     assert bool(_small_problem().solve(_quiet_ipm(), warm=r1))
     assert bool(_small_problem().solve(_quiet_ipm(), warm=r1.warm))
@@ -174,39 +202,9 @@ def _circle_problem(target, radius):
 
 
 def test_warm_chain_continuation_both_solves_converge(record_property):
-    """Two warm-chain legs off one cold solve, both accepted and
-    stamp-matched (test_stale_warm_stamp_refused above is this same check's
-    negative):
-
-    UNPERTURBED leg -- re-solve the SAME declared problem (same target,
-    same radius) with warm=r1. This is the hard, deterministic proof that
-    the warm payload is genuinely applied rather than silently dropped to a
-    cold start: on this 2-variable, 1-equality-row problem there is no
-    barrier state and no partition nondeterminism, so nothing else could
-    explain a strictly-fewer-iterations result -- measured, 1 warm iteration
-    vs 5 cold. That strict inequality is asserted; a warm start that was
-    silently ignored would instead reproduce the 5-iteration cold count
-    exactly.
-
-    PERTURBED leg -- re-solve a MODESTLY PERTURBED instance (radius moved by
-    0.05) with warm=r1. Convergence is the only hard gate here, per the
-    brief's non-gating evidence carve-out: measured, this leg takes
-    dramatically MORE iterations than cold (24 warm vs 5 cold at the same
-    perturbed radius), not fewer. The cause is not barrier state -- this
-    fixture declares no variable bounds and no inequality rows, so there is
-    no barrier term to seed, and the solver log confirms mu/Bar Obj/Bar Inf
-    stay pinned at their initial values for every iteration of both solves.
-    It is that the warm primal is r1's converged point on the
-    PRE-perturbation circle, which sits off the perturbed one, and the line
-    search pins at a small step (alpha ~= 0.25) for many consecutive
-    iterations creeping back onto the curved equality constraint from
-    there -- a real, occasionally counter-productive consequence of
-    warm-starting a primal point near a curved constraint, not a defect in
-    the warm-start plumbing. Both iteration counts are RECORDED, via
-    record_property (so they survive pytest's default output capture on a
-    passing test, unlike a bare print), rather than asserted: the direction
-    of this effect is a property of this fixture's constraint curvature, not
-    a guarantee the warm-start path owes a caller in general."""
+    """A warm re-solve of the same declared problem takes fewer iterations
+    than the cold solve, and a modestly perturbed warm solve still converges.
+    The iteration counts are recorded."""
     r1 = _circle_problem([1.0, 2.0], 2.0).solve(_quiet_ipm())
     assert bool(r1)
 
@@ -236,38 +234,24 @@ def test_warm_chain_continuation_both_solves_converge(record_property):
 
 
 def test_empty_warm_payload_runs_cold_and_records_why():
-    """An empty payload is not a stale stamp: it costs the seeding, and the
-    reason is on the first stage's annex. (A default-constructed payload
-    carries a default stamp too, so the emptiness test has to run first or
-    the refusal would name the wrong cause.)"""
-    r = _small_problem().solve(_quiet_ipm(), warm=solvs.WarmStartData())
+    """An empty payload is not a stale stamp; it runs cold and records why."""
+    r = _small_problem().solve(_quiet_ipm(), warm=solvs.WarmStart())
     assert bool(r)
     assert "empty" in r.stages[0].engine_notes["warm_payload"]
 
 
-def test_non_finite_warm_payload_runs_cold_and_records_why():
-    """The documented retry idiom's own case: the payload handed back after a
-    non-convergent solve is the one a diverged stage exported."""
+def test_warm_from_a_failed_solve_runs_cold_and_records_why():
+    """A failed solve exports an empty warm start; reusing it runs cold."""
     prob = solvs.OptimizationProblem()
     prob.set_vars([1000.0])
     prob.add_equal_con(Args(1)[0].exp() - 5.0, [0])
 
-    diverged = prob.solve(_quiet_ipm(), mode="feasible")
-    assert not bool(diverged)
-    assert len(diverged.warm.primal) > 0
-    assert not np.isfinite(
-        np.concatenate(
-            [
-                np.asarray(diverged.warm.primal),
-                np.asarray(diverged.warm.eq_lmults),
-                np.asarray(diverged.warm.iq_lmults),
-                np.asarray(diverged.warm.bound_lmults),
-            ]
-        )
-    ).all()
+    failed = prob.solve(_quiet_ipm(), mode="feasible")
+    assert not bool(failed)
+    assert failed.warm.empty()
 
-    retried = prob.solve(_quiet_ipm(), mode="feasible", warm=diverged)
-    assert "non-finite" in retried.stages[0].engine_notes["warm_payload"]
+    retried = prob.solve(_quiet_ipm(), mode="feasible", warm=failed)
+    assert "empty" in retried.stages[0].engine_notes["warm_payload"]
 
 
 # ---------------------------------------------------------------------------
@@ -302,12 +286,8 @@ def _brach_phase(n_pts=20, n_defects=4):
 
 
 def test_warm_from_a_feasibility_solve_forwards_the_primal_only():
-    """The multipliers a mode="feasible" solve ends on are duals of the
-    feasibility measure it minimized, not of the objective, so an optimality
-    solve seeded from that result takes its point and derives its own prices.
-    Measured while those duals were still forwarded, the optimality solve took
-    20 iterations on this fixture against the 10 it takes from the same point
-    unseeded."""
+    """An optimality solve seeded from a feasibility result uses its point
+    and derives its own multipliers."""
     phase = _brach_phase()
     feasible = phase.solve(_quiet_ipm(), mode="feasible")
     assert bool(feasible)
@@ -328,9 +308,7 @@ def test_warm_from_a_feasibility_solve_forwards_the_primal_only():
 
 
 def test_warm_from_an_optimality_solve_still_seeds_the_duals():
-    """The rule is about a feasibility stage's multipliers, not about warm=
-    in general: an optimality result's duals are duals of the same objective
-    and still travel."""
+    """An optimality result's duals still travel on a warm re-solve."""
     r1 = _circle_problem([1.0, 2.0], 2.0).solve(_quiet_ipm())
     assert bool(r1)
 
@@ -342,12 +320,8 @@ def test_warm_from_an_optimality_solve_still_seeds_the_duals():
 
 
 def _exp_problem(x_start):
-    """exp(x) - 5 = 0, solution x = ln 5, started wherever the caller asks.
-    From a workable start it solves in a few iterations; from x = 1000,
-    exp(x) overflows and the first iterate is already non-finite, so a cold
-    solve diverges. Every start declares the same problem (one variable, one
-    equality row, no bounds), so a payload taken on one instance keys
-    identically on another."""
+    """exp(x) - 5 = 0, solution x = ln 5. Every start declares the same
+    problem, so a payload keys identically across instances."""
     prob = solvs.OptimizationProblem()
     prob.set_vars([x_start])
     prob.add_equal_con(vf.exp(Args(1)[0]) - 5.0, [0])
@@ -355,28 +329,26 @@ def _exp_problem(x_start):
 
 
 def test_warm_from_a_feasibility_solve_starts_another_instance_from_that_point():
-    """The case the primal seeding exists for: the result comes from a
-    DIFFERENT instance of the same declared problem, so the point it carries
-    is not one the instance being solved already holds. Here the second
-    instance cannot converge from its own start at all, so converging is
-    evidence that the payload's point became its starting point."""
+    """A feasibility result seeds another instance of the same declared
+    problem from its point, converging where a cold solve does not."""
     a = _exp_problem(1.0)
     feasible = a.solve(_quiet_ipm(), mode="feasible")
     assert bool(feasible)
 
     # The second instance's own start is one a cold solve gets nowhere from.
     cold = _exp_problem(1000.0).solve(_quiet_ipm())
-    assert cold.flag == solvs.ConvergenceFlags.DIVERGING
+    assert not bool(cold)
+    assert cold.status == solvs.SolveStatus.kNumericalError
+    assert cold.stop_reason == solvs.StopReason.kNonFiniteStart
 
     seeded = _exp_problem(1000.0).solve(_quiet_ipm(), warm=feasible)
     assert bool(seeded)
     assert "primal" in seeded.stages[0].engine_notes["warm_payload"]
 
 
-def test_raw_warm_start_data_from_a_feasibility_solve_passes_through():
-    """A bare WarmStartData carries no record of the stage that produced it,
-    so it is taken as given -- the primal-only rule applies to a SolveResult,
-    which knows which mode its stages ran."""
+def test_raw_warm_start_from_a_feasibility_solve_passes_through():
+    """A bare WarmStart carries no record of the stage that produced it, so
+    its multipliers are taken as given."""
     phase = _brach_phase()
     feasible = phase.solve(_quiet_ipm(), mode="feasible")
     assert bool(feasible)
@@ -412,7 +384,9 @@ def test_solve_result_pickle_roundtrip():
     r = _small_problem().solve(_quiet_ipm())
     r2 = pickle.loads(pickle.dumps(r))
 
-    assert r2.flag == r.flag
+    assert r2.status == r.status
+    assert r2.stop_reason == r.stop_reason
+    assert r2.message == r.message
     assert bool(r2) == bool(r)
     assert len(r2.stages) == len(r.stages)
     assert r2.stages[0].role == r.stages[0].role
@@ -421,94 +395,105 @@ def test_solve_result_pickle_roundtrip():
     assert r2.stages[0].iterations == r.stages[0].iterations
     assert r2.stages[0].objective == pytest.approx(r.stages[0].objective)
     assert r2.structure_key == r.structure_key
-    assert (r2.warm.primal == r.warm.primal).all()
+    assert (r2.warm.x == r.warm.x).all()
+    assert (r2.warm.z == r.warm.z).all()
+    assert r2.warm.key == r.warm.key
 
 
-def test_warm_start_data_pickle_roundtrip_with_extension():
-    r = _small_problem().solve(_quiet_ipm())
-    warm = r.warm
-    warm.extensions = [solvs.WarmExtension("test.solve_api.v1", b"hello-world")]
+def test_warm_start_pickle_roundtrip_with_extension():
+    warm = _bounded_phase().solve(_quiet_ipm()).warm
+    extensions = warm.extensions
+    assert extensions
 
     warm2 = pickle.loads(pickle.dumps(warm))
 
-    assert (warm2.primal == warm.primal).all()
-    assert warm2.structure_key == warm.structure_key
-    assert len(warm2.extensions) == 1
-    assert warm2.extensions[0].tag == "test.solve_api.v1"
-    assert bytes(warm2.extensions[0].payload) == b"hello-world"
+    assert warm2 == warm
+    assert [e.tag for e in warm2.extensions] == [e.tag for e in extensions]
+    assert [bytes(e.payload) for e in warm2.extensions] == [
+        bytes(e.payload) for e in extensions
+    ]
 
 
 def test_declaration_key_pickle_roundtrip():
     r = _small_problem().solve(_quiet_ipm())
     key2 = pickle.loads(pickle.dumps(r.structure_key))
     assert key2 == r.structure_key
+    assert key2.declaration_digest == r.structure_key.declaration_digest
+    assert key2.bound_digest == r.structure_key.bound_digest
 
 
-def test_warm_start_data_setstate_rejects_garbage():
+def test_warm_start_setstate_rejects_garbage():
     # __setstate__ is a placement-new-style constructor: it only runs on a
     # freshly allocated, not-yet-initialized instance (exactly what
     # cls.__new__(cls) gives pickle -- __new__(cls) bypasses __init__, so
     # the instance stays uninitialized until __setstate__ runs on it).
-    w = solvs.WarmStartData.__new__(solvs.WarmStartData)
+    w = solvs.WarmStart.__new__(solvs.WarmStart)
     with pytest.raises(ValueError):
         w.__setstate__(b"not-a-warm-start-payload")
 
 
-def test_warm_start_data_unpickle_rejects_truncated_payload():
+def test_warm_start_unpickle_rejects_truncated_payload():
     warm = _small_problem().solve(_quiet_ipm()).warm
     good_bytes = warm.__getstate__()
     truncated = good_bytes[: len(good_bytes) // 2]
-    w2 = solvs.WarmStartData.__new__(solvs.WarmStartData)
+    w2 = solvs.WarmStart.__new__(solvs.WarmStart)
     with pytest.raises(ValueError):
         w2.__setstate__(truncated)
 
 
 # ---------------------------------------------------------------------------
-# IPM(max_iters=...) kwargs constructor takes effect.
+# IPM(common.max_iterations=...) options constructor takes effect.
 # ---------------------------------------------------------------------------
 
 
-def test_ipm_max_iters_kwarg_takes_effect():
-    ipm = _quiet_ipm(max_iters=3)
-    assert ipm.max_iters == 3
+def test_ipm_max_iterations_option_takes_effect():
+    ipm = _quiet_ipm({"common.max_iterations": 3})
+    assert ipm.options["common.max_iterations"] == 3
 
     r = _rosenbrock_problem().solve(ipm)
     assert r.stages[0].iterations <= 3
 
 
 def test_ipm_preset_applies_before_overrides():
-    ipm = solvs.IPM(preset="soc_recovery_l1", max_soc=6)
-    assert ipm.max_soc == 6
-    # A field the preset itself sets (and that the override list doesn't
-    # touch) should carry the preset's own value.
-    assert ipm.restoration_mode == solvs.RestorationModes.l1_nested
+    ipm = solvs.IPM(
+        {"advanced.max_second_order_corrections": 6}, preset="soc_recovery_l1"
+    )
+    assert ipm.options["advanced.max_second_order_corrections"] == 6
+    # An option the preset itself sets.
+    assert ipm.options["advanced.acceptance_mode"] == "kClassicMerit"
 
 
 # ---------------------------------------------------------------------------
-# Unknown-kwarg refusal (TypeError, naming the argument).
+# Constructor refusal (KeyError, naming the option; TypeError for bad types).
 # ---------------------------------------------------------------------------
 
 
-def test_ipm_unknown_kwarg_raises_type_error_naming_it():
-    with pytest.raises(TypeError, match="not_a_real_option"):
-        solvs.IPM(not_a_real_option=3)
+def test_ipm_unknown_option_raises_key_error_naming_it():
+    with pytest.raises(KeyError, match="not_a_real_option"):
+        solvs.IPM({"not_a_real_option": 3})
 
 
-def test_sqp_unknown_kwarg_raises_type_error_naming_it():
-    with pytest.raises(TypeError, match="not_a_real_option"):
-        solvs.SqpSolver(not_a_real_option=3)
+def test_sqp_unknown_option_raises_key_error_naming_it():
+    with pytest.raises(KeyError, match="not_a_real_option"):
+        solvs.SqpSolver({"not_a_real_option": 3})
 
 
-def test_sqp_kwargs_constructor_sets_fields():
-    sqp = solvs.SqpSolver(kkt_tol=1e-8, max_iter=42, enable_soc=False)
-    assert sqp.kkt_tol == pytest.approx(1e-8)
-    assert sqp.max_iter == 42
-    assert sqp.enable_soc is False
+def test_sqp_constructor_sets_options():
+    sqp = solvs.SqpSolver(
+        {
+            "common.optimality_tol": 1e-8,
+            "common.max_iterations": 42,
+            "advanced.second_order_correction": False,
+        }
+    )
+    assert sqp.options["common.optimality_tol"] == pytest.approx(1e-8)
+    assert sqp.options["common.max_iterations"] == 42
+    assert sqp.options["advanced.second_order_correction"] is False
 
 
-def test_ipm_bad_kwarg_value_type_raises_type_error_naming_it():
-    with pytest.raises(TypeError, match="max_iters"):
-        solvs.IPM(max_iters="not-an-int")
+def test_ipm_bad_option_value_type_raises_type_error_naming_it():
+    with pytest.raises(TypeError, match="common.max_iterations"):
+        solvs.IPM({"common.max_iterations": "not-an-int"})
 
 
 def test_ipm_bad_preset_value_type_raises_type_error():
@@ -516,13 +501,9 @@ def test_ipm_bad_preset_value_type_raises_type_error():
         solvs.IPM(preset=3)
 
 
-def test_sqp_bad_kwarg_value_type_raises_type_error_naming_it():
-    with pytest.raises(TypeError, match="max_iter"):
-        solvs.SqpSolver(max_iter="not-an-int")
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-v"]))
+def test_sqp_bad_option_value_type_raises_type_error_naming_it():
+    with pytest.raises(TypeError, match="common.max_iterations"):
+        solvs.SqpSolver({"common.max_iterations": "not-an-int"})
 
 
 @pytest.mark.parametrize(
@@ -530,16 +511,20 @@ if __name__ == "__main__":
     [
         lambda: solvs.DeclarationKey(),
         lambda: solvs.WarmExtension("hven.ipm.polish.v1", b"\x00"),
-        lambda: solvs.WarmStartData(),
+        lambda: solvs.WarmStart(),
     ],
-    ids=["DeclarationKey", "WarmExtension", "WarmStartData"],
+    ids=["DeclarationKey", "WarmExtension", "WarmStart"],
 )
 def test_warm_value_types_are_unhashable(make):
-    # Every field is writable and == compares values, so a hash would go stale
-    # once a stored instance is edited; the types opt out of hashing entirely.
+    # Equality compares values, so a hash would go stale when a stored
+    # instance changes; the types opt out of hashing.
     value = make()
     assert value == make()
     with pytest.raises(TypeError):
         hash(value)
     with pytest.raises(TypeError):
         {value}
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

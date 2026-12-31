@@ -75,10 +75,11 @@ TEST_F(ControlModeTest, HighestOrderSplineConverges) {
     auto ode = make_control_modes_brach_ode();
     auto phase = make_brach_phase_with_mode(ode, ControlModes::HighestOrderSpline);
 
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_print_level(3);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSilent;
+    ipm.options().common.threads = 1;
     auto result0 = phase.solve(&ipm, {.presolve = true});
-    EXPECT_LE(result0.flag_, tycho::ConvergenceFlags::ACCEPTABLE);
+    EXPECT_TRUE(tycho::solvers::stage_succeeded(result0.status_));
 
     auto result = phase.return_traj();
     double tf = result.back()[3];
@@ -89,10 +90,11 @@ TEST_F(ControlModeTest, FirstOrderSplineConverges) {
     auto ode = make_control_modes_brach_ode();
     auto phase = make_brach_phase_with_mode(ode, ControlModes::FirstOrderSpline);
 
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_print_level(3);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSilent;
+    ipm.options().common.threads = 1;
     auto result0 = phase.solve(&ipm, {.presolve = true});
-    EXPECT_LE(result0.flag_, tycho::ConvergenceFlags::ACCEPTABLE);
+    EXPECT_TRUE(tycho::solvers::stage_succeeded(result0.status_));
 
     auto result = phase.return_traj();
     double tf = result.back()[3];
@@ -103,10 +105,11 @@ TEST_F(ControlModeTest, NoSplineConverges) {
     auto ode = make_control_modes_brach_ode();
     auto phase = make_brach_phase_with_mode(ode, ControlModes::NoSpline);
 
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_print_level(3);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSilent;
+    ipm.options().common.threads = 1;
     auto result0 = phase.solve(&ipm, {.presolve = true});
-    EXPECT_LE(result0.flag_, tycho::ConvergenceFlags::ACCEPTABLE);
+    EXPECT_TRUE(tycho::solvers::stage_succeeded(result0.status_));
 
     auto result = phase.return_traj();
     double tf = result.back()[3];
@@ -117,10 +120,11 @@ TEST_F(ControlModeTest, BlockConstantConverges) {
     auto ode = make_control_modes_brach_ode();
     auto phase = make_brach_phase_with_mode(ode, ControlModes::BlockConstant);
 
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_print_level(3);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSilent;
+    ipm.options().common.threads = 1;
     auto result0 = phase.solve(&ipm, {.presolve = true});
-    EXPECT_LE(result0.flag_, tycho::ConvergenceFlags::ACCEPTABLE);
+    EXPECT_TRUE(tycho::solvers::stage_succeeded(result0.status_));
 
     auto result = phase.return_traj();
     double tf = result.back()[3];
@@ -132,11 +136,12 @@ TEST_F(ControlModeTest, BlockConstantStaticAPI) {
     // Also verify BlockConstant via the static (non-builder) API
     auto phase = make_brach_phase();
     phase->set_control_mode(ControlModes::BlockConstant);
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_print_level(3);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSilent;
+    ipm.options().common.threads = 1;
 
     auto result0 = phase->solve(&ipm, {.presolve = true});
-    EXPECT_LE(result0.flag_, tycho::ConvergenceFlags::ACCEPTABLE);
+    EXPECT_TRUE(tycho::solvers::stage_succeeded(result0.status_));
 
     auto result = phase->return_traj();
     double tf = result.back()[3];

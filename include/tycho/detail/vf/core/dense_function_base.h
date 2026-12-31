@@ -54,7 +54,7 @@ namespace tycho::vf {
 /// `padded`, the coefficient-wise math operators, etc.), the
 /// `compute_jacobian` / `adjointhessian` family of differentiation entry points,
 /// and the `constraints_jacobian` / objective interfaces that connect a function
-/// to the InteriorPointSolver optimizer.
+/// to the solver.
 ///
 /// The default @ref INPUT_DOMAIN declares that every input is used; composite
 /// derived classes override it to participate in sparsity-aware Jacobian/Hessian
@@ -1345,7 +1345,7 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
     void get_kkt_space(EigenRef<Eigen::VectorXi> KKTrows, EigenRef<Eigen::VectorXi> KKTcols,
                        int &freeloc, int conoffset, bool dojac, bool dohess,
                        tycho::solvers::SolverIndexingData &data) {
-        data.inner_kkt_starts_.resize(data.num_appl());
+        data.inner_kkt_starts.resize(data.num_appl());
 
         // CLAIM SIDE of the cursor contract. One slot is claimed per Hessian
         // element with hessian_elem_is_nonzero(j, i) and per Jacobian element
@@ -1362,12 +1362,12 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
         // touches an eliminated variable is recorded as (-1, -1): it keeps its
         // claim -- the claims stay contiguous and the scatter's cursor walks them
         // in lockstep exactly as before -- but it names no matrix entry, so
-        // NonLinearProgram::analyze_sparsity leaves it out of the pattern and
+        // the assembled problem's analyze_sparsity leaves it out of the pattern and
         // out of the clash bookkeeping, and the scatter never writes it. That is
         // what makes the eliminated variable's row and column simply not exist
         // in the assembled matrix.
         for (int V = 0; V < data.num_appl(); V++) {
-            data.inner_kkt_starts_[V] = freeloc;
+            data.inner_kkt_starts[V] = freeloc;
             for (int i = 0; i < this->input_rows(); i++) {
                 const int col = data.v_scatter_loc(i, V);
                 if (dohess) {
@@ -1395,7 +1395,7 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
     }
 
     ////
-    /// @brief InteriorPointSolver interface: evaluate constraint values and scatter their Jacobian.
+    /// @brief The solver interface: evaluate constraint values and scatter their Jacobian.
     ///
     /// Called during the solve loop. For each application, evaluates `f(x)` and
     /// `J(x)`, writes values into @p FX, and sums the Jacobian into the global
@@ -1427,7 +1427,7 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
                     this->gather_input(X, x, V, data);
 
                     new (&fx) Eigen::Map<Output<double>>(
-                        FX.data() + data.inner_constraint_starts_[V], this->output_rows());
+                        FX.data() + data.inner_constraint_starts[V], this->output_rows());
                     fx.setZero();
                     jx.setZero();
                     this->derived().compute_jacobian(x, fx, jx);
@@ -1472,7 +1472,7 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
                     for (int j = 0; j < vsize; j++) {
                         int V = i * vsize + j;
                         new (&fx) Eigen::Map<Output<double>>(
-                            FX.data() + data.inner_constraint_starts_[V], this->output_rows());
+                            FX.data() + data.inner_constraint_starts[V], this->output_rows());
                         for (int l = 0; l < ORR; l++) {
                             fx[l] = fx_vect[l][j];
                         }
@@ -1498,7 +1498,7 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
             tycho::utils::TempSpec<Jacobian<double>>(this->output_rows(), this->input_rows()));
     }
 
-    /// @brief InteriorPointSolver interface: constraint values, adjoint gradients, and Jacobian scatter.
+    /// @brief The solver interface: constraint values, adjoint gradients, and Jacobian scatter.
     ///
     /// Like @ref constraints_jacobian, but also gathers the multipliers from
     /// @p L and writes the adjoint gradient into @p AGX for each application.
@@ -1527,9 +1527,9 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
                 this->gather_input(X, x, V, data);
                 this->gather_mult(L, l, V, data);
 
-                new (&fx) Eigen::Map<Output<double>>(FX.data() + data.inner_constraint_starts_[V],
+                new (&fx) Eigen::Map<Output<double>>(FX.data() + data.inner_constraint_starts[V],
                                                      this->output_rows());
-                new (&agx) Eigen::Map<Input<double>>(AGX.data() + data.inner_gradient_starts_[V],
+                new (&agx) Eigen::Map<Input<double>>(AGX.data() + data.inner_gradient_starts[V],
                                                      this->input_rows());
 
                 fx.setZero();
@@ -1549,7 +1549,7 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
             tycho::utils::TempSpec<Jacobian<double>>(this->output_rows(), this->input_rows()));
     }
 
-    /// @brief InteriorPointSolver interface: values, Jacobian, adjoint gradient, and Hessian scatter.
+    /// @brief The solver interface: values, Jacobian, adjoint gradient, and Hessian scatter.
     ///
     /// Called during the optimize loop. For each application, evaluates `f(x)`,
     /// `J(x)`, the adjoint gradient, and the adjoint Hessian, then scatters both
@@ -1584,9 +1584,9 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
                     this->gather_mult(L, l, V, data);
 
                     new (&fx) Eigen::Map<Output<double>>(
-                        FX.data() + data.inner_constraint_starts_[V], this->output_rows());
-                    new (&agx) Eigen::Map<Input<double>>(
-                        AGX.data() + data.inner_gradient_starts_[V], this->input_rows());
+                        FX.data() + data.inner_constraint_starts[V], this->output_rows());
+                    new (&agx) Eigen::Map<Input<double>>(AGX.data() + data.inner_gradient_starts[V],
+                                                         this->input_rows());
 
                     fx.setZero();
                     agx.setZero();
@@ -1654,12 +1654,12 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
                     for (int j = 0; j < vsize; j++) {
                         int V = i * vsize + j;
                         new (&fx) Eigen::Map<Output<double>>(
-                            FX.data() + data.inner_constraint_starts_[V], this->output_rows());
+                            FX.data() + data.inner_constraint_starts[V], this->output_rows());
                         for (int l = 0; l < ORR; l++) {
                             fx[l] = fx_vect[l][j];
                         }
                         new (&agx) Eigen::Map<Input<double>>(
-                            AGX.data() + data.inner_gradient_starts_[V], this->input_rows());
+                            AGX.data() + data.inner_gradient_starts[V], this->input_rows());
                         for (int l = 0; l < IRR; l++) {
                             agx[l] = agx_vect[l][j];
                         }
@@ -1691,7 +1691,7 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
     ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
     // ---- Scalar objective interface (OR == 1 only) ----
-    /// @brief InteriorPointSolver interface: accumulate this scalar function's objective value.
+    /// @brief The solver interface: accumulate this scalar function's objective value.
     ///
     /// Only available when `OR == 1`. Sums `ObjScale * f(x)` over all
     /// applications into @p Val.
@@ -1715,7 +1715,7 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
         }
     }
 
-    /// @brief InteriorPointSolver interface: accumulate the objective value and its gradient.
+    /// @brief The solver interface: accumulate the objective value and its gradient.
     ///
     /// Only available when `OR == 1`. Sums `ObjScale * f(x)` into @p Val and
     /// scatters `ObjScale * J(x)^T` into the gradient vector @p GX.
@@ -1737,7 +1737,7 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
 
         for (int V = 0; V < data.num_appl(); V++) {
             this->gather_input(X, x, V, data);
-            new (&gx) Eigen::Map<Input<double>>(GX.data() + data.inner_gradient_starts_[V],
+            new (&gx) Eigen::Map<Input<double>>(GX.data() + data.inner_gradient_starts[V],
                                                 this->input_rows());
             fx.setZero();
             jx.setZero();
@@ -1749,7 +1749,7 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
         }
     }
 
-    /// @brief InteriorPointSolver interface: accumulate objective value, gradient, and Hessian.
+    /// @brief The solver interface: accumulate objective value, gradient, and Hessian.
     ///
     /// Only available when `OR == 1`. Sums `ObjScale * f(x)` into @p Val,
     /// scatters the gradient into @p GX, and scatters the (objective-scaled)
@@ -1783,7 +1783,7 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
 
         for (int V = 0; V < data.num_appl(); V++) {
             this->gather_input(X, x, V, data);
-            new (&gx) Eigen::Map<Input<double>>(GX.data() + data.inner_gradient_starts_[V],
+            new (&gx) Eigen::Map<Input<double>>(GX.data() + data.inner_gradient_starts[V],
                                                 this->input_rows());
 
             fx.setZero();
@@ -1826,7 +1826,7 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
                        const tycho::solvers::SolverIndexingData &data) const
         requires(OR == 1)
     {
-        int freeloc = data.inner_kkt_starts_[Apl];
+        int freeloc = data.inner_kkt_starts[Apl];
         double *mpt = KKTmat.valuePtr();
         const int *lpt = KKTLocs.data();
         int ActiveVar;
@@ -1860,7 +1860,7 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
         // cursor contract the step arm mirrors, in kkt_fill_all. Without
         // bound-fixed variables the loop below is the original one and costs one
         // predicated branch per application.
-        if (!data.v_out_reduced_) {
+        if (!data.v_out_reduced) {
             for (int i = 0; i < IRR; i++) {
                 ActiveVar = data.v_loc(i, Apl);
                 int held = -1;
@@ -2003,7 +2003,7 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
                       EigenRef<Eigen::VectorXi> KKTLocs, EigenRef<Eigen::VectorXi> VarClashes,
                       std::vector<std::mutex> &ClashLocks,
                       const tycho::solvers::SolverIndexingData &data) const {
-        int freeloc = data.inner_kkt_starts_[Apl];
+        int freeloc = data.inner_kkt_starts[Apl];
         double *mpt = KKTmat.valuePtr();
         const int *lpt = KKTLocs.data();
         int ActiveVar;
@@ -2011,22 +2011,21 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
         const int ORR = (Base::ORC > 0) ? Base::ORC : this->output_rows();
 
         // Canonical-column lock protocol (load-bearing; see kkt_canonical_lock_col in
-        // indexing_data.h and NonLinearProgram::get_mat_space). A Hessian element couples the
-        // two *global* variables (v_loc(j), v_loc(i)); the sparsity routine stores the
-        // physical KKT slot it writes under the SMALLER of the two endpoints, min(row, col)
-        // (analyze_sparsity keeps the lower triangle: col <= row, value offset
-        // outerIndexPtr()[col]). Locking the outer variable v_loc(i) alone -- as this scatter
-        // historically did -- is unsafe: when v_loc(j) < v_loc(i) the symmetric partner in
-        // another partition iterates the pair in the opposite local order and would lock the
-        // *other* endpoint, so the two claimants of one physical double take different mutexes
-        // and their non-atomic += race. The fix: every element locks its slot's canonical
-        // column via the ONE shared keying function tycho::solvers::kkt_canonical_lock_col,
+        // hven/model/solver_indexing_data.h and the assembled problem's get_mat_space). A
+        // Hessian element couples the two *global* variables (v_loc(j), v_loc(i)); the
+        // assembled matrix stores one triangle, and the slot of the pair lies in the row of the
+        // SMALLER endpoint, min(row, col). Locking the outer variable v_loc(i) alone would be
+        // unsafe: when v_loc(j) < v_loc(i) the symmetric partner in another partition iterates
+        // the pair in the opposite local order and would lock the *other* endpoint, so the two
+        // claimants of one physical double take different mutexes and their non-atomic += race.
+        // So every element locks its slot's canonical index via the ONE shared keying function
+        // tycho::solvers::kkt_canonical_lock_col,
         // used identically by kkt_fill_hess (the objective Hessian scatter, which runs
         // concurrently with this one in eval_kkt) and by get_mat_space's clash detection --
         // so all claimants of a slot agree on the mutex BY CONSTRUCTION; there is no per-site
         // convention that can drift. For the Jacobian block the row is a constraint row,
         // which sorts above every variable column, so its canonical column is always
-        // ActiveVar == v_loc(i) -- unchanged from before.
+        // ActiveVar == v_loc(i).
         //
         // Writes within one partition need no mutual exclusion (each partition's scatter runs
         // serially on one thread; single-partition problems take no locks at all -- `Lock` is
@@ -2053,7 +2052,7 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
             }
         };
 
-        const bool uniquecon = data.unique_constraints_;
+        const bool uniquecon = data.unique_constraints;
 
         // Hand the single held lock from column `cur` to column `want`, coalescing runs of
         // writes that share a canonical column. Returns the now-held column. `cur == -1`
@@ -2075,7 +2074,7 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
         // only cost of the feature existing is this one predicated branch per
         // application. The reduced variant is a separate loop nest further down,
         // so nothing on the common path pays a per-element test.
-        if (!data.v_out_reduced_) {
+        if (!data.v_out_reduced) {
             for (int i = 0; i < IRR; i++) {
                 ActiveVar = data.v_loc(i, Apl);
                 int held = -1;
@@ -2198,7 +2197,7 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
                       Eigen::Ref<Eigen::VectorXi> KKTLocs, Eigen::Ref<Eigen::VectorXi> VarClashes,
                       std::vector<std::mutex> &ClashLocks,
                       const tycho::solvers::SolverIndexingData &data) const {
-        int freeloc = data.inner_kkt_starts_[Apl];
+        int freeloc = data.inner_kkt_starts[Apl];
         double *mpt = KKTmat.valuePtr();
         const int *lpt = KKTLocs.data();
         int ActiveVar;
@@ -2211,7 +2210,7 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
         // test per column, not per element). Both step loops spell the
         // claim-side predicate get_kkt_space claimed by; see the cursor contract
         // in kkt_fill_all's reduced arm.
-        if (data.v_out_reduced_) {
+        if (data.v_out_reduced) {
             for (int i = 0; i < this->input_rows(); i++) {
                 const int active_out = data.v_out_loc(i, Apl);
                 for (int j = i; j < this->input_rows(); j++) {
@@ -2225,8 +2224,7 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
                     }
                     continue;
                 }
-                const bool lock_column =
-                    !data.unique_constraints_ && (VarClashes[active_out] != -1);
+                const bool lock_column = !data.unique_constraints && (VarClashes[active_out] != -1);
                 if (lock_column)
                     ClashLocks[VarClashes[active_out]].lock();
                 for (int j = 0; j < this->output_rows(); j++) {
@@ -2238,7 +2236,7 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
             return;
         }
 
-        if (data.unique_constraints_) {
+        if (data.unique_constraints) {
             for (int i = 0; i < this->input_rows(); i++) {
                 ActiveVar = data.v_loc(i, Apl);
                 for (int j = i; j < this->input_rows(); j++) {

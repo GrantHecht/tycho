@@ -273,17 +273,15 @@ int main() {
     // mass is discontinuous at staging events.
     ocp.add_forward_link_equal_con(phase1, phase4, {"R", "V", "t", "u"});
 
-    InteriorPointSolver ipm;
-    ipm.set_opt_ls_mode("L1");
-    ipm.set_soe_ls_mode("L1");
-    ipm.set_max_ls_iters(2);
-    ipm.set_print_level(1);
+    IpmSolver ipm;
+    ipm.options().advanced.solve_line_search_mode = hven::IpmLineSearchMode::kL1;
+    ipm.options().common.verbosity = hven::Verbosity::kSummary;
 
     std::cout << "Solving Delta III launch vehicle problem ...\n" << std::flush;
 
-    const auto status = ocp.solve(ipm, {.presolve = true}).flag_;
+    const auto status = ocp.solve(ipm, {.presolve = true}).status_;
 
-    if (status > tycho::ConvergenceFlags::ACCEPTABLE) {
+    if (!tycho::solvers::stage_succeeded(status)) {
         std::cerr << "Delta3Launch (builder): FAILED (status " << static_cast<int>(status) << ")\n";
         return 1;
     }

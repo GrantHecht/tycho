@@ -106,7 +106,7 @@ if(NOT EXISTS "${_tycho_include_dir}/fmt/format.h")
         "${_tycho_include_dir}/fmt/. "
         "The tycho installation may be incomplete.")
 endif()
-if(NOT EXISTS "${_tycho_include_dir}/hven/model/nlp_solver.h")
+if(NOT EXISTS "${_tycho_include_dir}/hven/model/nlp.h")
     message(FATAL_ERROR
         "tycho: hven headers not found at "
         "${_tycho_include_dir}/hven/. "

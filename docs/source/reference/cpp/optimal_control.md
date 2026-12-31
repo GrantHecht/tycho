@@ -19,8 +19,8 @@ direct collocation (the LGL and Trapezoidal schemes), but central shooting
 ## Core ODE types
 
 The dynamics interface a phase is built from.
-{cpp:struct}`tycho::oc::ODEArguments` is the symbolic argument vector (time,
-state, control, parameters) a dynamics VectorFunction is written against;
+{cpp:struct}`tycho::oc::ODEArguments` is the symbolic argument vector (state,
+time, control, parameters) a dynamics VectorFunction is written against;
 {cpp:struct}`tycho::oc::ODEBase` and {cpp:struct}`tycho::oc::StaticODE` are the
 runtime- and compile-time-sized ODE wrappers.
 

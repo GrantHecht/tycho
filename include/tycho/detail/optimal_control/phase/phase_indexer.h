@@ -14,11 +14,11 @@
 
 #pragma once
 
+#include "tycho/detail/hven_namespaces.h"
 #include "tycho/detail/optimal_control/core/ode_sizes.h"
 #include "tycho/detail/optimal_control/core/optimal_control_flags.h"
-#include "tycho/detail/hven_namespaces.h"
+#include "tycho/detail/solvers_vf/transcribed_problem.h"
 #include "tycho/detail/solvers_vf/transcription_declaration.h"
-#include <hven/model/non_linear_program.h>
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -36,36 +36,34 @@
 #include <Eigen/Geometry>
 #include <Eigen/Sparse>
 
-#include <hven/detail/interior/typedefs/eigen_types.h>
-#include <hven/detail/interior/utils/flat_map.h>
-#include <hven/detail/interior/utils/function_return_type.h>
-#include <hven/detail/interior/utils/get_core_count.h>
-#include <hven/detail/interior/utils/math_functions.h>
-#include <hven/detail/interior/utils/sizing_helpers.h>
-#include <hven/detail/interior/utils/std_extensions.h>
-#include <hven/detail/interior/utils/thread_pool.h>
-#include <hven/detail/interior/utils/type_name.h>
-#include <hven/detail/interior/utils/type_storage.h>
+#include "tycho/detail/typedefs/eigen_types.h"
+#include "tycho/detail/utils/flat_map.h"
+#include "tycho/detail/utils/function_return_type.h"
+#include "tycho/detail/utils/get_core_count.h"
+#include "tycho/detail/utils/math_functions.h"
+#include "tycho/detail/utils/sizing_helpers.h"
+#include "tycho/detail/utils/std_extensions.h"
+#include "tycho/detail/utils/thread_pool.h"
+#include "tycho/detail/utils/type_name.h"
+#include "tycho/detail/utils/type_storage.h"
 
 namespace tycho::oc {
 
 // Solvers types
 using tycho::solvers::ConstraintInterface;
-using tycho::solvers::NonLinearProgram;
 using tycho::solvers::ObjectiveInterface;
+using tycho::solvers::ThreadingFlags;
+using tycho::solvers::TranscribedProblem;
 using tycho::solvers::TranscriptionDeclaration;
-
-// VF types
-using vf::ThreadingFlags;
 
 /// @internal
 /// @brief Maps a phase's discretized variables and constraints into NLP indices.
 ///
 /// Owns the bookkeeping that translates a phase's mesh layout (nodal and defect
 /// states, controls, ODE/static parameters) into absolute decision-variable and
-/// constraint locations within the shared @c tycho::solvers::NonLinearProgram,
-/// and registers each constraint/objective function with the NLP. This is
-/// internal transcription plumbing, not user-facing.
+/// constraint locations within the shared transcribed problem, and registers
+/// each constraint/objective function with the declaration. This is internal
+/// transcription plumbing, not user-facing.
 /// @endinternal
 struct PhaseIndexer : ODESize<-1, -1, -1> {
     using VectorXi = Eigen::VectorXi; ///< @brief Convenience alias for an integer vector.
@@ -76,7 +74,8 @@ struct PhaseIndexer : ODESize<-1, -1, -1> {
     /// @return The static-parameter count.
     int static_p_vars() const { return this->static_p_vars_; }
 
-    std::shared_ptr<NonLinearProgram> nlp_; ///< The NLP the declaration is laid on.
+    std::shared_ptr<TranscribedProblem>
+        problem_; ///< The problem this phase was laid out in, null until a transcription finishes.
 
     /// The declaration this phase declares its pieces into. Set for the length
     /// of one transcription and null outside it: the declaration is a value the
@@ -185,16 +184,13 @@ struct PhaseIndexer : ODESize<-1, -1, -1> {
     }
     /// @brief Bind to a declaration and offset all variable/constraint locations
     ///        to this phase's base.
-    /// @param np    The NLP the declaration will be laid on, which the indexer
-    ///              reads its constraint rows back out of after the layout runs.
     /// @param decl  The declaration this phase declares its pieces into.
-    /// @param n     Decision-variable offset of this phase within the NLP.
+    /// @param n     Decision-variable offset of this phase within the problem.
     /// @param ep    Equality-constraint-row offset of this phase.
     /// @param ip    Inequality-constraint-row offset of this phase.
-    void begin_indexing(std::shared_ptr<NonLinearProgram> np, TranscriptionDeclaration &decl, int n,
-                        int ep, int ip) {
+    void begin_indexing(TranscriptionDeclaration &decl, int n, int ep, int ip) {
         assert(!this->indexed_ && "begin_indexing called twice without set_dimensions");
-        this->nlp_ = np;
+        this->problem_ = nullptr;
         this->declaration_ = &decl;
 
         this->num_phase_eq_cons_ = 0;
@@ -228,7 +224,7 @@ struct PhaseIndexer : ODESize<-1, -1, -1> {
     /// Called once the declaration has been laid out. The declaration is a
     /// value the transcription owns for the length of one call, so the indexer
     /// stops naming it as soon as that call is over; the constraint rows the
-    /// indexer reads back afterwards come from the laid-out NLP instead.
+    /// indexer reads back afterwards come from the laid-out problem instead.
     void end_indexing() { this->declaration_ = nullptr; }
 
     /// @internal

@@ -64,6 +64,9 @@ struct InterpFunction : VectorFunction<InterpFunction<OR>, 1, OR, DenseDerivativ
     ///     TempSize == OR + 1 (e.g. a control-bearing table paired with a fixed-OR
     ///     InterpFunction sized only for its state + time columns).
     InterpFunction(std::shared_ptr<LGLInterpTable> tab, Eigen::VectorXi v) {
+        if (!tab) {
+            throw std::invalid_argument("InterpFunction: table pointer is null");
+        }
         this->table = tab;
         this->vars = v;
 
@@ -87,6 +90,9 @@ struct InterpFunction : VectorFunction<InterpFunction<OR>, 1, OR, DenseDerivativ
     /// @param tab  The trajectory table to interpolate.
     /// @throws std::invalid_argument if the table's state size != @p OR or it has controls.
     InterpFunction(std::shared_ptr<LGLInterpTable> tab) {
+        if (!tab) {
+            throw std::invalid_argument("InterpFunction: table pointer is null");
+        }
         this->table = tab;
         if (this->table->x_vars_ != OR || this->table->u_vars_ > 0) {
             throw std::invalid_argument("Interpolation table has incorrect dimensions");
@@ -107,6 +113,7 @@ struct InterpFunction : VectorFunction<InterpFunction<OR>, 1, OR, DenseDerivativ
     /// @endinternal
     template <class InType, class OutType>
     inline void compute_impl(CVecRef<InType> x, CVecRef<OutType> fx_) const {
+        this->table->check_not_empty();
         typedef typename InType::Scalar Scalar;
         VecRef<OutType> fx = fx_.const_cast_derived();
 
@@ -138,6 +145,7 @@ struct InterpFunction : VectorFunction<InterpFunction<OR>, 1, OR, DenseDerivativ
     template <class InType, class OutType, class JacType>
     inline void compute_jacobian_impl(CVecRef<InType> x, CVecRef<OutType> fx_,
                                       CMatRef<JacType> jx_) const {
+        this->table->check_not_empty();
         typedef typename InType::Scalar Scalar;
         VecRef<OutType> fx = fx_.const_cast_derived();
         MatRef<JacType> jx = jx_.const_cast_derived();
@@ -181,6 +189,7 @@ struct InterpFunction : VectorFunction<InterpFunction<OR>, 1, OR, DenseDerivativ
         Eigen::MatrixBase<JacType> const &jx_, Eigen::MatrixBase<AdjGradType> const &adjgrad_,
         Eigen::MatrixBase<AdjHessType> const &adjhess_,
         const Eigen::MatrixBase<AdjVarType> &adjvars) const {
+        this->table->check_not_empty();
         typedef typename InType::Scalar Scalar;
 
         VecRef<OutType> fx = fx_.const_cast_derived();

@@ -14,7 +14,7 @@
 
 #include "tycho/detail/solvers_vf/optimization_problem.h"
 
-#include "tycho/detail/solvers_vf/transcribed_aggregate.h"
+#include "tycho/detail/solvers_vf/transcribed_problem.h"
 #include "tycho/detail/solvers_vf/transcription_declaration.h"
 
 using tycho::solvers::ConstraintFunction;
@@ -29,9 +29,9 @@ namespace {
 tycho::solvers::ThreadingFlags transcription_thread_mode(bool thread_safe, int applications) {
     using tycho::solvers::ThreadingFlags;
     if (!thread_safe) {
-        return ThreadingFlags::MainThread;
+        return ThreadingFlags::kMainThread;
     }
-    return applications > 1 ? ThreadingFlags::ByApplication : ThreadingFlags::RoundRobin;
+    return applications > 1 ? ThreadingFlags::kByApplication : ThreadingFlags::kRoundRobin;
 }
 
 } // namespace
@@ -39,11 +39,8 @@ tycho::solvers::ThreadingFlags transcription_thread_mode(bool thread_safe, int a
 void tycho::solvers::OptimizationProblem::transcribe() {
     // Built into locals and committed together at the end. A transcription that
     // refuses part-way -- a bad index, a bound history that intersects to
-    // nothing -- then leaves the problem on the program it already had, with its
-    // published provider still describing that same program, rather than on a
-    // half-laid new one.
-    auto nlp = std::make_shared<NonLinearProgram>(this->num_partitions_);
-
+    // nothing -- then leaves the problem on the problem it already had, rather
+    // than on a half-laid new one.
     int numVars = this->active_variables_.size();
 
     if (numVars == 0) {
@@ -121,14 +118,11 @@ void tycho::solvers::OptimizationProblem::transcribe() {
     }
 
     for (const auto &bound : this->user_var_bounds_) {
-        declaration.set_variable_bound(bound.index_, bound.lower_, bound.upper_);
+        declaration.set_variable_bound(bound.index, bound.lower, bound.upper);
     }
 
-    declaration.lay(*nlp, numVars, numEqCons, numIqCons);
-    auto provider = std::make_shared<TranscribedAggregate>(nlp);
-
-    this->nlp_ = std::move(nlp);
-    this->provider_ = std::move(provider);
+    auto problem = declaration.lay(numVars, numEqCons, numIqCons);
+    this->problem_ = std::move(problem);
 
     //////DO NOT GET RID OF THIS!!!!!!//
     this->do_transcription_ = false;

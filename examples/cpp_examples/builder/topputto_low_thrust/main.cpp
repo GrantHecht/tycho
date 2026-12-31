@@ -66,23 +66,22 @@ int main() {
     back_val << RF, 0.0, VF;
     phase.add_boundary_value(PhaseRegionFlags::Back, {"r", "vr", "vtheta"}, back_val);
 
-    tycho::solvers::InteriorPointSolver ipm;
-    ipm.set_print_level(1);
-    ipm.set_max_acc_iters(500);
-    ipm.set_max_iters(1000);
-    ipm.set_bound_fraction(0.995);
-    ipm.set_delta_h(1.0e-5);
+    tycho::solvers::IpmSolver ipm;
+    ipm.options().common.verbosity = hven::Verbosity::kSummary;
+    ipm.options().termination.acceptable_iterations = 500;
+    ipm.options().common.max_iterations = 1000;
+    ipm.options().fraction_to_boundary = 0.995;
 
     std::cout << "=== Time-optimal transfer ===\n";
     phase.add_delta_time_objective(1.0 / 100.0);
     {
         // Feasible presolve, then an Optimal-mode solve; if that doesn't
         // fully converge, fall back to a further Feasible-mode solve.
-        auto flag = phase.solve(ipm, {.presolve = true}).flag_;
-        if (flag != tycho::ConvergenceFlags::CONVERGED) {
-            flag = phase.solve(ipm, {.mode = tycho::solvers::Mode::Feasible}).flag_;
+        auto flag = phase.solve(ipm, {.presolve = true}).status_;
+        if (flag != hven::SolveStatus::kOptimal) {
+            flag = phase.solve(ipm, {.mode = tycho::solvers::Mode::Feasible}).status_;
         }
-        if (flag > tycho::ConvergenceFlags::ACCEPTABLE) {
+        if (!tycho::solvers::stage_succeeded(flag)) {
             std::cerr << "TopputtoLowThrust: time-optimal solve failed (status "
                       << static_cast<int>(flag) << ")\n";
             return EXIT_FAILURE;
@@ -109,11 +108,11 @@ int main() {
     {
         // Optimal-mode solve; if it doesn't fully converge, fall back to a
         // Feasible-mode solve.
-        auto flag = phase.solve(ipm).flag_;
-        if (flag != tycho::ConvergenceFlags::CONVERGED) {
-            flag = phase.solve(ipm, {.mode = tycho::solvers::Mode::Feasible}).flag_;
+        auto flag = phase.solve(ipm).status_;
+        if (flag != hven::SolveStatus::kOptimal) {
+            flag = phase.solve(ipm, {.mode = tycho::solvers::Mode::Feasible}).status_;
         }
-        if (flag > tycho::ConvergenceFlags::ACCEPTABLE) {
+        if (!tycho::solvers::stage_succeeded(flag)) {
             std::cerr << "TopputtoLowThrust: fuel-optimal initial solve failed (status "
                       << static_cast<int>(flag) << ")\n";
             return EXIT_FAILURE;
@@ -121,11 +120,11 @@ int main() {
     }
     phase.refine_traj_manual(800);
     {
-        auto flag = phase.solve(ipm).flag_;
-        if (flag != tycho::ConvergenceFlags::CONVERGED) {
-            flag = phase.solve(ipm, {.mode = tycho::solvers::Mode::Feasible}).flag_;
+        auto flag = phase.solve(ipm).status_;
+        if (flag != hven::SolveStatus::kOptimal) {
+            flag = phase.solve(ipm, {.mode = tycho::solvers::Mode::Feasible}).status_;
         }
-        if (flag > tycho::ConvergenceFlags::ACCEPTABLE) {
+        if (!tycho::solvers::stage_succeeded(flag)) {
             std::cerr << "TopputtoLowThrust: fuel-optimal refined solve failed (status "
                       << static_cast<int>(flag) << ")\n";
             return EXIT_FAILURE;

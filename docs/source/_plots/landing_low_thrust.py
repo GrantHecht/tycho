@@ -49,12 +49,12 @@ phase.add_boundary_value("Front", range(0, 7), X0)
 phase.add_lu_norm_bound("Path", [7, 8, 9], 0.001, 1, 1.0)
 phase.add_boundary_value("Back", range(0, 6), Xf)
 phase.add_delta_time_objective(1.0)
-ipm = typy.solvers.IPM(print_level=3)
+ipm = typy.solvers.IPM({"common.verbosity": "kSilent"})
 result = phase.solve(ipm)
-# InteriorPointSolver does not raise on a failed solve; fail the doc build loudly rather than
-# silently rendering a non-optimal trajectory on the landing page.
-assert result.flag == typy.solvers.ConvergenceFlags.CONVERGED, (
-    f"landing-page low-thrust solve did not converge: {result.flag}"
+# The interior-point solver does not raise on a failed solve; fail the doc build loudly rather
+# than silently rendering a non-optimal trajectory on the landing page.
+assert result.status == typy.solvers.SolveStatus.kOptimal, (
+    f"landing-page low-thrust solve did not converge: {result.status}"
 )
 
 T = np.array(phase.return_traj()).T

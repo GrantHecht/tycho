@@ -8,26 +8,17 @@
 //
 // Modifications in Tycho (Copyright 2026-present Grant R. Hecht,
 //   Apache 2.0 — see LICENSE.txt):
-//   - Binding code extracted from ASSET source and reorganized (PR 2 — binding decoupling)
-//   - Migrated pybind11 -> nanobind (PR 3)
-//   - Migrated to tycho:: sub-namespaces (PR #35)
+//   - Namespace renamed: asset -> tycho::utils
 // =============================================================================
 
 #pragma once
-#ifdef TYCHO_PYTHON_BINDINGS
 
-#include "function_registry.h"
-#include "tycho/detail/hven_namespaces.h"
-#include <hven/drivers/interior_point_solver.h>
+namespace tycho::utils {
 
-namespace tycho {
+/// @brief Turn on ANSI escape sequence processing for the standard output console.
+///
+/// Only the Windows console needs this; the function does nothing elsewhere. A
+/// failure to query or set the console mode is printed and otherwise ignored.
+void enable_color_console();
 
-using namespace tycho::solvers;
-
-template <> struct TychoBind<InteriorPointSolver> {
-    static void build(nb::module_ &m);
-};
-
-} // namespace tycho
-
-#endif // TYCHO_PYTHON_BINDINGS
+} // namespace tycho::utils

@@ -36,7 +36,7 @@ TEST_F(OptimalControlTest, ShootingHessianSparsityHookDispatch) {
 namespace {
 
 // Sparse vs dense KKT have different explicit-zero structure, so Pardiso
-// ordering/pivoting differs; cross-solve agreement is bounded by InteriorPointSolver's
+// ordering/pivoting differs; cross-solve agreement is bounded by IpmSolver's
 // convergence tolerance, not machine epsilon.
 constexpr double kCrossSolveTol = 1e-5;
 
@@ -47,9 +47,11 @@ TEST_F(OptimalControlTest, ShootingSparsityMatchesDenseSolve) {
         // Fresh phase per solve: transcription only runs once per phase.
         auto phase = make_brach_phase(100, 32, TranscriptionModes::CentralShooting);
         phase->enable_hessian_sparsity_ = sparsity;
-        tycho::solvers::InteriorPointSolver ipm;
-        auto status = phase->solve(&ipm, {.presolve = true}).flag_;
-        EXPECT_LE(status, tycho::ConvergenceFlags::ACCEPTABLE);
+        tycho::solvers::IpmSolver ipm;
+        ipm.options().common.verbosity = hven::Verbosity::kSilent;
+        ipm.options().common.threads = 1;
+        auto status = phase->solve(&ipm, {.presolve = true}).status_;
+        EXPECT_TRUE(tycho::solvers::stage_succeeded(status));
         return phase->return_traj().back()[3]; // tf
     };
 

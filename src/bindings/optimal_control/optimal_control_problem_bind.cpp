@@ -15,6 +15,9 @@
 
 #include "ode_phase_bind.h"
 
+#include <string>
+#include <variant>
+
 using namespace tycho;
 using namespace tycho::vf;
 using namespace tycho::oc;
@@ -43,9 +46,9 @@ configured independently; the problem adds the cross-phase relationships and
 solves all phases together.
 
 Phases are referenced by an integer index (assigned in :meth:`add_phase`
-order), by the phase object itself, or by a registered name. Solve the whole
-problem with :meth:`solve`, inherited from the shared optimization-problem
-base; the solver is not owned by the problem, it is passed to that call.
+order) or by the phase object itself. Solve the whole problem with
+:meth:`solve`, inherited from the shared optimization-problem base; the solver
+is not owned by the problem, it is passed to that call.
 
 Examples
 --------
@@ -246,6 +249,8 @@ Returns
 -------
 list of numpy.ndarray
     Per-application residual vectors (one entry per application of the constraint).
+    Available after any solve whose engine measured constraint values, including
+    an infeasible one.
 )doc");
     obj.def("return_link_equal_con_lmults",
             &OptimalControlProblemBase::return_link_equal_con_lmults,
@@ -259,7 +264,8 @@ index : int
 Returns
 -------
 list of numpy.ndarray
-    Per-application Lagrange multiplier vectors.
+    Per-application Lagrange multiplier vectors. With automatic scaling these
+    multipliers are in scaled units.
 )doc");
 
     obj.def("return_link_inequal_con_vals",
@@ -274,7 +280,8 @@ index : int
 Returns
 -------
 list of numpy.ndarray
-    Per-application residual vectors.
+    Per-application residual vectors. Available after any solve whose engine
+    measured constraint values, including an infeasible one.
 )doc");
     obj.def(
         "return_link_inequal_con_lmults",
@@ -289,7 +296,8 @@ index : int
 Returns
 -------
 list of numpy.ndarray
-    Per-application Lagrange multiplier vectors.
+    Per-application Lagrange multiplier vectors. With automatic scaling these
+    multipliers are in scaled units.
 )doc");
 
     obj.def("return_link_equal_con_scales",
@@ -337,10 +345,33 @@ numpy.ndarray
 
     ///////////////////////
 
-    obj.def_rw("auto_scaling", &OptimalControlProblemBase::auto_scaling_,
-               R"doc(Enable automatic output scaling for link functions and phases.)doc");
-    obj.def_rw("sync_objective_scales", &OptimalControlProblemBase::sync_objective_scales_,
-               R"doc(Keep link-objective scales in sync when automatic scaling is updated.)doc");
+    obj.def_prop_rw(
+        "auto_scaling", [](const OptimalControlProblemBase &self) { return self.auto_scaling_; },
+        [](OptimalControlProblemBase &self, bool value) { self.set_auto_scaling(value, false); },
+        R"doc(Enable automatic output scaling for link functions (bool, default ``False``).
+
+Setting this attribute sets the problem's own flag only and leaves the phases'
+flags unchanged; it resets the cached transcription and discards stored
+constraint values and multipliers. Use :meth:`set_auto_scaling` with its
+``auto_scaling`` and ``apply_to_phases`` arguments to set the problem and its
+phases together.
+)doc");
+    obj.def_prop_rw(
+        "sync_objective_scales",
+        [](const OptimalControlProblemBase &self) { return self.sync_objective_scales_; },
+        [](OptimalControlProblemBase &self, bool value) { self.set_sync_objective_scales(value); },
+        R"doc(Use one scale factor for the automatically scaled objectives of all phases and
+links (bool, default ``True``).
+
+When ``True``, all automatically scaled objectives get one common factor, the
+mean of their own factors. If automatic scaling is off for the phase of such an
+objective, or off for the problem in case of a link objective, the common factor
+is 1. When ``False``, each keeps its own factor. The phases' own
+``sync_objective_scales`` have no effect here.
+
+Setting this attribute sets the problem's own flag, resets the cached
+transcription and discards stored constraint values and multipliers.
+)doc");
 
     obj.def_rw("adaptive_mesh", &OptimalControlProblemBase::adaptive_mesh_,
                R"doc(Enable problem-wide adaptive mesh refinement across all phases.)doc");
@@ -361,16 +392,12 @@ problem: when ``True`` the presolve stage runs once, before mesh iteration
 call without ``presolve=``.
 )doc");
 
-    obj.def_rw("mesh_abort_flag", &OptimalControlProblemBase::mesh_abort_flag_,
-               R"doc(Severity threshold at which the adaptive mesh-refinement loop aborts early.
-
-The loop aborts as soon as the solver's convergence flag is at or above this
-severity (the check is ``flag >= mesh_abort_flag``). The flag ordering is
-``CONVERGED < ACCEPTABLE < NOTCONVERGED < DIVERGING < SINGULAR_KKT``. Default
-is ``DIVERGING`` (divergence or a persistently singular KKT system aborts);
-set it to ``NOTCONVERGED`` to also abort when a mesh iteration fails to
-converge.
-)doc");
+    obj.def_rw("mesh_abort_status", &OptimalControlProblemBase::mesh_abort_status_,
+               R"doc(The mesh loop stops when a solve ends with a status at least this severe
+(SolveStatus, default kDiverging). The order is kOptimal, kAcceptable,
+kInterrupted, kIterationLimit, kWorkLimit, kTimeLimit, kStalled, kInfeasible,
+kDiverging, kNumericalError. An interrupted solve or a main stage that ends at its time
+limit always stops the loop.)doc");
 
     obj.def("set_adaptive_mesh", &OptimalControlProblemBase::set_adaptive_mesh,
             nb::arg("adaptive_mesh") = true, nb::arg("apply_to_phases") = true,

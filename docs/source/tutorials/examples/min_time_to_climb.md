@@ -185,10 +185,13 @@ embedded in a VectorFunction, and adaptive mesh refinement
    phase.add_boundary_value("Back", ["h", "v", "fpa"], [htf, vtf, fpatf])
    phase.add_delta_time_objective(1.0)
 
-   ipm = typy.solvers.IPM()
-   ipm.set_print_level(3)
+   ipm = typy.solvers.IPM(
+       {
+           "common.verbosity": "kSilent",
+           "common.threads": 8,
+       }
+   )
    phase.set_num_partitions(8)
-   ipm.qp_threads = 8
 
    # Adaptive mesh refinement, driven by the integrator-based error estimator.
    phase.set_adaptive_mesh(True)
