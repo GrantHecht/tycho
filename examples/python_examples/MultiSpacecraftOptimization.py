@@ -151,7 +151,24 @@ def MultSpaceCraft(Trajs, IStates, SetPointIG, LTacc=0.01, NSegs=75):
         preset="classic",
     )
 
+    # Engine for the second try, with the default search.
+    ipm_default = solvs.IPM(
+        {
+            "common.optimality_tol": 1.0e-9,
+            "termination.complementarity_tol": 1.0e-6,
+            "common.verbosity": "kSummary",
+        }
+    )
+
     Data = []
+    solved = (
+        typy.solvers.SolveStatus.kOptimal,
+        typy.solvers.SolveStatus.kAcceptable,
+    )
+
+    def substitute_initial_states(Ist):
+        for i, phase in enumerate(ocp.phases):
+            phase.sub_variables("Front", range(0, 7), Ist[i][0:7])
 
     ##################################################################
     # Section 3:
@@ -162,11 +179,14 @@ def MultSpaceCraft(Trajs, IStates, SetPointIG, LTacc=0.01, NSegs=75):
     """
 
     for j, Ist in enumerate(IStates):
+        # Keep the last solution, so a failed solve can restart from it.
+        LastTrajs = [phase.return_traj() for phase in ocp.phases]
+        LastLinkParams = ocp.return_link_params()
+
         ## For each set Initial condtions subsitute the fixed intial conditions
         ## to each phase, Because we locked them, they will be fixed at these values
         ## this avoids having to retranscribe to the problem for every optimize
-        for i, phase in enumerate(ocp.phases):
-            phase.sub_variables("Front", range(0, 7), Ist[i][0:7])
+        substitute_initial_states(Ist)
 
         # force a retranscription peridically to keep problem well conditioned
         # This is not strictly necessary
@@ -175,16 +195,24 @@ def MultSpaceCraft(Trajs, IStates, SetPointIG, LTacc=0.01, NSegs=75):
 
         # Solve before optimizing for the intial run
         if j == 0:
-            ocp.solve(ipm, mode="feasible")
+            Flag = ocp.solve(ipm, mode="feasible")
+            if Flag.status not in solved:
+                raise RuntimeError(f"Initial states {j}: {Flag.status}")
         t0 = time.perf_counter()
         Flag = ocp.solve(ipm)
         tf = time.perf_counter()
         print((tf - t0) * 1000.0)
-        if Flag.status not in (
-            typy.solvers.SolveStatus.kOptimal,
-            typy.solvers.SolveStatus.kAcceptable,
-        ):
-            ocp.solve(ipm, presolve=True)
+        # Rounding differs from run to run, so a solve can hit the iteration limit or
+        # end with a numerical error or divergence. Retry from the last solution with
+        # the default search; for j == 0, this starts from the first guess.
+        if Flag.status not in solved:
+            for phase, traj in zip(ocp.phases, LastTrajs):
+                phase.set_traj(traj, NSegs)
+            substitute_initial_states(Ist)
+            ocp.set_link_params(LastLinkParams)
+            Flag = ocp.solve(ipm_default)
+            if Flag.status not in solved:
+                raise RuntimeError(f"Initial states {j}: {Flag.status}")
 
         Data.append(
             [[phase.return_traj() for phase in ocp.phases], ocp.return_link_params()]

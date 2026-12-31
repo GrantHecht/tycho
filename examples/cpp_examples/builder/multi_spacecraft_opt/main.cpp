@@ -81,16 +81,15 @@ static bool run_multi_spacecraft(const std::vector<std::vector<Eigen::VectorXd>>
                                  const Eigen::VectorXd &set_point_ig, double ltacc, int n_segs,
                                  bool deterministic);
 
-// The solve below is run over several evaluation partitions by default, so the
-// order in which threads reduce into the KKT assembly varies between runs and
-// the iterate sequence varies with it. That is the point of the demo and it is
-// harmless here -- except that this problem's last continuation step converges
-// marginally enough for the difference to decide whether it converges at all.
+// The solve below runs over several evaluation partitions by default, so the
+// order of the sums can differ between runs, and the iterate sequence with it.
+// A solve can fail in some runs, and the example then starts again from the
+// last solution.
 //
-// --deterministic pins the solve to one evaluation partition and one QP thread,
-// which makes it reproducible run to run at roughly three times the runtime.
-// The automated test invocation passes it; running the example by hand does
-// not, and gets the threaded demo.
+// --deterministic pins the solve to one evaluation partition and one
+// linear-solver thread, so the arithmetic is the same every run. The automated
+// test invocation passes it; running the example by hand gets the threaded
+// demo.
 int main(int argc, char **argv) {
     constexpr int N = 10;
     constexpr int NSegs = 75;
@@ -206,11 +205,16 @@ static bool run_multi_spacecraft(const std::vector<std::vector<Eigen::VectorXd>>
     tycho::solvers::IpmSolver ipm;
     // With the default search this problem needs far more iterations.
     ipm.options() = hven::ipm_preset("classic");
+
+    // Engine for the second try, with the default search.
+    tycho::solvers::IpmSolver ipm_default;
+
     if (deterministic) {
         // One partition and one QP thread: with nothing reducing across
         // threads, the arithmetic is the same on every run.
         ocp.base().set_num_partitions(1);
         ipm.options().common.threads = 1;
+        ipm_default.options().common.threads = 1;
     }
 
     ipm.options().common.optimality_tol = 1.0e-9;
@@ -218,15 +222,25 @@ static bool run_multi_spacecraft(const std::vector<std::vector<Eigen::VectorXd>>
     ipm.options().fraction_to_boundary = 0.997;
     ipm.options().common.verbosity = hven::Verbosity::kSummary;
 
-    // For each angular spread, substitute new front states, re-transcribe
-    // every 8 iterates to keep the problem well conditioned, then run a
-    // Feasible-mode solve (first iterate only) followed by an Optimal-mode
-    // solve, falling back to a Feasible presolve + Optimal pair if it
-    // fails.
-    hven::SolveStatus flag = hven::SolveStatus::kOptimal;
+    ipm_default.options().common.optimality_tol = 1.0e-9;
+    ipm_default.options().termination.complementarity_tol = 1.0e-6;
+    ipm_default.options().common.verbosity = hven::Verbosity::kSummary;
+
+    // For each angular spread, keep the current solution, substitute new
+    // front states, re-transcribe every 8 iterates to keep the problem well
+    // conditioned, then solve. If the solve fails, restore the solution,
+    // substitute the front states and link parameters again, and retry with
+    // the default search.
     Eigen::VectorXi front_idx = Eigen::VectorXi::LinSpaced(7, 0, 6);
     for (size_t j = 0; j < all_istates.size(); ++j) {
         const auto &istates = all_istates[j];
+
+        std::vector<std::vector<Eigen::VectorXd>> last_trajs;
+        last_trajs.reserve(N);
+        for (int i = 0; i < N; ++i)
+            last_trajs.push_back(phases[i].return_traj());
+        auto last_link_params = ocp.base().return_link_params();
+
         for (int i = 0; i < N; ++i) {
             phases[i].sub_variables(PhaseRegionFlags::Front, front_idx, istates[i].head<7>());
         }
@@ -243,9 +257,20 @@ static bool run_multi_spacecraft(const std::vector<std::vector<Eigen::VectorXd>>
             }
         }
 
-        flag = ocp.solve(ipm).status_;
+        auto flag = ocp.solve(ipm).status_;
         if (!tycho::solvers::stage_succeeded(flag)) {
-            flag = ocp.solve(ipm, {.presolve = true}).status_;
+            for (int i = 0; i < N; ++i)
+                phases[i].set_traj(last_trajs[i], n_segs);
+            for (int i = 0; i < N; ++i) {
+                phases[i].sub_variables(PhaseRegionFlags::Front, front_idx, istates[i].head<7>());
+            }
+            ocp.base().set_link_params(last_link_params);
+            flag = ocp.solve(ipm_default).status_;
+            if (!tycho::solvers::stage_succeeded(flag)) {
+                std::cerr << "  MultiSpacecraftOpt: initial states " << j << " FAILED with status "
+                          << hven::to_string(flag) << "\n";
+                return false;
+            }
         }
 
         auto link_params = ocp.base().return_link_params();
@@ -254,10 +279,5 @@ static bool run_multi_spacecraft(const std::vector<std::vector<Eigen::VectorXd>>
                   << rendezvous_time << " periods\n";
     }
 
-    if (!tycho::solvers::stage_succeeded(flag)) {
-        std::cerr << "  MultiSpacecraftOpt: final optimize status " << static_cast<int>(flag)
-                  << "\n";
-        return false;
-    }
     return true;
 }

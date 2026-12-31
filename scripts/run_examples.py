@@ -51,7 +51,11 @@ TIMEOUT_OVERRIDES = {
 
 # Examples whose script handles a failed solve itself, and the statuses
 # allowed for each. Allowed statuses are shown behind PASS.
-EXPECTED_FAILED_SOLVES: dict[str, set[str]] = {}
+EXPECTED_FAILED_SOLVES: dict[str, set[str]] = {
+    # Solves again after a solve that did not converge (iteration limit,
+    # numerical error or divergence), and raises if that fails too.
+    "MultiSpacecraftOptimization.py": {"Max iter", "Numerical error", "Diverging"},
+}
 
 # Ordered list of all examples to run, relative to EXAMPLES_DIR.
 # Order matters: tables-only helpers run before the examples that import them.
