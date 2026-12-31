@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <string>
@@ -29,6 +30,7 @@
 #include <hven/warmstart/warm_start.h>
 
 #include "tycho/detail/solvers/solve_types.h"
+#include "tycho/detail/utils/get_core_count.h"
 
 // Deliberately NOT including nlp_backend.h: nlp_backend.h needs
 // EngineRef/StageOutput from THIS header, so the dependency runs
@@ -55,7 +57,8 @@ class IpmSolver {
     /// is not the classic one.
     hven::IpmSolver &engine() { return engine_; }
     static const char *name() { return "IpmSolver"; }
-    /// hven's defaults, except that every iteration is printed.
+    /// hven's defaults, except that the thread count is at most the machine's core
+    /// count and every iteration is printed.
     static hven::IpmOptions default_options();
 
   private:
@@ -65,6 +68,7 @@ class IpmSolver {
 
 inline hven::IpmOptions IpmSolver::default_options() {
     hven::IpmOptions options;
+    options.common.threads = std::min(options.common.threads, utils::get_core_count());
     options.common.verbosity = hven::Verbosity::kIterations;
     return options;
 }

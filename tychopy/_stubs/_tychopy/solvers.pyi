@@ -512,8 +512,8 @@ class IpmSolver:
             enumerator name as a string.
         preset : str | None, optional
             One of "classic", "filter_l1", "soc_recovery_l1", "soc_proximal" and
-            "merit_l1". A preset replaces every option except the verbosity;
-            ``options`` is applied on top of it.
+            "merit_l1". A preset replaces every option except the verbosity
+            and the thread count; ``options`` is applied on top of it.
         """
 
     @property

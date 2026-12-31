@@ -115,7 +115,8 @@ assigned, so a rejected write leaves the options unchanged; `update()` does the
 same for the whole dict at once. Writing while a solve runs on the engine raises
 `ValueError`. Assigning a dict to `ipm.options` is equivalent to `update()`.
 `changed()` compares against hven's defaults, not Tycho's — a fresh engine's
-`common.verbosity` differs because Tycho defaults it to `kIterations`.
+`common.verbosity` differs because Tycho defaults it to `kIterations`, and
+`common.threads` differs on a machine with fewer than 8 physical cores.
 It lists an experimental option whenever it is set, also when it is set to its
 default.
 
@@ -142,7 +143,7 @@ Options people set most (defaults from hven's table; Tycho sets
 | `termination.complementarity_tol` | Barrier complementarity tolerance; `None` uses `common.optimality_tol` (IPM). Finite, > 0, or `None`. | `None` |
 | `common.max_iterations` | Iteration cap: per phase on the IPM, subproblems on SQP. IPM >= 1; SQP >= 0. | `1000` |
 | `common.time_limit_seconds` | Wall-clock limit (`kTimeLimit`) for each stage (presolve, main, polish) and each mesh iteration, not for the whole `solve()` call; a main stage that reaches it ends the mesh loop, and a `polish=` stage after it still runs. `None` is no limit. > 0, or `None`. Not reproducible. | `None` |
-| `common.threads` | Backend factorization threads. SQP `0` leaves the process default; IPM must be >= 1. | IPM `8` (`HVEN_DEFAULT_IPM_THREADS`), SQP `0` |
+| `common.threads` | Backend factorization threads. A count you set is never changed, also above 8; on macOS it has no effect. SQP `0` leaves the process default; IPM must be >= 1. | IPM: number of physical cores, at most `8`; SQP `0` |
 | `common.verbosity` | Console output: `kSilent`, `kWarnings`, `kSummary`, `kIterations`, `kDetail`. | hven `kSilent`; Tycho `kIterations` |
 | `termination.acceptable_iterations` | Consecutive iterates inside the acceptable tolerances before `kAcceptable`. >= 1 (IPM). | `15` |
 | `termination.acceptable_stationarity_tol` | Acceptable-tier stationarity tolerance. Finite, > 0. | `1e-4` |
@@ -161,10 +162,10 @@ options reference at `dep/hven/docs/options-reference.md` in the source tree.
 
 (configuration-presets)=
 Presets are hven's: `classic`, `filter_l1`, `soc_recovery_l1`, `soc_proximal`
-and `merit_l1`. `slv.IPM(preset="filter_l1")` starts from the named preset; its verbosity is
-set to Tycho's engine default (`kIterations`), and the default configuration
-needs no preset. An unrecognized name raises `ValueError` listing the valid
-names.
+and `merit_l1`. `slv.IPM(preset="filter_l1")` starts from the named preset; its
+verbosity and thread count are set to Tycho's engine defaults (`kIterations`
+and the number of physical cores, at most 8), and the default configuration needs
+no preset. An unrecognized name raises `ValueError` listing the valid names.
 
 ## The `solve()` call
 

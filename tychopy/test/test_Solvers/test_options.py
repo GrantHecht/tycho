@@ -3,6 +3,7 @@ metadata, lifetime, isolation, and options taking effect on a re-solve."""
 
 import gc
 
+import _tychopy
 import numpy as np
 import pytest
 
@@ -17,6 +18,8 @@ IPM_PRESETS = ("classic", "filter_l1", "soc_recovery_l1", "soc_proximal", "merit
 def _engine(name, options=None):
     if options is None:
         options = {"common.verbosity": "kSilent"}
+        if name == "IPM":
+            options["common.threads"] = 8
     return getattr(solvs, name)(options)
 
 
@@ -259,10 +262,11 @@ def test_phases_is_refused_and_points_to_the_solve_arguments():
 @pytest.mark.parametrize("engine_name", ENGINES)
 def test_repr_counts_what_changed_returns(engine_name):
     engine = getattr(solvs, engine_name)()
-    assert f"({len(engine.options.changed())} options changed)" in repr(engine)
+    initial = len(engine.options.changed())
+    assert f"({initial} options changed)" in repr(engine)
     engine.options["common.max_iterations"] = 7
-    assert len(engine.options.changed()) == 2
-    assert "(2 options changed)" in repr(engine)
+    assert len(engine.options.changed()) == initial + 1
+    assert f"({initial + 1} options changed)" in repr(engine)
 
 
 @pytest.mark.parametrize("engine_name", ENGINES)
@@ -300,7 +304,10 @@ def test_describe_contains_name_and_default(engine_name):
 @pytest.mark.parametrize("engine_name", ENGINES)
 def test_changed_reports_tycho_verbosity_default(engine_name):
     options = getattr(solvs, engine_name)().options
-    assert options.changed() == {"common.verbosity": "kIterations"}
+    expected = {"common.verbosity": "kIterations"}
+    if engine_name == "IPM" and options["common.threads"] != 8:
+        expected["common.threads"] = options["common.threads"]
+    assert options.changed() == expected
 
 
 @pytest.mark.parametrize("engine_name", ENGINES)
@@ -343,6 +350,23 @@ def test_option_change_takes_effect_on_next_solve():
     ipm.options["common.max_iterations"] = 500
     second = prob.solve(ipm)
     assert second.converged()
+
+
+def test_default_threads_is_at_most_the_core_count():
+    expected = min(8, _tychopy.utils.get_core_count())
+    assert solvs.IPM().options["common.threads"] == expected
+
+
+@pytest.mark.parametrize("preset", IPM_PRESETS)
+def test_preset_keeps_default_threads(preset):
+    default = solvs.IPM().options["common.threads"]
+    assert solvs.IPM(preset=preset).options["common.threads"] == default
+
+
+@pytest.mark.parametrize("preset", (None, *IPM_PRESETS))
+def test_thread_count_in_options_overrides_default(preset):
+    ipm = solvs.IPM({"common.threads": 11}, preset=preset)
+    assert ipm.options["common.threads"] == 11
 
 
 @pytest.mark.parametrize("preset", IPM_PRESETS)

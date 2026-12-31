@@ -49,8 +49,10 @@ void TychoBind<IpmSolver>::build(nb::module_ &m) {
         [](IpmSolver *self, nb::object options, std::optional<std::string> preset) {
             hven::IpmOptions opts = IpmSolver::default_options();
             if (preset.has_value()) {
-                opts = hven::ipm_preset(*preset);
-                opts.common.verbosity = IpmSolver::default_options().common.verbosity;
+                hven::IpmOptions preset_opts = hven::ipm_preset(*preset);
+                preset_opts.common.verbosity = opts.common.verbosity;
+                preset_opts.common.threads = opts.common.threads;
+                opts = std::move(preset_opts);
             }
             if (!options.is_none()) {
                 update_options(opts, options);
@@ -67,8 +69,8 @@ options : dict | None, optional
     enumerator name as a string.
 preset : str | None, optional
     One of "classic", "filter_l1", "soc_recovery_l1", "soc_proximal" and
-    "merit_l1". A preset replaces every option except the verbosity;
-    ``options`` is applied on top of it.
+    "merit_l1". A preset replaces every option except the verbosity
+    and the thread count; ``options`` is applied on top of it.
 )doc");
 
     // The view points into this engine, so keep the engine alive while the view lives.

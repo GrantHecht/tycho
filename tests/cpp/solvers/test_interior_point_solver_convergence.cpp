@@ -3,6 +3,8 @@
 ///////////////////////////////////////////////////////////////////////////////
 
 #include "solver_test_utils.h"
+#include "tycho/detail/utils/get_core_count.h"
+#include <algorithm>
 #include <gtest/gtest.h>
 #include <hven/experimental/options.h>
 #include <sstream>
@@ -43,10 +45,19 @@ TEST_F(SolverTest, SettingsDefaultsRegression) {
 
     hven::IpmOptions expected;
     expected.common.verbosity = hven::Verbosity::kIterations;
+    expected.common.threads = std::min(8, tycho::utils::get_core_count());
     std::ostringstream expected_options;
     hven::dump_options(expected, expected_options);
 
     EXPECT_EQ(tycho_options.str(), expected_options.str());
+}
+
+TEST_F(SolverTest, DefaultThreadsAreAtMostTheCoreCountAndWrittenValueStays) {
+    tycho::solvers::IpmSolver ipm;
+    EXPECT_EQ(ipm.options().common.threads, std::min(8, tycho::utils::get_core_count()));
+
+    ipm.options().common.threads = 11;
+    EXPECT_EQ(ipm.options().common.threads, 11);
 }
 
 TEST_F(SolverTest, DefaultSolveSetsViolationLimitFactorOnItsEngine) {

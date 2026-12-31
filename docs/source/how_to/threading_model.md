@@ -327,15 +327,17 @@ phase.solve(ipm);
 ::::
 
 If you are running Tycho inside a larger parallel job (e.g. a SLURM task that
-already allocates multiple processes), reduce the pool to the cores allocated to
-your process rather than the full machine count to avoid oversubscription. This
-step reads a process environment variable, so it is shown in Python only; in C++
-read it with `std::getenv`:
+already allocates multiple processes), reduce both thread counts, Tycho's pool and
+the engine option `common.threads`, to the cores allocated to your process. The
+defaults follow the cores of the whole machine, and too many threads on a few cores
+make a solve many times slower. This step reads a process environment variable, so
+it is shown in Python only; in C++ read it with `std::getenv`:
 
 ```python
 import os
 allocated = int(os.environ.get("SLURM_CPUS_PER_TASK", utils.get_core_count()))
 utils.set_num_threads(allocated)
+ipm = slv.IPM({"common.threads": min(8, allocated)})
 ```
 
 ## See also
