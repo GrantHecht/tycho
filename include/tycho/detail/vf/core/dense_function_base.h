@@ -1858,18 +1858,21 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
 
         // Reduced variant hoisted out of the loop -- see the argument, and the
         // cursor contract the step arm mirrors, in kkt_fill_all. Without
-        // bound-fixed variables the loop below is the original one and costs one
-        // predicated branch per application.
+        // bound-fixed variables the loop below is the original one apart from the
+        // per-element repeated-variable check, and costs one predicated branch per
+        // application.
         if (!data.v_out_reduced) {
             for (int i = 0; i < IRR; i++) {
                 ActiveVar = data.v_loc(i, Apl);
                 int held = -1;
                 if constexpr (!LinearVF<Derived>) {
                     for (int j = i; j < IRR; j++) {
+                        const int row_var = data.v_loc(j, Apl);
                         const int lockcol =
-                            tycho::solvers::kkt_canonical_lock_col(data.v_loc(j, Apl), ActiveVar);
+                            tycho::solvers::kkt_canonical_lock_col(row_var, ActiveVar);
                         held = Relock(held, lockcol);
-                        this->derived().add_hessian_elem(hx(j, i), j, i, mpt, lpt, freeloc);
+                        const double v = kkt_hessian_value(hx(j, i), j, i, row_var, ActiveVar);
+                        this->derived().add_hessian_elem(v, j, i, mpt, lpt, freeloc);
                     }
                 }
                 if (held != -1)
@@ -1891,7 +1894,8 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
                     }
                     const int lockcol = tycho::solvers::kkt_canonical_lock_col(row_out, active_out);
                     held = Relock(held, lockcol);
-                    this->derived().add_hessian_elem(hx(j, i), j, i, mpt, lpt, freeloc);
+                    const double v = kkt_hessian_value(hx(j, i), j, i, row_out, active_out);
+                    this->derived().add_hessian_elem(v, j, i, mpt, lpt, freeloc);
                 }
             }
             if (held != -1)
@@ -1914,6 +1918,20 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
     /// @endinternal
     inline constexpr bool hessian_elem_is_nonzero(int row, int col) const {
         return !LinearVF<Derived>;
+    }
+    /// @brief Value to scatter for local Hessian entry (@p j, @p i) from its two global variables.
+    /// A local pair j > i whose two inputs read the same global variable contributes both
+    /// H(j, i) and H(i, j) to the single stored diagonal slot, so that value is doubled.
+    /// Every other pair contributes unchanged.
+    ///
+    /// @param v        Local Hessian entry.
+    /// @param j        Local row index.
+    /// @param i        Local column index.
+    /// @param row_var  Global variable read by input @p j.
+    /// @param col_var  Global variable read by input @p i.
+    /// @return Value to add to the global KKT matrix.
+    static inline double kkt_hessian_value(double v, int j, int i, int row_var, int col_var) {
+        return (j != i && row_var == col_var) ? 2.0 * v : v;
     }
     /// @brief Add one Hessian value into the KKT value array (no-op if linear).
     /// @internal
@@ -2070,10 +2088,10 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
         // Fixed-variable elimination: hoisted out of the loops on purpose. A
         // function only carries a solver-space output map when the solver has
         // eliminated bound-fixed variables, so on every problem without them the
-        // loop below is the original one, instruction for instruction, and the
-        // only cost of the feature existing is this one predicated branch per
-        // application. The reduced variant is a separate loop nest further down,
-        // so nothing on the common path pays a per-element test.
+        // loop below is the original one apart from the per-element
+        // repeated-variable check, and the only cost of the feature existing is
+        // this one predicated branch per application. The reduced variant is a
+        // separate loop nest further down.
         if (!data.v_out_reduced) {
             for (int i = 0; i < IRR; i++) {
                 ActiveVar = data.v_loc(i, Apl);
@@ -2082,10 +2100,12 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
                 ///// (min-endpoint) lock column min(v_loc(j), v_loc(i))
                 if constexpr (!LinearVF<Derived>) {
                     for (int j = i; j < IRR; j++) {
+                        const int row_var = data.v_loc(j, Apl);
                         const int lockcol =
-                            tycho::solvers::kkt_canonical_lock_col(data.v_loc(j, Apl), ActiveVar);
+                            tycho::solvers::kkt_canonical_lock_col(row_var, ActiveVar);
                         held = Relock(held, lockcol);
-                        this->derived().add_hessian_elem(hx(j, i), j, i, mpt, lpt, freeloc);
+                        const double v = kkt_hessian_value(hx(j, i), j, i, row_var, ActiveVar);
+                        this->derived().add_hessian_elem(v, j, i, mpt, lpt, freeloc);
                     }
                 }
                 ///// insert jacobian column -- canonical lock column is always ActiveVar
@@ -2148,7 +2168,8 @@ struct DenseFunctionBase : ComputableBase<Derived, IR, OR>, DomainHolder<IR> {
                     }
                     const int lockcol = tycho::solvers::kkt_canonical_lock_col(row_out, active_out);
                     held = Relock(held, lockcol);
-                    this->derived().add_hessian_elem(hx(j, i), j, i, mpt, lpt, freeloc);
+                    const double v = kkt_hessian_value(hx(j, i), j, i, row_out, active_out);
+                    this->derived().add_hessian_elem(v, j, i, mpt, lpt, freeloc);
                 }
             }
             if (active_out < 0) {
