@@ -170,7 +170,8 @@ plus free parameters and free times.
 
 - Solve with the interior-point engine, `IpmSolver`.
 - Select hven's other active-set method, the walk, by setting
-  `experimental.sqp.active_set_kernel` to `False`. On macOS the walk can need very much
+  `experimental.sqp.active_set_kernel` to `False`. The option is experimental: hven
+  can change or remove it in any release. On macOS the walk can need very much
   memory on a large problem, until the system ends the process without a status; leave
   `qp.max_iterations` unset with the walk, or use `IpmSolver`.
 - Set `common.time_limit_seconds`. The solve then ends with the status

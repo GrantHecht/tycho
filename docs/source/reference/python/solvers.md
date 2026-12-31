@@ -57,7 +57,8 @@ Which one to use:
   the previous subproblem's working set; a warm start supplies the initial active set
   when it carries one.
   Setting the option `experimental.sqp.active_set_kernel` to `False` selects
-  hven's other active-set method, called the walk in its docs. On macOS the walk can
+  hven's other active-set method, called the walk in its docs. The option is
+  experimental: hven can change or remove it in any release. On macOS the walk can
   need very much memory on a large problem, until the system ends the process without
   a status; leave `qp.max_iterations` unset with the walk
   (see {ref}`what to do then <the-sqp-engine-runs-for-a-very-long-time>`).
