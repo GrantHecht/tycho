@@ -668,7 +668,8 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
         Notes
         -----
         If ``bin_times`` and ``bin_segments`` are omitted the current mesh spacing is
-        preserved. Invalidates the cached transcription and post-solve data.
+        preserved. Invalidates the cached transcription and post-solve data. If the
+        switch fails, the phase keeps its transcription and control modes.
         """
 
     @overload
@@ -994,7 +995,7 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
             one). Each vector has length ``x_vars + 1`` -- the ``x_vars`` per-state
             error components plus a time entry. Available after any solve whose engine
             measured constraint values, including an infeasible one (raises
-            ``RuntimeError`` otherwise).
+            ``ValueError`` otherwise).
         """
 
     def return_u_spline_con_lmults(self) -> list[numpy.ndarray]:
@@ -2240,14 +2241,15 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
     @property
     def sync_objective_scales(self) -> bool:
         """
-        Synchronize objective scales with auto-scaling (bool, default ``True``).
+        Use one scale factor for all automatically scaled objectives
+        (bool, default ``True``).
 
-        When ``True`` and :attr:`auto_scaling` is enabled, objective scale factors are
-        updated together with the variable/constraint scales. Setting this attribute
-        resets the cached transcription and discards stored constraint values and
-        multipliers. A phase's own ``sync_objective_scales`` has no effect while the
-        phase is solved as part of an optimal control problem, where the problem's flag
-        decides.
+        When ``True`` and :attr:`auto_scaling` is enabled, all automatically scaled
+        objectives get one common factor, the mean of their own factors. When
+        ``False``, each keeps its own factor. Setting this attribute resets the cached
+        transcription and discards stored constraint values and multipliers. A phase's
+        own ``sync_objective_scales`` has no effect while the phase is solved as part of
+        an optimal control problem, where the problem's flag decides.
         """
 
     @sync_objective_scales.setter
@@ -3087,7 +3089,7 @@ class OptimalControlProblem(_tychopy.solvers.OptimizationProblemBase):
 
         Returns
         -------
-            list of numpy.ndarray
+        list of numpy.ndarray
             Per-application residual vectors (one entry per application of the constraint).
             Available after any solve whose engine measured constraint values, including
             an infeasible one.
@@ -3204,8 +3206,14 @@ class OptimalControlProblem(_tychopy.solvers.OptimizationProblemBase):
     @property
     def sync_objective_scales(self) -> bool:
         """
-        Keep link-objective scales in sync when automatic scaling is updated
-        (bool, default ``True``).
+        Use one scale factor for the automatically scaled objectives of all phases and
+        links (bool, default ``True``).
+
+        When ``True``, all automatically scaled objectives get one common factor, the
+        mean of their own factors. If automatic scaling is off for the phase of such an
+        objective, or off for the problem in case of a link objective, the common factor
+        is 1. When ``False``, each keeps its own factor. The phases' own
+        ``sync_objective_scales`` have no effect here.
 
         Setting this attribute sets the problem's own flag, resets the cached
         transcription and discards stored constraint values and multipliers.
@@ -3532,10 +3540,11 @@ class LGLInterpTable:
         Parameters
         ----------
         dnum : int
-            Number of evenly-spaced segments to resample the trajectory onto.
+            Number of evenly-spaced segments to resample the trajectory onto, at
+            least 1.
         xtudat : list of numpy.ndarray
-            Trajectory nodes, each packed as ``[x, t, u, p]``, in strictly
-            increasing time order.
+            At least two trajectory nodes, each packed as ``[x, t, u, p]``, in
+            strictly increasing time order.
         """
 
     def interpolate(self, arg: float, /) -> numpy.ndarray:
@@ -3607,6 +3616,8 @@ class LGLInterpTable:
     def make_periodic(self) -> None:
         """
         Mark the trajectory periodic, snapping the last node onto the first state.
+
+        Loading new data into the table clears the mark.
         """
 
     def interp_range(self, arg0: int, arg1: float, arg2: float, /) -> list[numpy.ndarray]:

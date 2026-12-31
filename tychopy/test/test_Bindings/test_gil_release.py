@@ -42,10 +42,12 @@ def runs_concurrently(fn):
         flag.set()  # only reachable once this thread re-acquires the GIL
 
     t = threading.Thread(target=worker)
+    old = sys.getswitchinterval()
+    # No involuntary GIL switches from here on. Set before the worker starts, so that
+    # it cannot be waiting for the GIL with the old, short interval.
+    sys.setswitchinterval(300.0)
     t.start()
     parked.wait()
-    old = sys.getswitchinterval()
-    sys.setswitchinterval(300.0)  # no involuntary GIL switches from here on
     try:
         go.set()  # wakes worker at the C level; it still needs the GIL
         # If fn holds the GIL throughout, worker can never run. If fn releases it

@@ -1632,7 +1632,7 @@ bool tycho::oc::ODEPhaseBase::check_mesh() {
     Eigen::MatrixXd mesh_errors;
     Eigen::MatrixXd mesh_dist;
 
-    this->table_.load_exact_data(this->active_traj_);
+    this->check_traj_nodes();
 
     if (this->mesh_error_estimator_ == MeshErrorEstimators::INTEGRATOR ||
         this->transcription_mode_ == TranscriptionModes::CentralShooting) {

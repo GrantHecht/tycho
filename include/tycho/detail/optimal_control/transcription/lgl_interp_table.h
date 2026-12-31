@@ -95,7 +95,7 @@ struct LGLInterpTable {
     int xtu_vars_ = 0; ///< Total state + time + control variables per node.
     int axis_ = 0;     ///< Index of the time axis within a node vector.
 
-    double delta_t_ = 0.0; ///< Time span of one block (even data).
+    double delta_t_ = 0.0; ///< Time span of one block (even data), otherwise 0.
     double total_t_ = 0.0; ///< Total time span of the trajectory.
     double t0_ = 0;        ///< Initial time.
     double tf_ = 0;        ///< Final time.
@@ -131,17 +131,26 @@ struct LGLInterpTable {
 
   private:
     /// @internal
-    /// @brief Marks a table empty unless the loading function reaches its end.
+    /// @brief Starts a load, and marks the table empty unless the load reaches its end.
+    ///
+    /// The periodic flag and the block width belong to the old data, so every load clears them.
     /// @endinternal
     struct LoadGuard {
         LGLInterpTable *table_;
         bool committed_ = false;
 
-        explicit LoadGuard(LGLInterpTable &table) : table_(&table) {}
+        explicit LoadGuard(LGLInterpTable &table) : table_(&table) {
+            this->table_->periodic_ = false;
+            this->table_->delta_t_ = 0.0;
+        }
         ~LoadGuard() {
             if (!this->committed_) {
                 this->table_->num_states_ = 0;
                 this->table_->num_blocks_ = 0;
+                this->table_->t0_ = 0.0;
+                this->table_->tf_ = 0.0;
+                this->table_->total_t_ = 0.0;
+                this->table_->delta_t_ = 0.0;
             }
         }
         LoadGuard(const LoadGuard &) = delete;
@@ -409,7 +418,7 @@ struct LGLInterpTable {
     /// @throws std::invalid_argument if @p xtudat is empty, or on duplicate or non-monotonic
     ///         times.
     /// @endinternal
-    template <class VecType> void check_input(const std::vector<VecType> &xtudat) {
+    template <class VecType> void check_input(const std::vector<VecType> &xtudat) const {
         if (xtudat.empty()) {
             throw std::invalid_argument("LGLInterpTable: input trajectory node data is empty.");
         }
@@ -434,17 +443,37 @@ struct LGLInterpTable {
     }
 
     /// @internal
-    /// @brief Validate that @p num_states nodes divide evenly into blocks of `block_size_`.
+    /// @brief Validate that @p num_states nodes fill at least one block of `block_size_` and
+    ///        divide evenly into blocks.
     /// @param num_states  Number of stored nodes.
-    /// @throws std::invalid_argument if @p num_states - 1 is not evenly divisible by
-    ///         `block_size_ - 1`.
+    /// @throws std::invalid_argument if @p num_states is less than `block_size_`, or if
+    ///         @p num_states - 1 is not evenly divisible by `block_size_ - 1`.
     /// @endinternal
     void check_num_states(Eigen::Index num_states) const {
-        if ((num_states - 1) % (this->block_size_ - 1) != 0) {
+        if (num_states < this->block_size_ || (num_states - 1) % (this->block_size_ - 1) != 0) {
             throw std::invalid_argument(
                 fmt::format("LGLInterpTable: node count {} is incompatible with block size {} "
-                            "(node count - 1 must be evenly divisible by block size - 1).",
+                            "(node count must be at least the block size, and node count - 1 "
+                            "must be evenly divisible by block size - 1).",
                             num_states, this->block_size_));
+        }
+    }
+    /// @internal
+    /// @brief Validate the arguments of a loader that resamples its input.
+    /// @param loader     Name of the loader, for the message.
+    /// @param dnum       Number of defect intervals to resample to.
+    /// @param num_nodes  Number of input nodes.
+    /// @throws std::invalid_argument if @p num_nodes < 2 or @p dnum < 1.
+    /// @endinternal
+    static void check_resample_args(const char *loader, int dnum, Eigen::Index num_nodes) {
+        if (num_nodes < 2) {
+            throw std::invalid_argument(
+                fmt::format("LGLInterpTable::{}: xtudat must have at least 2 nodes, got {}.",
+                            loader, num_nodes));
+        }
+        if (dnum < 1) {
+            throw std::invalid_argument(
+                fmt::format("LGLInterpTable::{}: dnum must be at least 1, got {}.", loader, dnum));
         }
     }
     /// @internal
@@ -455,8 +484,8 @@ struct LGLInterpTable {
     /// `num_states_ - 1` must be an exact multiple of `block_size_ - 1`; otherwise the trailing
     /// nodes beyond the last complete block would be silently dropped from all block-indexed
     /// queries (interpolation, defect indexing, etc.) via integer-division truncation.
-    /// @throws std::invalid_argument if `num_states_ - 1` is not evenly divisible by
-    ///         `block_size_ - 1`.
+    /// @throws std::invalid_argument if `num_states_` is less than `block_size_`, or if
+    ///         `num_states_ - 1` is not evenly divisible by `block_size_ - 1`.
     /// @endinternal
     void compute_num_blocks() {
         this->check_num_states(this->num_states_);
@@ -464,6 +493,8 @@ struct LGLInterpTable {
     }
 
     /// @brief Mark the trajectory periodic and snap the last node to the first state.
+    ///
+    /// Holds for the data in the table: the next load clears the periodic flag.
     void make_periodic() {
         this->check_not_empty();
         this->periodic_ = true;
@@ -584,10 +615,10 @@ struct LGLInterpTable {
 
     /// @internal
     /// @brief Load arbitrarily-spaced node data and resample onto an even mesh.
-    /// @param dnum    Number of defect intervals to resample to.
-    /// @param xtudat  Trajectory node data (unevenly spaced).
-    /// @throws std::invalid_argument if @p xtudat is empty, has mismatched node dimension, or
-    ///         has duplicate/non-monotonic times.
+    /// @param dnum    Number of defect intervals to resample to, at least 1.
+    /// @param xtudat  Trajectory node data (unevenly spaced), at least 2 nodes.
+    /// @throws std::invalid_argument if @p xtudat has fewer than 2 nodes, has mismatched node
+    ///         dimension, or has duplicate/non-monotonic times, or if @p dnum < 1.
     /// @endinternal
     void load_uneven_data(int dnum, const std::vector<Eigen::VectorXd> &xtudat) {
         if (xtudat.empty()) {
@@ -596,39 +627,16 @@ struct LGLInterpTable {
         }
         check_node_lengths(xtudat, this->xtu_vars_);
         check_input(xtudat);
+        check_resample_args("load_uneven_data", dnum, xtudat.size());
         LoadGuard guard(*this);
 
-        Eigen::VectorXd myspace = this->t_spacing_;
-        TranscriptionModes mymeth = this->method_;
-        this->set_method(TranscriptionModes::LGL3);
-
-        this->xtu_data_.resize(this->xtu_vars_, xtudat.size());
-        this->xtu_data_.setZero();
-        this->xdot_data_.resize(this->x_vars_, xtudat.size());
-        this->xdot_data_.setZero();
-        this->t0_ = xtudat[0][axis_];
-        this->tf_ = xtudat.back()[axis_];
-
-        this->total_t_ = xtudat.back()[axis_] - xtudat[0][axis_];
-        this->num_states_ = xtudat.size();
-        // set_method(LGL3) above fixes block_size_ == 2, so num_states_ - 1 is trivially
-        // divisible by block_size_ - 1 == 1 here; compute_num_blocks() never throws in this
-        // path, it is used purely for consistency with the other loaders.
-        this->compute_num_blocks();
-        this->even_data_ = false;
-        this->last_block_accessed_ = 0;
-        Eigen::VectorXd temp(this->x_vars_);
-
-        for (int i = 0; i < this->num_states_; i++) {
-            this->xtu_data_.col(i) = xtudat[i];
-            if (this->has_ode_) {
-                temp.setZero();
-                this->ode_.compute(xtudat[i], temp);
-                this->xdot_data_.col(i) = temp;
-            }
-        }
-
-        if (!this->has_ode_) {
+        // The input nodes are interpolated with LGL3 whatever the method of this table is. That
+        // is done in a second table, so that a failed load cannot leave this one on LGL3.
+        LGLInterpTable raw(*this);
+        raw.set_method(TranscriptionModes::LGL3);
+        if (this->has_ode_) {
+            raw.load_exact_data(xtudat);
+        } else {
             FDDerivArbitrary<Eigen::VectorXd> dterp;
             dterp.set_axis(this->axis_);
             dterp.set_data(xtudat);
@@ -638,31 +646,29 @@ struct LGLInterpTable {
             } else {
                 dterp.deriv<Eigen::VectorXd>(datatmp, 1, 1);
             }
-
-            for (int i = 0; i < this->num_states_; i++) {
-                this->xdot_data_.col(i) = datatmp[i].head(this->x_vars_);
+            for (auto &deriv : datatmp) {
+                deriv = deriv.head(this->x_vars_).eval();
             }
+            raw.load_exact_data(xtudat, datatmp);
         }
 
-        std::vector<Eigen::VectorXd> nxs = this->nd_equidist(myspace, dnum, 0.0, 1.0);
-        std::vector<Eigen::VectorXd> ndxs(nxs.size());
-
-        this->set_method(mymeth);
-        this->load_even_data(nxs);
+        this->load_even_data(raw.nd_equidist(this->t_spacing_, dnum, 0.0, 1.0));
         guard.commit();
     }
 
     /// @internal
     /// @brief Load node data and resample it onto an even mesh using the ODE for derivatives.
-    /// @param dnum    Number of defect intervals to resample to.
-    /// @param xtudat  Trajectory node data.
-    /// @throws std::invalid_argument if @p xtudat is empty, has duplicate/non-monotonic times,
-    ///         or has a node count incompatible with the table's block size.
+    /// @param dnum    Number of defect intervals to resample to, at least 1.
+    /// @param xtudat  Trajectory node data, at least 2 nodes.
+    /// @throws std::invalid_argument if @p xtudat has fewer than 2 nodes, has duplicate or
+    ///         non-monotonic times, or has a node count incompatible with the table's block size,
+    ///         or if @p dnum < 1.
     /// @endinternal
     void load_regular_data(int dnum, const std::vector<Eigen::VectorXd> &xtudat) {
 
         check_node_lengths(xtudat, this->xtu_vars_);
         check_input(xtudat);
+        check_resample_args("load_regular_data", dnum, xtudat.size());
         this->check_num_states(xtudat.size());
         LoadGuard guard(*this);
 

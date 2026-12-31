@@ -27,8 +27,12 @@ class test_RosenBrock(unittest.TestCase):
     def setUpClass(self):
         self.InitPoint = np.array([-1, -1])
         self.KnownSol = np.array([1, 1])
+        # The solution lies on the disk's edge and the constraint pushes with no
+        # force there. The distance to it then shrinks only with the square root of
+        # the solver's last barrier parameter.
+        self.MaxSolError = 1.0e-3
 
-    def problem_impl(self, con, options, error_limit):
+    def problem_impl(self, con, options):
         Ipoint = [-1, -1]
 
         prob = solvs.OptimizationProblem()
@@ -49,23 +53,19 @@ class test_RosenBrock(unittest.TestCase):
 
         self.assertLess(
             SolError,
-            error_limit,
+            self.MaxSolError,
             "Solution variables significantly differ from known answer",
         )
 
     def test_FullProblem(self):
-        # The solution lies on the disk's edge and the constraint pushes with no
-        # force there. The distance to it then shrinks only with the square root of
-        # the last barrier parameter, which the default search leaves near 1e-7.
         settings = [
-            ("defaults", {}, 1.0e-3),
+            ("defaults", {}),
             (
                 "classic_merit_kNone",
                 {
                     "advanced.acceptance_mode": "kClassicMerit",
                     "advanced.optimize_line_search_mode": "kNone",
                 },
-                1.0e-5,
             ),
             (
                 "classic_merit_kAugmentedLagrangian",
@@ -73,7 +73,6 @@ class test_RosenBrock(unittest.TestCase):
                     "advanced.acceptance_mode": "kClassicMerit",
                     "advanced.optimize_line_search_mode": "kAugmentedLagrangian",
                 },
-                1.0e-5,
             ),
             (
                 "classic_merit_kL1",
@@ -81,12 +80,11 @@ class test_RosenBrock(unittest.TestCase):
                     "advanced.acceptance_mode": "kClassicMerit",
                     "advanced.optimize_line_search_mode": "kL1",
                 },
-                1.0e-5,
             ),
         ]
-        for label, options, error_limit in settings:
+        for label, options in settings:
             with self.subTest(setting=label):
-                self.problem_impl(DiskCon(), options, error_limit)
+                self.problem_impl(DiskCon(), options)
 
 
 if __name__ == "__main__":

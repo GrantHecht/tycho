@@ -400,7 +400,7 @@ class SolveResult:
 
 class EngineOptions:
     """
-    Python's view of one engine's options, addressed by hven's own names.
+    Python's view of one engine's options, addressed by hven's own names::
 
         ipm.options["common.max_iterations"] = 200
         ipm.options.update({"common.optimality_tol": 1e-8,

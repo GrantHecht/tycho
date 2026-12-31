@@ -191,6 +191,11 @@ class test_Reentry(unittest.TestCase):
         phase.refine_traj_manual(self.NumSegments2)
         ResultRefined = phase.solve(ipm)
 
+        self.assertEqual(
+            ResultRefined.status,
+            ast.solvers.SolveStatus.kOptimal,
+            "Problem did not converge",
+        )
         Obj1 = ResultRefined.objective()
         ObjError1 = abs(Obj1 - self.FinalObj1)
         self.assertLess(

@@ -158,7 +158,8 @@ bin_segments : numpy.ndarray of int, optional
 Notes
 -----
 If ``bin_times`` and ``bin_segments`` are omitted the current mesh spacing is
-preserved. Invalidates the cached transcription and post-solve data.
+preserved. Invalidates the cached transcription and post-solve data. If the
+switch fails, the phase keeps its transcription and control modes.
 )doc");
     obj.def("switch_transcription_mode",
             nb::overload_cast<TranscriptionModes>(&ODEPhaseBase::switch_transcription_mode), "");
@@ -453,7 +454,7 @@ list of numpy.ndarray
     one). Each vector has length ``x_vars + 1`` -- the ``x_vars`` per-state
     error components plus a time entry. Available after any solve whose engine
     measured constraint values, including an infeasible one (raises
-    ``RuntimeError`` otherwise).
+    ``ValueError`` otherwise).
 )doc");
 
     obj.def("return_u_spline_con_lmults", &ODEPhaseBase::return_u_spline_con_lmults,
@@ -1764,14 +1765,15 @@ the cached transcription and discards stored constraint values and multipliers.
         "sync_objective_scales",
         [](const ODEPhaseBase &self) { return self.sync_objective_scales_; },
         [](ODEPhaseBase &self, bool value) { self.set_sync_objective_scales(value); },
-        R"doc(Synchronize objective scales with auto-scaling (bool, default ``True``).
+        R"doc(Use one scale factor for all automatically scaled objectives
+(bool, default ``True``).
 
-When ``True`` and :attr:`auto_scaling` is enabled, objective scale factors are
-updated together with the variable/constraint scales. Setting this attribute
-resets the cached transcription and discards stored constraint values and
-multipliers. A phase's own ``sync_objective_scales`` has no effect while the
-phase is solved as part of an optimal control problem, where the problem's flag
-decides.
+When ``True`` and :attr:`auto_scaling` is enabled, all automatically scaled
+objectives get one common factor, the mean of their own factors. When
+``False``, each keeps its own factor. Setting this attribute resets the cached
+transcription and discards stored constraint values and multipliers. A phase's
+own ``sync_objective_scales`` has no effect while the phase is solved as part of
+an optimal control problem, where the problem's flag decides.
 )doc");
 
     obj.def("set_auto_scaling", &ODEPhaseBase::set_auto_scaling, nb::arg("auto_scaling") = true,

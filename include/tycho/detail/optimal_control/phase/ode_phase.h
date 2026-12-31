@@ -213,6 +213,8 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
 
     /// @internal
     /// @brief Build a re-integrator over the scaled ODE, wiring in the control interpolant.
+    ///
+    /// The controls are those of the current trajectory.
     /// @return An integrator over the scaled ODE configured to match this phase.
     /// @endinternal
     virtual Integrator<ScaledODE> make_scaled_reintegrator() const {
@@ -227,8 +229,8 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
             varlocs[0] = this->t_var();
 
             double tscale = this->xtup_units_[this->t_var()];
-            auto tabcon = InterpFunction<-1>(std::make_shared<LGLInterpTable>(this->table_), ulocs)
-                              .eval(Arguments<1>(1) * tscale);
+            auto table = std::make_shared<LGLInterpTable>(this->return_traj_table());
+            auto tabcon = InterpFunction<-1>(table, ulocs).eval(Arguments<1>(1) * tscale);
             VectorXd Uscales =
                 this->xtup_units_.segment(this->t_var() + 1, this->u_vars()).cwiseInverse();
             auto ucon = RowScaled<decltype(tabcon)>(tabcon, Uscales);
@@ -244,6 +246,8 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
 
     /// @internal
     /// @brief Build a re-integrator over the unscaled ODE, wiring in the control interpolant.
+    ///
+    /// The controls are those of the current trajectory.
     /// @return An integrator over the ODE configured to match this phase.
     /// @endinternal
     virtual Integrator<DODE> make_reintegrator() const {
@@ -253,7 +257,7 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
             Integ = Integrator<DODE>{this->ode_, this->integrator_.def_step_size_};
         } else {
             Integ = Integrator<DODE>{this->ode_, this->integrator_.def_step_size_,
-                                     std::make_shared<LGLInterpTable>(this->table_)};
+                                     std::make_shared<LGLInterpTable>(this->return_traj_table())};
         }
 
         Integ.copy_settings_from(this->integrator_);
@@ -319,6 +323,9 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
             break;
         }
         }
+
+        // The new table starts with interpolated controls.
+        this->table_.blocked_controls_ = this->control_mode_ == ControlModes::BlockConstant;
     }
 
     /// @internal

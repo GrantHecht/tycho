@@ -244,7 +244,7 @@ index : int
 
 Returns
 -------
-    list of numpy.ndarray
+list of numpy.ndarray
     Per-application residual vectors (one entry per application of the constraint).
     Available after any solve whose engine measured constraint values, including
     an infeasible one.
@@ -357,8 +357,14 @@ phases together.
         "sync_objective_scales",
         [](const OptimalControlProblemBase &self) { return self.sync_objective_scales_; },
         [](OptimalControlProblemBase &self, bool value) { self.set_sync_objective_scales(value); },
-        R"doc(Keep link-objective scales in sync when automatic scaling is updated
-(bool, default ``True``).
+        R"doc(Use one scale factor for the automatically scaled objectives of all phases and
+links (bool, default ``True``).
+
+When ``True``, all automatically scaled objectives get one common factor, the
+mean of their own factors. If automatic scaling is off for the phase of such an
+objective, or off for the problem in case of a link objective, the common factor
+is 1. When ``False``, each keeps its own factor. The phases' own
+``sync_objective_scales`` have no effect here.
 
 Setting this attribute sets the problem's own flag, resets the cached
 transcription and discards stored constraint values and multipliers.

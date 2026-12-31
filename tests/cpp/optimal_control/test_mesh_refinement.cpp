@@ -193,3 +193,39 @@ TEST(MeshRobustness, MeshIterateInfoZeroErrorNoNaNFiniteBins) {
     EXPECT_DOUBLE_EQ(bins[0], 0.0);
     EXPECT_DOUBLE_EQ(bins[bins.size() - 1], 1.0);
 }
+
+TEST(MeshRobustness, MeshCheckRefusesBadNodes) {
+    auto phase = make_bangbang_phase();
+    const auto good = phase->return_traj();
+    auto expect_refused = [&](const std::vector<Eigen::VectorXd> &nodes, const std::string &text) {
+        SCOPED_TRACE(text);
+        phase->set_active_traj_for_test(nodes);
+        auto expect_message = [&](auto &&call) {
+            try {
+                call();
+                FAIL() << "expected std::invalid_argument";
+            } catch (const std::invalid_argument &e) {
+                EXPECT_NE(std::string(e.what()).find(text), std::string::npos) << e.what();
+            }
+        };
+        expect_message([&] { (void)phase->check_mesh(); });
+        expect_message([&] { (void)phase->get_mesh_info(/*integ=*/false, /*n=*/4); });
+        expect_message([&] { (void)phase->get_mesh_info(/*integ=*/true, /*n=*/4); });
+    };
+
+    auto duplicate = good;
+    duplicate[2][3] = duplicate[1][3];
+    expect_refused(duplicate, "Duplicate time coordinates");
+
+    auto backwards = good;
+    std::swap(backwards[1][3], backwards[2][3]);
+    expect_refused(backwards, "Non monotonic time coordinates");
+
+    // Five nodes fill LGL3 blocks, but not LGL7 blocks.
+    phase->set_transcription_mode(TranscriptionModes::LGL7);
+    expect_refused(good, "node count 5");
+
+    phase->set_transcription_mode(TranscriptionModes::LGL3);
+    phase->set_active_traj_for_test(good);
+    EXPECT_NO_THROW((void)phase->check_mesh());
+}

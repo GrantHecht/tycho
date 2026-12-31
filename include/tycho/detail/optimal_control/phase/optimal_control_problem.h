@@ -118,10 +118,17 @@ struct OptimalControlProblemBase : BackendProblemBase {
     std::map<int, LinkConstraint> link_inequalities_; ///< Link inequality constraints by index.
     std::map<int, LinkObjective> link_objectives_;    ///< Link objectives by index.
 
-    VectorXd active_link_params_;       ///< Current shared link-parameter values.
-    Eigen::VectorXd lp_units_;          ///< Scaling units for the link parameters.
-    bool auto_scaling_ = false;         ///< Whether automatic scaling is enabled.
-    bool sync_objective_scales_ = true; ///< Whether objective scales track auto-scaling.
+    VectorXd active_link_params_; ///< Current shared link-parameter values.
+    Eigen::VectorXd lp_units_;    ///< Scaling units for the link parameters.
+    bool auto_scaling_ = false;   ///< Whether automatic scaling is enabled.
+    /// @brief Whether the automatically scaled objectives of all phases and links share one
+    /// scale factor.
+    ///
+    /// When true, all of them get one common factor, the mean of their own factors. If automatic
+    /// scaling is off for the phase of an objective in AUTO scale mode, or off for the problem in
+    /// case of a link objective, the common factor is 1. When false, each keeps its own factor.
+    /// The phases' own sync_objective_scales_ have no effect here.
+    bool sync_objective_scales_ = true;
 
     std::map<std::string, Eigen::VectorXi> LPidxs; ///< Named link-parameter variable groups.
 
@@ -254,7 +261,8 @@ struct OptimalControlProblemBase : BackendProblemBase {
     }
 
     /// @brief Enable or disable objective-scale synchronization and reset transcription.
-    /// @param sync  Whether objective scales track auto-scaling.
+    /// @param sync  Whether the automatically scaled objectives of all phases and links share one
+    ///              scale factor.
     void set_sync_objective_scales(bool sync) {
         this->sync_objective_scales_ = sync;
         this->reset_transcription();

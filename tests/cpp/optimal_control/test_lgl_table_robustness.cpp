@@ -17,12 +17,17 @@
 ///////////////////////////////////////////////////////////////////////////////
 
 #include "oc_test_utils.h"
+#include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <functional>
 #include <gtest/gtest.h>
 #include <numbers>
 #include <random>
+#include <stdexcept>
+#include <string>
 #include <thread>
+#include <vector>
 
 using namespace tycho;
 using namespace TychoTest;
@@ -494,4 +499,217 @@ TEST(LGLTableRobustness, RefusedLoadPreservesOldData) {
     const Eigen::VectorXd after = tab.interpolate(0.5);
     EXPECT_NEAR((after - before).norm(), 0.0, 1e-12);
     EXPECT_EQ(tab.num_states_, 5);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// Loads that fail after the old data is gone, and arguments refused before that.
+///////////////////////////////////////////////////////////////////////////////
+
+namespace {
+
+// The finite-difference derivatives may call compute_impl with an array as the scalar.
+bool table_load_time_above(double t, double limit) { return t > limit; }
+template <int W> bool table_load_time_above(const Eigen::Array<double, W, 1> &t, double limit) {
+    return (t > limit).any();
+}
+
+constexpr double kTableLoadTimeLimit = 2.0;
+
+/// dx/dt = cos(t) with input [x, t]; throws for times above kTableLoadTimeLimit.
+struct TimeLimitedTableOde
+    : tycho::vf::VectorFunction<TimeLimitedTableOde, 2, 1, tycho::vf::DenseDerivativeMode::FDiffFwd,
+                                tycho::vf::DenseDerivativeMode::FDiffFwd> {
+    using Base = tycho::vf::VectorFunction<TimeLimitedTableOde, 2, 1,
+                                           tycho::vf::DenseDerivativeMode::FDiffFwd,
+                                           tycho::vf::DenseDerivativeMode::FDiffFwd>;
+    VF_TYPE_ALIASES(Base)
+
+    template <class InType, class OutType>
+    inline void compute_impl(CVecRef<InType> x, CVecRef<OutType> fx_) const {
+        using std::cos;
+        VecRef<OutType> fx = fx_.const_cast_derived();
+        if (table_load_time_above(x[1], kTableLoadTimeLimit)) {
+            throw std::runtime_error("time outside the range of the ODE");
+        }
+        fx[0] = cos(x[1]);
+    }
+};
+
+/// Nodes [sin(t), t] at evenly spaced times.
+std::vector<Eigen::VectorXd> table_load_sine_nodes(int num_nodes, double t0, double tf) {
+    std::vector<Eigen::VectorXd> nodes;
+    for (int i = 0; i < num_nodes; ++i) {
+        const double t = t0 + (tf - t0) * double(i) / double(std::max(1, num_nodes - 1));
+        Eigen::VectorXd node(2);
+        node << std::sin(t), t;
+        nodes.push_back(node);
+    }
+    return nodes;
+}
+
+/// Derivatives [cos(t)] of the nodes of table_load_sine_nodes().
+std::vector<Eigen::VectorXd> table_load_sine_derivs(const std::vector<Eigen::VectorXd> &nodes) {
+    std::vector<Eigen::VectorXd> derivs;
+    for (const auto &node : nodes) {
+        derivs.push_back(Eigen::VectorXd::Constant(1, std::cos(node[1])));
+    }
+    return derivs;
+}
+
+LGLInterpTable make_time_limited_table(TranscriptionModes mode) {
+    return LGLInterpTable(GenericFunction<-1, -1>(TimeLimitedTableOde()), /*xv=*/1, /*uv=*/0, mode);
+}
+
+struct NamedTableLoader {
+    std::string name;
+    std::function<void(LGLInterpTable &, const std::vector<Eigen::VectorXd> &)> load;
+};
+
+/// The loaders that evaluate the ODE.
+std::vector<NamedTableLoader> ode_table_loaders() {
+    using Nodes = std::vector<Eigen::VectorXd>;
+    return {
+        {"load_even_data", [](LGLInterpTable &t, const Nodes &x) { t.load_even_data(x); }},
+        {"load_uneven_data", [](LGLInterpTable &t, const Nodes &x) { t.load_uneven_data(4, x); }},
+        {"load_regular_data", [](LGLInterpTable &t, const Nodes &x) { t.load_regular_data(4, x); }},
+        {"load_exact_data", [](LGLInterpTable &t, const Nodes &x) { t.load_exact_data(x); }},
+    };
+}
+
+/// All loaders.
+std::vector<NamedTableLoader> all_table_loaders() {
+    using Nodes = std::vector<Eigen::VectorXd>;
+    auto loaders = ode_table_loaders();
+    loaders.push_back({"load_even_data2", [](LGLInterpTable &t, const Nodes &x) {
+                           t.load_even_data2(x, table_load_sine_derivs(x));
+                       }});
+    loaders.push_back({"load_exact_data with derivatives", [](LGLInterpTable &t, const Nodes &x) {
+                           t.load_exact_data(x, table_load_sine_derivs(x));
+                       }});
+    return loaders;
+}
+
+void expect_table_empty(const LGLInterpTable &tab) {
+    EXPECT_EQ(tab.num_states_, 0);
+    EXPECT_EQ(tab.num_blocks_, 0);
+    EXPECT_EQ(tab.t0_, 0.0);
+    EXPECT_EQ(tab.tf_, 0.0);
+    EXPECT_EQ(tab.total_t_, 0.0);
+    EXPECT_EQ(tab.delta_t_, 0.0);
+    EXPECT_THROW((void)tab.interpolate(0.5), std::invalid_argument);
+}
+
+} // namespace
+
+TEST(LGLTableRobustness, ThrowingOdeEmptiesTableAndKeepsMethod) {
+    // 7 nodes suit the blocks of all three modes; 6 nodes suit only those of LGL3.
+    const auto good = table_load_sine_nodes(7, 0.0, 1.0);
+    const auto outside = table_load_sine_nodes(7, 1.5, 2.5);
+    for (auto mode :
+         {TranscriptionModes::LGL3, TranscriptionModes::LGL5, TranscriptionModes::LGL7}) {
+        for (const auto &loader : ode_table_loaders()) {
+            SCOPED_TRACE(loader.name + ", block size " +
+                         std::to_string(make_time_limited_table(mode).block_size_));
+            auto tab = make_time_limited_table(mode);
+            const int block_size = tab.block_size_;
+            ASSERT_NO_THROW(loader.load(tab, good));
+
+            EXPECT_THROW(loader.load(tab, outside), std::runtime_error);
+            expect_table_empty(tab);
+            EXPECT_EQ(tab.method_, mode);
+            EXPECT_EQ(tab.block_size_, block_size);
+
+            if (mode != TranscriptionModes::LGL3) {
+                EXPECT_THROW(tab.load_even_data(table_load_sine_nodes(6, 0.0, 1.0)),
+                             std::invalid_argument);
+            }
+            ASSERT_NO_THROW(tab.load_uneven_data(4, good));
+            EXPECT_EQ(tab.num_blocks_, 4);
+            EXPECT_EQ(tab.num_states_, 4 * (block_size - 1) + 1);
+            EXPECT_NEAR(tab.interpolate(0.37)[0], std::sin(0.37), 1e-5);
+        }
+    }
+}
+
+TEST(LGLTableRobustness, FailedUnevenLoadWithoutOdeKeepsMethod) {
+    LGLInterpTable tab(/*xv=*/1, /*uv=*/0, TranscriptionModes::LGL5);
+    // Two nodes are too few for the finite-difference derivatives.
+    EXPECT_THROW(tab.load_uneven_data(4, table_load_sine_nodes(2, 0.0, 1.0)),
+                 std::invalid_argument);
+    expect_table_empty(tab);
+    EXPECT_EQ(tab.method_, TranscriptionModes::LGL5);
+    EXPECT_THROW(tab.load_even_data(table_load_sine_nodes(6, 0.0, 1.0)), std::invalid_argument);
+
+    ASSERT_NO_THROW(tab.load_uneven_data(4, table_load_sine_nodes(41, 0.0, 1.0)));
+    EXPECT_EQ(tab.num_states_, 9);
+    EXPECT_NEAR(tab.interpolate(0.37)[0], std::sin(0.37), 1e-5);
+}
+
+TEST(LGLTableRobustness, RefusedResampleArgumentsPreserveOldData) {
+    using Nodes = std::vector<Eigen::VectorXd>;
+    auto tab = make_time_limited_table(TranscriptionModes::LGL5);
+    const auto good = table_load_sine_nodes(7, 0.0, 1.0);
+    tab.load_even_data(good);
+    const Eigen::VectorXd before = tab.interpolate(0.37);
+
+    auto expect_refused = [&](auto &&load, const std::string &argument, const std::string &value) {
+        try {
+            load();
+            FAIL() << "expected std::invalid_argument";
+        } catch (const std::invalid_argument &e) {
+            const std::string msg = e.what();
+            EXPECT_NE(msg.find(argument), std::string::npos) << msg;
+            EXPECT_NE(msg.find("got " + value), std::string::npos) << msg;
+        }
+        EXPECT_EQ(tab.method_, TranscriptionModes::LGL5);
+        EXPECT_EQ(tab.num_states_, 7);
+        EXPECT_EQ(tab.tf_, 1.0);
+        EXPECT_EQ(tab.interpolate(0.37), before);
+    };
+    for (int dnum : {0, -1, -3}) {
+        expect_refused([&] { tab.load_uneven_data(dnum, good); }, "dnum", std::to_string(dnum));
+        expect_refused([&] { tab.load_regular_data(dnum, good); }, "dnum", std::to_string(dnum));
+    }
+    const Nodes single = table_load_sine_nodes(1, 0.0, 1.0);
+    expect_refused([&] { tab.load_uneven_data(4, single); }, "xtudat", "1");
+    expect_refused([&] { tab.load_regular_data(4, single); }, "xtudat", "1");
+}
+
+TEST(LGLTableRobustness, FewerNodesThanOneBlockRefused) {
+    for (const auto &loader : all_table_loaders()) {
+        SCOPED_TRACE(loader.name);
+        auto tab = make_time_limited_table(TranscriptionModes::LGL3);
+        EXPECT_THROW(loader.load(tab, table_load_sine_nodes(1, 0.0, 1.0)), std::invalid_argument);
+        expect_table_empty(tab);
+    }
+}
+
+TEST(LGLTableRobustness, LoadClearsPeriodicFlag) {
+    const auto nodes = table_load_sine_nodes(7, 0.0, 1.0);
+    for (const auto &loader : all_table_loaders()) {
+        SCOPED_TRACE(loader.name);
+        auto fresh = make_time_limited_table(TranscriptionModes::LGL3);
+        loader.load(fresh, nodes);
+
+        auto reused = make_time_limited_table(TranscriptionModes::LGL3);
+        reused.load_even_data(nodes);
+        reused.periodic_ = true;
+        loader.load(reused, nodes);
+        EXPECT_FALSE(reused.periodic_);
+        EXPECT_EQ(reused.interpolate(1.05), fresh.interpolate(1.05));
+    }
+}
+
+TEST(LGLTableRobustness, ExactLoadClearsBlockWidth) {
+    const auto nodes = table_load_sine_nodes(7, 0.0, 1.0);
+    auto tab = make_time_limited_table(TranscriptionModes::LGL5);
+    tab.load_even_data(nodes);
+    ASSERT_GT(tab.delta_t_, 0.0);
+    tab.load_exact_data(nodes);
+    EXPECT_EQ(tab.delta_t_, 0.0);
+
+    tab.load_even_data(nodes);
+    ASSERT_GT(tab.delta_t_, 0.0);
+    tab.load_exact_data(nodes, table_load_sine_derivs(nodes));
+    EXPECT_EQ(tab.delta_t_, 0.0);
 }

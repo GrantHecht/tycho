@@ -75,15 +75,13 @@ defect implementation from the ASSET codebase. Defaults to ``False``
 )doc");
 
         phase.def("get_input_scale", &ODEPhase<DODE>::get_input_scale,
-                  R"doc(Return the per-input scale vector for a function binding.
+                  R"doc(Return the input units of a function, or ones if ``auto_scaling`` is off.
 
-Computes representative input magnitudes over the chosen phase region
-and variable indices, used internally to set automatic output scales.
-Returns ones when the phase's ``auto_scaling`` is off, otherwise the units.
+Used internally to compute automatic output scales.
 
 Parameters
 ----------
-flag : PhaseRegionFlags or str
+flag : PhaseRegionFlags
     Phase region the function acts on.
 xtu_vars : numpy.ndarray of int
     State/time/control variable indices.
@@ -95,7 +93,7 @@ sp_vars : numpy.ndarray of int
 Returns
 -------
 numpy.ndarray
-    Per-input scale factors derived from the current trajectory.
+    One factor per input of the function.
 )doc");
         phase.def("get_defect", &ODEPhase<DODE>::get_defect,
                   R"doc(Return the ODE defect VectorFunction for the active transcription mode.

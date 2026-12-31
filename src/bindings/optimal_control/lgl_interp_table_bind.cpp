@@ -137,10 +137,11 @@ LGLInterpTable
 Parameters
 ----------
 dnum : int
-    Number of evenly-spaced segments to resample the trajectory onto.
+    Number of evenly-spaced segments to resample the trajectory onto, at
+    least 1.
 xtudat : list of numpy.ndarray
-    Trajectory nodes, each packed as ``[x, t, u, p]``, in strictly
-    increasing time order.
+    At least two trajectory nodes, each packed as ``[x, t, u, p]``, in
+    strictly increasing time order.
 )doc");
     obj.def("interpolate", &LGLInterpTable::interpolate<double>,
             R"doc(Interpolate the trajectory at a single time.
@@ -206,7 +207,10 @@ tuple of numpy.ndarray
     The interpolated value and its time derivative at ``t``.
 )doc");
     obj.def("make_periodic", &LGLInterpTable::make_periodic,
-            R"doc(Mark the trajectory periodic, snapping the last node onto the first state.)doc");
+            R"doc(Mark the trajectory periodic, snapping the last node onto the first state.
+
+Loading new data into the table clears the mark.
+)doc");
 
     obj.def("interp_range", &LGLInterpTable::interp_range,
             nb::call_guard<nb::gil_scoped_release>(),

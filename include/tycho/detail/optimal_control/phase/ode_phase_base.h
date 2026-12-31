@@ -192,9 +192,12 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     ///////////////////////
   public:
     bool auto_scaling_ = false;         ///< Whether automatic variable/equation scaling is enabled.
-    /// @brief Whether objective scales track the auto-scaling.
-    /// A phase's own sync_objective_scales has no effect while the phase is solved as part
-    /// of an optimal control problem, where the problem's flag decides.
+    /// @brief Whether automatically scaled objectives share one scale factor.
+    ///
+    /// When true and automatic scaling is on, all objectives in AUTO scale mode get one common
+    /// factor, the mean of their own factors. When false, each keeps its own factor. The flag has
+    /// no effect while the phase is solved as part of an optimal control problem, where the
+    /// problem's flag decides.
     bool sync_objective_scales_ = true;
 
     bool adaptive_mesh_ = false;  ///< Whether adaptive mesh refinement is enabled.
@@ -241,9 +244,9 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     }
 
     /// @brief Enable or disable objective-scale synchronization and reset transcription.
-    /// A phase's own sync_objective_scales has no effect while the phase is solved as part
-    /// of an optimal control problem, where the problem's flag decides.
-    /// @param sync  Whether objective scales track the auto-scaling.
+    ///
+    /// See @ref sync_objective_scales_ for what the flag does.
+    /// @param sync  Whether automatically scaled objectives share one scale factor.
     void set_sync_objective_scales(bool sync) {
         this->sync_objective_scales_ = sync;
         this->reset_transcription();
@@ -336,6 +339,16 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     }
 
     /// @internal
+    /// @brief Check the node times and the node count of the current trajectory.
+    /// @throws std::invalid_argument if the times are not strictly monotonic, or if the node
+    ///         count does not fit the transcription mode.
+    /// @endinternal
+    void check_traj_nodes() const {
+        this->table_.check_input(this->active_traj_);
+        this->table_.check_num_states(this->active_traj_.size());
+    }
+
+    /// @internal
     /// @brief Validate every node of an input trajectory against the table dimension.
     /// @param mesh  Trajectory nodes.
     /// @throws std::invalid_argument naming the first row whose length differs.
@@ -400,13 +413,24 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     virtual void set_transcription_mode(TranscriptionModes m) = 0;
 
     /// @brief Switch transcription mode and re-load the trajectory onto a new mesh.
+    ///
+    /// If the switch fails, the phase keeps its transcription and control modes.
     /// @param m    New transcription mode.
     /// @param DBS  Defect-bin spacing for the new mesh.
     /// @param DPB  Defects per bin for the new mesh.
     void switch_transcription_mode(TranscriptionModes m, VectorXd DBS, VectorXi DPB) {
         this->check_trajectory();
-        this->set_transcription_mode(m);
-        this->set_traj(this->active_traj_, DBS, DPB);
+        const TranscriptionModes old_mode = this->transcription_mode_;
+        const ControlModes old_control_mode = this->control_mode_;
+        try {
+            this->set_transcription_mode(m);
+            this->set_traj(this->active_traj_, DBS, DPB);
+        } catch (...) {
+            // The trajectory is still the old one, and its node count fits only the old mode.
+            this->set_transcription_mode(old_mode);
+            this->set_control_mode(old_control_mode);
+            throw;
+        }
     }
     /// @brief Switch transcription mode, keeping the current mesh spacing.
     /// @param m  New transcription mode.
@@ -1561,7 +1585,7 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     }
     /// @brief Return an interpolation table built from the current trajectory.
     /// @return An @ref LGLInterpTable loaded with the exact trajectory data.
-    LGLInterpTable return_traj_table() {
+    LGLInterpTable return_traj_table() const {
         this->check_trajectory();
         LGLInterpTable tabt = this->table_;
         tabt.load_exact_data(this->active_traj_);
@@ -1801,7 +1825,8 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
   public:
     /// @internal
     /// @brief Compute the input scaling vector for a function over a region.
-    /// Returns ones when the phase's auto_scaling is off, otherwise the units.
+    ///
+    /// Returns the units of the function's inputs, or ones when the phase's auto_scaling is off.
     /// @param flag  The phase region.
     /// @param XtUV  State/time/control variable indices.
     /// @param OPV   ODE-parameter variable indices.
@@ -2214,7 +2239,7 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
         Eigen::MatrixXd mesh_errors;
         Eigen::MatrixXd mesh_dist;
 
-        this->table_.load_exact_data(this->active_traj_);
+        this->check_traj_nodes();
 
         if (integ) {
             this->get_meshinfo_integrator(tsnd, mesh_errors, mesh_dist);

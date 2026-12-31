@@ -214,6 +214,8 @@ class test_Reentry(unittest.TestCase):
             "Problem did not converge",
         )
 
+        self.assertTrue(phase.mesh_converged, "Mesh did not converge")
+
         Traj1 = phase.return_traj()
 
         Obj1 = Traj1[-1][1]
@@ -235,6 +237,8 @@ class test_Reentry(unittest.TestCase):
             ast.solvers.SolveStatus.kOptimal,
             "Problem did not converge",
         )
+
+        self.assertTrue(phase.mesh_converged, "Mesh did not converge")
 
         Obj2 = Traj2[-1][1]
         ObjError2 = abs(Obj2 - self.FinalObj2)

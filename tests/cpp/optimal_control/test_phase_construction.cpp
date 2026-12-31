@@ -139,3 +139,78 @@ TEST_F(OptimalControlTest, SetTrajShortRowThrowsAndLeavesPhaseUsable) {
     phase->set_traj(make_linear_phase(2)->return_traj(), 2);
     EXPECT_FALSE(phase->return_traj().empty());
 }
+
+TEST_F(OptimalControlTest, RefusedModeSwitchLeavesPhaseUsable) {
+    Eigen::VectorXd dbs = Eigen::VectorXd::LinSpaced(4, 0.0, 1.0);
+    Eigen::VectorXi dpb(2); // one bin too few
+    dpb << 2, 2;
+
+    // CentralShooting sets the control mode to BlockConstant, the other modes do not.
+    for (auto new_mode : {TranscriptionModes::LGL7, TranscriptionModes::CentralShooting}) {
+        for (auto control_mode : {ControlModes::NoSpline, ControlModes::BlockConstant}) {
+            auto phase = make_linear_phase(4);
+            phase->set_control_mode(control_mode);
+            ASSERT_EQ(phase->return_traj().size(), 5u);
+
+            EXPECT_THROW(phase->switch_transcription_mode(new_mode, dbs, dpb),
+                         std::invalid_argument);
+            LGLInterpTable table = phase->return_traj_table();
+            EXPECT_EQ(table.method_, TranscriptionModes::LGL3);
+            EXPECT_EQ(table.blocked_controls_, control_mode == ControlModes::BlockConstant);
+
+            tycho::solvers::IpmSolver ipm;
+            ipm.options().common.verbosity = hven::Verbosity::kSilent;
+            ipm.options().common.threads = 1;
+            auto status = phase->solve(&ipm, {.mode = tycho::solvers::Mode::Feasible}).status_;
+            EXPECT_TRUE(tycho::solvers::stage_succeeded(status));
+            EXPECT_EQ(phase->return_traj().size(), 5u);
+        }
+    }
+}
+
+TEST_F(OptimalControlTest, ModeSwitchKeepsControlModeOfTable) {
+    // Nodes from the start of one block to the start of the next.
+    const std::vector<std::pair<TranscriptionModes, int>> modes = {
+        {TranscriptionModes::LGL3, 1},
+        {TranscriptionModes::LGL5, 2},
+        {TranscriptionModes::LGL7, 3},
+        {TranscriptionModes::Trapezoidal, 1},
+        {TranscriptionModes::CentralShooting, 1}};
+    const Eigen::VectorXd dbs = Eigen::VectorXd::LinSpaced(5, 0.0, 1.0);
+    const Eigen::VectorXi dpb = Eigen::VectorXi::Ones(4);
+
+    for (auto control_mode : {ControlModes::BlockConstant, ControlModes::NoSpline}) {
+        for (auto [new_mode, stride] : modes) {
+            SCOPED_TRACE(fmt::format("transcription mode {}, control mode {}",
+                                     static_cast<int>(new_mode), static_cast<int>(control_mode)));
+            auto phase = make_brach_phase(20, 4);
+            phase->set_control_mode(control_mode);
+            auto guess = phase->return_traj();
+            for (auto &node : guess) {
+                node[4] = 0.5 + node[3];
+            }
+            phase->switch_transcription_mode(new_mode);
+            // Give every node its own control; set_traj() does not change the flag of the table.
+            phase->set_traj(guess, dbs, dpb, true);
+
+            // CentralShooting always sets the control mode to BlockConstant.
+            const bool constant = control_mode == ControlModes::BlockConstant ||
+                                  new_mode == TranscriptionModes::CentralShooting;
+            auto traj = phase->return_traj();
+            LGLInterpTable table = phase->return_traj_table();
+            EXPECT_EQ(table.blocked_controls_, constant);
+            ASSERT_EQ(traj.size(), static_cast<std::size_t>(4 * stride + 1));
+            for (int start = 0; start + stride < static_cast<int>(traj.size()); start += stride) {
+                const auto &first = traj[start];
+                const auto &last = traj[start + stride];
+                ASSERT_GT(last[4] - first[4], 0.1);
+                for (double s : {0.25, 0.75}) {
+                    const double expected =
+                        constant ? first[4] : first[4] + s * (last[4] - first[4]);
+                    const double t = first[3] + s * (last[3] - first[3]);
+                    EXPECT_NEAR(table.interpolate(t)[4], expected, 1e-12);
+                }
+            }
+        }
+    }
+}

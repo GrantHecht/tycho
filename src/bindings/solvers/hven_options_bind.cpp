@@ -498,7 +498,7 @@ std::size_t count_changed(const hven::SqpOptions &options) { return changed_for(
 void TychoBind<EngineOptionsView>::build(nb::module_ &m) {
     nb::class_<EngineOptionsView> cls(
         m, "EngineOptions",
-        R"doc(Python's view of one engine's options, addressed by hven's own names.
+        R"doc(Python's view of one engine's options, addressed by hven's own names::
 
     ipm.options["common.max_iterations"] = 200
     ipm.options.update({"common.optimality_tol": 1e-8,
