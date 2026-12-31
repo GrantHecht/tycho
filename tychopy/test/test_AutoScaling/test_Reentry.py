@@ -190,13 +190,17 @@ class test_Reentry(unittest.TestCase):
 
         phase.add_delta_var_objective("theta", -1.0)
 
+        # The test checks the transcription, so the solver mode is fixed.
         ipm = ast.solvers.IpmSolver(
             {
                 "termination.acceptable_iterations": 100,
                 "common.verbosity": "kSilent",
                 "common.threads": 1,
+                "barrier_initial": 1e-3,
+                "advanced.solve_line_search_mode": "kL1",
                 **_linear_options(),
-            }
+            },
+            preset="classic",
         )
         phase.set_num_partitions(1)
         phase.print_mesh_info = False

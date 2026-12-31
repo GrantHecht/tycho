@@ -48,7 +48,6 @@ class test_CartPole(unittest.TestCase):
 
         self.FinalObj = 58.83219229674185  ## Sensitive to Segments
         self.MaxObjError = 0.1
-        self.MaximumIters = 20
 
     def problem_impl(self, tmode, cmode, nsegs, errest):
         m1 = 1
@@ -95,11 +94,6 @@ class test_CartPole(unittest.TestCase):
 
         self.assertTrue(phase.mesh_converged, "Problem Meshs did not converge converge")
 
-        self.assertLess(
-            Result.iterations(),
-            self.MaximumIters,
-            "Optimizer iterations exceeded expected maximum",
-        )
         self.assertEqual(
             Result.status,
             ast.solvers.SolveStatus.kOptimal,

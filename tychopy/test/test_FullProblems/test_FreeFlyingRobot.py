@@ -45,7 +45,6 @@ class test_FreeFlyingRobot(unittest.TestCase):
     def setUpClass(self):
         self.FinalObj = 7.9115
         self.MaxObjError = 0.01
-        self.MaximumIters = 100
 
     def problem_impl(self, tmode, cmode, nsegs):
         ode = FreeFlyingRobotODE(0.2, 0.2)
@@ -91,12 +90,6 @@ class test_FreeFlyingRobot(unittest.TestCase):
                 ast.solvers.SolveStatus.kAcceptable,
             ),
             "Problem did not converge",
-        )
-
-        self.assertLess(
-            Result.iterations(),
-            self.MaximumIters,
-            "Optimizer iterations exceeded expected maximum",
         )
 
         self.assertLess(

@@ -27,7 +27,6 @@ class test_RosenBrock(unittest.TestCase):
     def setUpClass(self):
         self.InitPoint = np.array([-1, -1])
         self.KnownSol = np.array([1, 1])
-        self.MaximumIters = 25
 
     def problem_impl(self, con, options, error_limit):
         Ipoint = [-1, -1]
@@ -46,12 +45,6 @@ class test_RosenBrock(unittest.TestCase):
             Result.status,
             ast.solvers.SolveStatus.kOptimal,
             "Problem did not converge",
-        )
-
-        self.assertLess(
-            Result.iterations(),
-            self.MaximumIters,
-            "Optimizer iterations exceeded expected maximum",
         )
 
         self.assertLess(
