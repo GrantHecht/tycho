@@ -138,6 +138,7 @@ set_property(TARGET solvers_vf PROPERTY JOB_POOL_COMPILE heavy_compile)
 add_library(optimalcontrol STATIC
     optimal_control/tycho_optimal_control.h
     optimal_control/ode_phase_base.cpp
+    optimal_control/phase_defect.cpp
     optimal_control/phase_indexer.cpp
     optimal_control/optimal_control_problem.cpp
     optimal_control/lgl_interp_table.cpp

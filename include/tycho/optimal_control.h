@@ -51,6 +51,7 @@
 #include "tycho/detail/optimal_control/phase/ode_phase.h"
 #include "tycho/detail/optimal_control/phase/ode_phase_base.h"
 #include "tycho/detail/optimal_control/phase/optimal_control_problem.h"
+#include "tycho/detail/optimal_control/phase/phase_defect.h"
 #include "tycho/detail/optimal_control/transcription/lgl_interp_functions.h"
 #include "tycho/detail/optimal_control/transcription/lgl_interp_table.h"
 #include "tycho/detail/vf/operators/interp_compose.h"

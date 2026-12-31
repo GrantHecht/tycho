@@ -88,6 +88,24 @@ constraint-building and solve methods are inherited from
 :class:`~tychopy.optimal_control.PhaseInterface`.
 )doc");
         bind::ODEPhaseBuildImpl<Kepler>(phase);
+        phase.def("get_defect", &KeplerPhase::get_defect,
+                  R"doc(Return the ODE defect VectorFunction for the active transcription mode.
+
+With ``CentralShooting`` and ``use_kepler_propagator`` enabled, the defect
+is the analytic midpoint Kepler defect. Its input is
+``[state1, time1, state2, time2]`` (14 values) and its output has 6
+values. Otherwise it is the defect of the active transcription, as for
+other phases.
+
+The function is built from the current settings of the phase, so after a
+change of settings it can differ from the function of an earlier
+transcription.
+
+Returns
+-------
+VectorFunction
+    A copy of the type-erased defect function.
+)doc");
         phase.def_rw("integrator", &KeplerPhase::integrator_);
         phase.def_rw("use_kepler_propagator", &KeplerPhase::use_kepler_propagator_);
     }

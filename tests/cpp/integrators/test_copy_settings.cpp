@@ -171,6 +171,49 @@ TEST(CopySettingsFromTest, FreshlyConstructedUncontrolledIntegratorIsCopyConstru
     });
 }
 
+TEST(CopySettingsFromTest, AppliedSettingsMatchTheSource) {
+    SHO sho_ode(0.0);
+    Integrator<SHO> src(sho_ode, IVPAlg::DOPRI54, 0.013);
+    src.adaptive_ = false;
+    src.set_abs_tol(1e-7);
+    src.set_rel_tol(2e-8);
+    src.set_max_steps(321);
+    src.set_max_step_change(2.5);
+    src.set_error_norm(ErrorNormType::MAX);
+    src.enable_vectorization_ = false;
+    src.vectorize_batch_calls_ = false;
+    src.set_auto_initial_dt(false);
+    src.event_residual_tol_ = 2e-6;
+    src.event_abscissa_tol_ = 3e-6;
+    src.max_event_iters_ = 12;
+    PIDController pid;
+    pid.beta1_ = 0.11;
+    src.controller_variant_ = pid;
+
+    DampedSHO damped_ode(0.0);
+    Integrator<DampedSHO> applied(damped_ode, IVPAlg::DOPRI87, 0.05);
+    applied.apply_settings(src.get_settings());
+
+    auto a = src.get_settings();
+    auto b = applied.get_settings();
+    EXPECT_EQ(a.method, b.method);
+    EXPECT_DOUBLE_EQ(a.def_step_size, b.def_step_size);
+    EXPECT_EQ(a.adaptive, b.adaptive);
+    EXPECT_TRUE(a.abs_tols.isApprox(b.abs_tols));
+    EXPECT_TRUE(a.rel_tols.isApprox(b.rel_tols));
+    EXPECT_EQ(a.max_steps, b.max_steps);
+    EXPECT_EQ(a.enable_vectorization, b.enable_vectorization);
+    EXPECT_EQ(a.vectorize_batch_calls, b.vectorize_batch_calls);
+    ASSERT_TRUE(std::holds_alternative<PIDController>(b.controller_variant));
+    EXPECT_DOUBLE_EQ(std::get<PIDController>(b.controller_variant).beta1_, 0.11);
+    EXPECT_EQ(a.error_norm_type, b.error_norm_type);
+    EXPECT_DOUBLE_EQ(a.max_step_change, b.max_step_change);
+    EXPECT_DOUBLE_EQ(a.event_residual_tol, b.event_residual_tol);
+    EXPECT_DOUBLE_EQ(a.event_abscissa_tol, b.event_abscissa_tol);
+    EXPECT_EQ(a.max_event_iters, b.max_event_iters);
+    EXPECT_EQ(a.use_hairer_wanner_initdt, b.use_hairer_wanner_initdt);
+}
+
 TEST(CopySettingsFromTest, CopyingMethodRebuildsSTMStepper) {
     DampedSHO ode(0.0);
     Integrator<DampedSHO> src(ode, IVPAlg::DOPRI54, 0.2);

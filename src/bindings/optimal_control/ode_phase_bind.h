@@ -100,12 +100,38 @@ numpy.ndarray
         phase.def("get_defect", &ODEPhase<DODE>::get_defect,
                   R"doc(Return the ODE defect VectorFunction for the active transcription mode.
 
+The function evaluates the same mathematics as the transcription with its
+flags, through the type-erased ODE, so it is slower than the solver's own.
+Without automatic scaling the values agree with the transcription up to
+rounding. With automatic scaling, this function stays in user units, and in
+central shooting the integrator then takes other steps than in the
+transcription.
+
+For interpolated controls, the input is `CS` cardinal-state blocks of
+``[state, time, controls]`` followed by one ``[ODE parameters]`` block. LGL3,
+LGL5 and LGL7 use ``CS = 2, 3, 4``; Trapezoidal uses two cardinal-state
+blocks.
+
+With ``BlockConstant`` controls and an ODE that has controls or parameters,
+LGL3/5/7 and Trapezoidal take cardinal-state blocks of ``[state, time]`` (two
+for Trapezoidal), followed by one ``[controls, ODE parameters]`` block. With
+neither controls nor parameters there is no trailing block.
+
+CentralShooting takes
+``[state1, time1, controls1, state2, time2, controls2, ODE parameters]``.
+
+The output is the defect residual: ``(CS - 1) * x_vars`` rows for LGL and
+``x_vars`` rows for Trapezoidal and CentralShooting.
+
+The function is built from the current settings of the phase, so after a
+change of settings it can differ from the function of an earlier
+transcription.
+
 Returns
 -------
 VectorFunction
-    A type-erased defect function matching the phase's current
-    transcription scheme (LGL3, LGL5, LGL7, Trapezoidal, or
-    CentralShooting).
+    A copy of the type-erased defect function; later changes to the phase
+    do not change it.
 )doc");
     }
 };
