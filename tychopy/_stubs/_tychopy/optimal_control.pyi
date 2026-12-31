@@ -978,7 +978,8 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
             dynamics-defect Lagrange multipliers, which are defined at the defect
             points and then linearly interpolated (extrapolated at the endpoints) onto
             the trajectory nodes. Only meaningful after a successful
-            :meth:`solve`.
+            :meth:`solve`. With automatic scaling the returned costates are in
+            scaled units.
         """
 
     def return_traj_error(self) -> list[numpy.ndarray]:
@@ -1033,7 +1034,8 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
         -------
         list of numpy.ndarray
             Per-application multiplier vectors for the constraint. Only meaningful
-            after a successful :meth:`solve`.
+            after a successful :meth:`solve`. With automatic scaling these
+            multipliers are in scaled units.
         """
 
     def return_equal_con_vals(self, arg: int, /) -> list[numpy.ndarray]:
@@ -1083,7 +1085,8 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
         -------
         list of numpy.ndarray
             Per-application multiplier vectors. Only meaningful after a successful
-            :meth:`solve`.
+            :meth:`solve`. With automatic scaling these multipliers are in scaled
+            units.
         """
 
     def return_inequal_con_vals(self, arg: int, /) -> list[numpy.ndarray]:
@@ -3094,7 +3097,8 @@ class OptimalControlProblem(_tychopy.solvers.OptimizationProblemBase):
         Returns
         -------
         list of numpy.ndarray
-            Per-application Lagrange multiplier vectors.
+            Per-application Lagrange multiplier vectors. With automatic scaling these
+            multipliers are in scaled units.
         """
 
     def return_link_inequal_con_vals(self, arg: int, /) -> list[numpy.ndarray]:
@@ -3124,7 +3128,8 @@ class OptimalControlProblem(_tychopy.solvers.OptimizationProblemBase):
         Returns
         -------
         list of numpy.ndarray
-            Per-application Lagrange multiplier vectors.
+            Per-application Lagrange multiplier vectors. With automatic scaling these
+            multipliers are in scaled units.
         """
 
     def return_link_equal_con_scales(self, arg: int, /) -> numpy.ndarray:

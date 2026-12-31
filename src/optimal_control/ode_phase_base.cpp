@@ -1372,6 +1372,36 @@ void tycho::oc::ODEPhaseBase::update_objective_scales(double scale) {
     }
 }
 
+void tycho::oc::ODEPhaseBase::fill_objective_piece_scales(
+    std::vector<double> &piece_scales) const {
+    auto record = [&](int global_index, double scale) {
+        if (global_index >= 0 && global_index < static_cast<int>(piece_scales.size())) {
+            piece_scales[global_index] = scale;
+        }
+    };
+    for (const auto &[key, obj] : this->user_state_objectives_) {
+        record(obj.global_index_, this->auto_scaling_ ? obj.output_scales_[0] : 1.0);
+    }
+    for (const auto &[key, obj] : this->user_integrands_) {
+        double scale = 1.0;
+        if (this->auto_scaling_) {
+            scale = obj.output_scales_[0] / this->xtup_units_[this->t_var()];
+        }
+        record(obj.global_index_, scale);
+    }
+}
+
+double tycho::oc::ODEPhaseBase::objective_in_caller_scale(double solver_value,
+                                                          const Eigen::VectorXd &x) const {
+    if (this->problem_ == nullptr) {
+        return solver_value;
+    }
+    const hven::AssemblyDeclaration &declaration = this->problem_->declaration();
+    std::vector<double> piece_scales(declaration.objectives.size(), 1.0);
+    this->fill_objective_piece_scales(piece_scales);
+    return BackendProblemBase::rescale_objective(solver_value, x, declaration, piece_scales);
+}
+
 void tycho::oc::ODEPhaseBase::transcribe_var_bounds(TranscriptionDeclaration &declaration,
                                                     int pnum) {
     if (this->user_var_bounds_.empty()) {

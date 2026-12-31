@@ -439,7 +439,8 @@ list of numpy.ndarray
     dynamics-defect Lagrange multipliers, which are defined at the defect
     points and then linearly interpolated (extrapolated at the endpoints) onto
     the trajectory nodes. Only meaningful after a successful
-    :meth:`solve`.
+    :meth:`solve`. With automatic scaling the returned costates are in
+    scaled units.
 )doc");
     obj.def("return_traj_error", &ODEPhaseBase::return_traj_error,
             R"doc(Return the discretization-error estimate of the current trajectory.
@@ -490,7 +491,8 @@ Returns
 -------
 list of numpy.ndarray
     Per-application multiplier vectors for the constraint. Only meaningful
-    after a successful :meth:`solve`.
+    after a successful :meth:`solve`. With automatic scaling these
+    multipliers are in scaled units.
 )doc");
     obj.def("return_equal_con_vals", &ODEPhaseBase::return_equal_con_vals,
             R"doc(Return the residual values of an equality constraint from the last solve.
@@ -535,7 +537,8 @@ Returns
 -------
 list of numpy.ndarray
     Per-application multiplier vectors. Only meaningful after a successful
-    :meth:`solve`.
+    :meth:`solve`. With automatic scaling these multipliers are in scaled
+    units.
 )doc");
     obj.def("return_inequal_con_vals", &ODEPhaseBase::return_inequal_con_vals,
             R"doc(Return the residual values of an inequality constraint from the last solve.

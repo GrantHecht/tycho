@@ -261,7 +261,8 @@ index : int
 Returns
 -------
 list of numpy.ndarray
-    Per-application Lagrange multiplier vectors.
+    Per-application Lagrange multiplier vectors. With automatic scaling these
+    multipliers are in scaled units.
 )doc");
 
     obj.def("return_link_inequal_con_vals",
@@ -292,7 +293,8 @@ index : int
 Returns
 -------
 list of numpy.ndarray
-    Per-application Lagrange multiplier vectors.
+    Per-application Lagrange multiplier vectors. With automatic scaling these
+    multipliers are in scaled units.
 )doc");
 
     obj.def("return_link_equal_con_scales",

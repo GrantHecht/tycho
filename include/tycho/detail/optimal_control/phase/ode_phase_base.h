@@ -1825,6 +1825,13 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     /// @endinternal
     void update_objective_scales(double scale);
 
+    /// @brief Fill the per-piece objective scales for this phase's objectives.
+    void fill_objective_piece_scales(std::vector<double> &piece_scales) const;
+
+    /// @brief Convert a stage's solver-scale objective to the caller's scale.
+    double objective_in_caller_scale(double solver_value,
+                                     const Eigen::VectorXd &x) const override;
+
     /// @internal
     /// @brief Validate that a lower-bound scale is strictly positive.
     /// @param lbscale  The lower-bound scale to check.

@@ -74,6 +74,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -412,6 +413,48 @@ void change_idle_engine(const void *engine, const std::function<void()> &change)
     change();
 }
 
+StageOutput BackendProblemBase::run_stage(EngineRef engine, Mode mode,
+                                          const Eigen::VectorXd &x0,
+                                          const hven::WarmStart *warm) {
+    StageOutput out = run_engine_stage(engine, mode, *this->problem_, x0, warm);
+    out.report_.objective_ = this->objective_in_caller_scale(out.report_.objective_, out.primal_);
+    return out;
+}
+
+double BackendProblemBase::rescale_objective(double solver_value, const Eigen::VectorXd &x,
+                                             const hven::AssemblyDeclaration &declaration,
+                                             const std::vector<double> &piece_scales) {
+    if (!std::isfinite(solver_value) || piece_scales.empty()) {
+        return solver_value;
+    }
+    if (x.size() != declaration.primal_vars ||
+        piece_scales.size() != declaration.objectives.size()) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+    const double first = piece_scales.front();
+    bool all_equal = true;
+    for (double scale : piece_scales) {
+        if (std::abs(scale - first) > 1e-12 * std::max(std::abs(first), std::abs(scale))) {
+            all_equal = false;
+            break;
+        }
+    }
+    if (all_equal) {
+        return solver_value / first;
+    }
+    double total = 0.0;
+    try {
+        for (std::size_t i = 0; i < piece_scales.size(); ++i) {
+            double value = 0.0;
+            declaration.objectives[i].objective(1.0, x, value);
+            total += value / piece_scales[i];
+        }
+    } catch (...) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+    return total;
+}
+
 SolveResult BackendProblemBase::solve(EngineRef engine, const SolveOptions &opts_in) {
     SolveOptions opts = opts_in;
 
@@ -531,8 +574,8 @@ SolveResult BackendProblemBase::solve(EngineRef engine, const SolveOptions &opts
         if (opts.presolve) {
             EngineRef presolve_engine =
                 opts.presolve_engine != nullptr ? *opts.presolve_engine : engine;
-            StageOutput out = run_engine_stage(presolve_engine, Mode::Feasible, *this->problem_,
-                                               this->initial_primal(), first_stage_warm);
+            StageOutput out = this->run_stage(presolve_engine, Mode::Feasible,
+                                              this->initial_primal(), first_stage_warm);
             this->accept_stage(out);
             append_stage(result, out, "presolve");
             // The main stage that follows is seeded by this stage's PRIMAL
@@ -547,8 +590,8 @@ SolveResult BackendProblemBase::solve(EngineRef engine, const SolveOptions &opts
 
         if (result.stages_.empty() || !interrupted(result.stages_.back())) {
             this->prepare_solve();
-            StageOutput main_out = run_engine_stage(
-                engine, opts.mode, *this->problem_,
+            StageOutput main_out = this->run_stage(
+                engine, opts.mode,
                 first_stage_primal.size() != 0 ? first_stage_primal : this->initial_primal(),
                 first_stage_warm);
             this->accept_stage(main_out);
@@ -581,10 +624,10 @@ SolveResult BackendProblemBase::solve(EngineRef engine, const SolveOptions &opts
                                "differently because their common.infinite_bound options differ), "
                                "so this stage ran cold, from the problem's own current point.";
             }
-            StageOutput polish_out = run_engine_stage(*opts.polish, Mode::Optimal, *this->problem_,
-                                                      this->initial_primal(),
-                                                      handoff_note.empty() ? &result.warm_
-                                                                           : nullptr);
+            StageOutput polish_out = this->run_stage(*opts.polish, Mode::Optimal,
+                                                     this->initial_primal(),
+                                                     handoff_note.empty() ? &result.warm_
+                                                                          : nullptr);
             this->accept_stage(polish_out);
             append_stage(result, polish_out, "polish");
             if (!handoff_note.empty()) {
@@ -716,8 +759,8 @@ AmrLoopOutcome BackendProblemBase::run_amr_loop(EngineRef engine, Mode mode, Sol
     auto run_one = [&](EngineRef eng, Mode m, const char *role, const hven::WarmStart *warm,
                        const Eigen::VectorXd &seed = Eigen::VectorXd()) -> StageOutput {
         this->prepare_solve();
-        StageOutput out = run_engine_stage(eng, m, *this->problem_,
-                                           seed.size() != 0 ? seed : this->initial_primal(), warm);
+        StageOutput out = this->run_stage(
+            eng, m, seed.size() != 0 ? seed : this->initial_primal(), warm);
         this->accept_stage(out);
         append_stage(r, out, role);
         return out;

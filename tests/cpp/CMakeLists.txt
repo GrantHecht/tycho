@@ -199,6 +199,8 @@ set(TYCHO_TEST_HEAVY_SOURCES
     solvers/test_pieces_nlp.cpp # file-local prefix: pieces_nlp_*
     # What the solver does when a model cannot be evaluated at a trial point.
     solvers/test_unevaluable_trial.cpp # file-local prefix: unevaluable_trial_*
+    # result.objective() in the caller's scale with automatic scaling on.
+    optimal_control/test_objective_scaling.cpp # file-local prefix: objective_scaling_*
 )
 
 #-------------------------------------------------------------------------------

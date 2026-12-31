@@ -1661,6 +1661,10 @@ struct OptimalControlProblemBase : BackendProblemBase {
     /// @endinternal
     void update_objective_scales(double scale);
 
+    /// @brief Convert a stage's solver-scale objective to the caller's scale.
+    double objective_in_caller_scale(double solver_value,
+                                     const Eigen::VectorXd &x) const override;
+
     /// @brief Transcribe the problem into its NLP, optionally printing diagnostics.
     /// @param showstats  Whether to print problem-size statistics.
     /// @param showfuns   Whether to print per-function details.

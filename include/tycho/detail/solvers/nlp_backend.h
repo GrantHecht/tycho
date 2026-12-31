@@ -46,6 +46,10 @@
 #include "tycho/detail/solvers/engines.h"
 #include "tycho/detail/utils/thread_pool.h"
 
+namespace hven {
+struct AssemblyDeclaration;
+}
+
 namespace tycho::solvers {
 
 /// The transcribed problem: the declaration a transcription laid and the
@@ -369,6 +373,28 @@ struct BackendProblemBase {
     ///        parameters flattened (Phase/OCP) or the active variables
     ///        vector (a bare VF problem), read AFTER prepare_solve() has run.
     virtual Eigen::VectorXd initial_primal() const = 0;
+
+    /// @brief Converts a solver-scale objective value to the caller's scale
+    ///        for the stage that ended at @p x, a point in solver variables.
+    ///        The default returns @p solver_value unchanged.
+    virtual double objective_in_caller_scale(double solver_value,
+                                             const Eigen::VectorXd &x) const {
+        (void)x;
+        return solver_value;
+    }
+
+    /// @brief Runs one stage and converts its reported objective to the
+    ///        caller's scale before the report is stored or copied.
+    StageOutput run_stage(EngineRef engine, Mode mode, const Eigen::VectorXd &x0,
+                          const hven::WarmStart *warm);
+
+    /// @brief Converts a solver-scale objective to the caller's scale from the
+    ///        per-piece scales of the solved transcription. Non-finite values
+    ///        stay as they are; no objectives leave the value unchanged; a
+    ///        wrong-sized point or an evaluation that throws gives NaN.
+    static double rescale_objective(double solver_value, const Eigen::VectorXd &x,
+                                    const hven::AssemblyDeclaration &declaration,
+                                    const std::vector<double> &piece_scales);
 
     /// @brief Writes one finished stage's primal/dual output back onto the
     ///        problem (and its post-optimality constraint info, when the
