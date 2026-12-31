@@ -1942,7 +1942,7 @@ struct OptimalControlProblemBase : BackendProblemBase {
         }
     }
 
-    /// @brief solve() hook: mirrors the old adaptive_mesh_ gate.
+    /// @brief solve() hook: whether adaptive mesh refinement is enabled.
     bool adaptive_mesh_enabled() const override { return this->adaptive_mesh_; }
 
     /// @brief solve() hook: this problem and every phase it holds share one

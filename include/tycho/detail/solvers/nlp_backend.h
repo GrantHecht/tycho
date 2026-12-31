@@ -597,8 +597,9 @@ struct BackendProblemBase {
 
     /// @brief Stages a batched (Jet) solve on this problem: jet_run() clones
     ///        `prototype` -- and, if staged, `opts.presolve_engine`/
-    ///        `opts.polish` too -- via clone_prototype(), once per jet_run()
-    ///        call, and calls this->solve() on the clones with `opts`.
+    ///        `opts.polish` too -- once per jet_run() call (hven::worker_options
+    ///        for IpmSolver/SqpSolver, clone_prototype() for IpoptSolver), and
+    ///        calls this->solve() on the clones with `opts`.
     ///        `prototype` (and any staged auxiliary engine) is never run
     ///        itself, only copied from. This is what lets one prototype (and
     ///        one presolve/polish engine) be shared as the job description

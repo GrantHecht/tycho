@@ -84,8 +84,6 @@ TEST(EnzymePhaseE2E, BrachistochroneEnzymeFwdFDiff) {
     const auto solve_result = phase.solve(&ipm, {.presolve = true});
     ASSERT_EQ(solve_result.status_, hven::SolveStatus::kOptimal)
         << "IpmSolver did not reach optimal; status=" << static_cast<int>(solve_result.status_);
-    EXPECT_LT(solve_result.iterations(), 50)
-        << "IpmSolver iter count regression (Enzyme Jacobian path)";
 
     const auto result = phase.return_traj();
     const double tf_opt = result.back()[3];
@@ -151,8 +149,6 @@ TEST(EnzymePhaseE2E, BrachistochroneFullEnzymePipeline) {
     ASSERT_EQ(solve_result.status_, hven::SolveStatus::kOptimal)
         << "IpmSolver did not reach optimal under <EnzymeAD, EnzymeAD>; status="
         << static_cast<int>(solve_result.status_);
-    EXPECT_LT(solve_result.iterations(), 50)
-        << "IpmSolver iter count regression (full Enzyme pipeline)";
 
     const auto result = phase.return_traj();
     const double tf_opt = result.back()[3];

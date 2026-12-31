@@ -2,9 +2,12 @@
 // Jet batch runner tests
 //
 // jet_run() -- the entry point Jet::map dispatches to on each pool worker --
-// clones the prototype engine set_jet_job() staged (via clone_prototype()),
-// plus any staged presolve/polish auxiliary engine, solves the clones with
-// the staged SolveOptions, and returns the deciding stage's status;
+// clones the prototype engine set_jet_job() staged, plus any staged
+// presolve/polish auxiliary engine, solves the clones with the staged
+// SolveOptions, and returns the deciding stage's status. IpmSolver and
+// SqpSolver clones are built from hven::worker_options() of the prototype's
+// options (one backend thread, silent output); an IpoptSolver clone comes
+// from clone_prototype().
 // last_result() reflects the call afterward. A problem that never had
 // set_jet_job() called on it refuses with std::logic_error, naming the
 // missing call -- Jet::map's own plumbing (single problem list, single
