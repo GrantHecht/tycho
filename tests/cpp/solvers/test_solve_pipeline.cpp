@@ -26,13 +26,17 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstddef>
 #include <exception>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 #include <Eigen/Core>
 
@@ -1021,6 +1025,269 @@ TEST(SolvePipeline, ConcurrentEngineUseRefuses) {
 
     SolveResult result = prob.solve(ref);
     EXPECT_TRUE(result.converged());
+}
+
+TEST(SolvePipeline, SamePhaseSolveFromIterationCallbackRefuses) {
+    const std::string expected =
+        "this phase or problem is already being solved, in another thread or from a callback of "
+        "its own solve; use a copy for each thread";
+    auto phase = TychoTest::make_brach_phase(50, 8);
+    phase->print_mesh_info_ = false;
+    phase->set_num_partitions(1);
+    IpmSolver outer;
+    quiet_ipm(outer);
+    outer.options().common.threads = 1;
+    IpmSolver inner;
+    quiet_ipm(inner);
+    inner.options().common.threads = 1;
+
+    bool attempted = false;
+    std::string message;
+    outer.engine().set_iteration_callback([&](const hven::IterationEvent &) {
+        if (!attempted) {
+            attempted = true;
+            try {
+                (void)phase->solve(inner);
+            } catch (const std::invalid_argument &e) {
+                message = e.what();
+            } catch (...) {
+                message = "wrong exception type";
+            }
+        }
+        return hven::CallbackAction::kContinue;
+    });
+
+    SolveResult result = phase->solve(outer);
+    EXPECT_TRUE(attempted);
+    EXPECT_EQ(message, expected);
+    EXPECT_TRUE(result.converged());
+
+    SolveResult again = phase->solve(inner);
+    EXPECT_TRUE(again.converged());
+}
+
+TEST(SolvePipeline, SamePhaseSolveInAnotherThreadRefuses) {
+    const std::string expected =
+        "this phase or problem is already being solved, in another thread or from a callback of "
+        "its own solve; use a copy for each thread";
+    auto phase = TychoTest::make_brach_phase(50, 8);
+    phase->print_mesh_info_ = false;
+    phase->set_num_partitions(1);
+    IpmSolver outer;
+    quiet_ipm(outer);
+    outer.options().common.threads = 1;
+    IpmSolver other;
+    quiet_ipm(other);
+    other.options().common.threads = 1;
+
+    std::mutex gate_mutex;
+    std::condition_variable gate_cv;
+    bool in_callback = false;
+    bool release = false;
+    outer.engine().set_iteration_callback([&](const hven::IterationEvent &) {
+        std::unique_lock<std::mutex> lock(gate_mutex);
+        in_callback = true;
+        gate_cv.notify_all();
+        gate_cv.wait(lock, [&] { return release; });
+        return hven::CallbackAction::kContinue;
+    });
+
+    SolveResult result;
+    std::exception_ptr error;
+    std::thread worker([&] {
+        try {
+            result = phase->solve(outer);
+        } catch (...) {
+            error = std::current_exception();
+        }
+    });
+
+    bool reached = false;
+    {
+        std::unique_lock<std::mutex> lock(gate_mutex);
+        reached = gate_cv.wait_for(lock, std::chrono::seconds(30), [&] { return in_callback; });
+    }
+    std::string message;
+    if (reached) {
+        try {
+            (void)phase->solve(other);
+            message = "no exception";
+        } catch (const std::invalid_argument &e) {
+            message = e.what();
+        } catch (...) {
+            message = "wrong exception type";
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(gate_mutex);
+        release = true;
+    }
+    gate_cv.notify_all();
+    worker.join();
+
+    EXPECT_TRUE(reached);
+    EXPECT_TRUE(error == nullptr);
+    EXPECT_EQ(message, expected);
+    if (!error) {
+        EXPECT_TRUE(result.converged());
+    }
+
+    SolveResult again = phase->solve(other);
+    EXPECT_TRUE(again.converged());
+}
+
+TEST(SolvePipeline, ProblemLatchRefusesPhaseHeldByOptimalControlProblem) {
+    const std::string expected =
+        "this phase or problem is already being solved, in another thread or from a callback of "
+        "its own solve; use a copy for each thread";
+    auto phase = TychoTest::make_brach_phase(50, 8);
+    phase->print_mesh_info_ = false;
+    phase->set_num_partitions(1);
+    OptimalControlProblemBase ocp;
+    ocp.add_phase(phase);
+    ocp.print_mesh_info_ = false;
+    IpmSolver outer;
+    quiet_ipm(outer);
+    outer.options().common.threads = 1;
+    IpmSolver inner;
+    quiet_ipm(inner);
+    inner.options().common.threads = 1;
+
+    bool attempted = false;
+    std::string message;
+    outer.engine().set_iteration_callback([&](const hven::IterationEvent &) {
+        if (!attempted) {
+            attempted = true;
+            try {
+                (void)phase->solve(inner);
+            } catch (const std::invalid_argument &e) {
+                message = e.what();
+            } catch (...) {
+                message = "wrong exception type";
+            }
+        }
+        return hven::CallbackAction::kContinue;
+    });
+
+    SolveResult ocp_result = ocp.solve(outer);
+    EXPECT_TRUE(attempted);
+    EXPECT_EQ(message, expected);
+    EXPECT_TRUE(ocp_result.converged());
+
+    SolveResult phase_result = phase->solve(inner);
+    EXPECT_TRUE(phase_result.converged());
+}
+
+TEST(SolvePipeline, ProblemLatchRefusesProblemHoldingPhaseAndReleasesItsOwnLatch) {
+    const std::string expected =
+        "this phase or problem is already being solved, in another thread or from a callback of "
+        "its own solve; use a copy for each thread";
+    auto phase = TychoTest::make_brach_phase(50, 8);
+    phase->print_mesh_info_ = false;
+    phase->set_num_partitions(1);
+    OptimalControlProblemBase ocp;
+    ocp.add_phase(phase);
+    ocp.print_mesh_info_ = false;
+    IpmSolver outer;
+    quiet_ipm(outer);
+    outer.options().common.threads = 1;
+    IpmSolver inner;
+    quiet_ipm(inner);
+    inner.options().common.threads = 1;
+
+    bool attempted = false;
+    std::string message;
+    outer.engine().set_iteration_callback([&](const hven::IterationEvent &) {
+        if (!attempted) {
+            attempted = true;
+            try {
+                (void)ocp.solve(inner);
+            } catch (const std::invalid_argument &e) {
+                message = e.what();
+            } catch (...) {
+                message = "wrong exception type";
+            }
+        }
+        return hven::CallbackAction::kContinue;
+    });
+
+    SolveResult phase_result = phase->solve(outer);
+    EXPECT_TRUE(attempted);
+    EXPECT_EQ(message, expected);
+    EXPECT_TRUE(phase_result.converged());
+
+    SolveResult ocp_result = ocp.solve(inner);
+    EXPECT_TRUE(ocp_result.converged());
+}
+
+TEST(SolvePipeline, DifferentPhasesSolveConcurrently) {
+    auto phase_a = TychoTest::make_brach_phase(50, 8);
+    auto phase_b = TychoTest::make_brach_phase(50, 8);
+    phase_a->print_mesh_info_ = false;
+    phase_b->print_mesh_info_ = false;
+    phase_a->set_num_partitions(1);
+    phase_b->set_num_partitions(1);
+    IpmSolver engine_a;
+    quiet_ipm(engine_a);
+    engine_a.options().common.threads = 1;
+    IpmSolver engine_b;
+    quiet_ipm(engine_b);
+    engine_b.options().common.threads = 1;
+
+    std::mutex gate_mutex;
+    std::condition_variable gate_cv;
+    bool in_callback = false;
+    bool release = false;
+    engine_a.engine().set_iteration_callback([&](const hven::IterationEvent &) {
+        std::unique_lock<std::mutex> lock(gate_mutex);
+        in_callback = true;
+        gate_cv.notify_all();
+        gate_cv.wait(lock, [&] { return release; });
+        return hven::CallbackAction::kContinue;
+    });
+
+    SolveResult result_a;
+    SolveResult result_b;
+    std::exception_ptr error_a;
+    std::thread worker([&] {
+        try {
+            result_a = phase_a->solve(engine_a);
+        } catch (...) {
+            error_a = std::current_exception();
+        }
+    });
+
+    bool reached = false;
+    {
+        std::unique_lock<std::mutex> lock(gate_mutex);
+        reached = gate_cv.wait_for(lock, std::chrono::seconds(30), [&] { return in_callback; });
+    }
+    std::string error_b;
+    if (reached) {
+        try {
+            result_b = phase_b->solve(engine_b);
+        } catch (const std::exception &e) {
+            error_b = e.what();
+        } catch (...) {
+            error_b = "wrong exception type";
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(gate_mutex);
+        release = true;
+    }
+    gate_cv.notify_all();
+    worker.join();
+
+    EXPECT_TRUE(reached);
+    EXPECT_TRUE(error_a == nullptr);
+    EXPECT_TRUE(error_b.empty()) << error_b;
+    if (!error_a) {
+        EXPECT_TRUE(result_a.converged());
+    }
+    if (error_b.empty()) {
+        EXPECT_TRUE(result_b.converged());
+    }
 }
 
 TEST(SolvePipeline, LastResultCachesTheReturn) {
@@ -2390,6 +2657,30 @@ TEST(SolvePipeline, InterruptedStageEndsTheSolve) {
         EXPECT_EQ(result.stages_.front().role_, "main");
         EXPECT_EQ(result.status_, hven::SolveStatus::kInterrupted);
     }
+}
+
+// The adaptive mesh loop stops on a main stage that ends kTimeLimit, whatever
+// mesh_abort_status is, leaving the mesh state cleared.
+TEST(SolvePipeline, MeshLoopStopsOnTimeLimit) {
+    auto phase = TychoTest::make_brach_phase(50, 8);
+    phase->print_mesh_info_ = false;
+    phase->set_num_partitions(1);
+    phase->set_adaptive_mesh(true);
+    phase->set_mesh_tol(1e-7);
+    phase->set_max_mesh_iters(4);
+    phase->mesh_converged_ = true;
+    IpmSolver ipm;
+    quiet_ipm(ipm);
+    ipm.options().common.threads = 1;
+    ipm.options().common.time_limit_seconds = 1e-9;
+
+    SolveResult result = phase->solve(&ipm);
+    ASSERT_EQ(result.stages_.size(), 1u);
+    EXPECT_EQ(result.stages_.front().role_, "main");
+    EXPECT_EQ(result.stages_.front().status_, hven::SolveStatus::kTimeLimit);
+    EXPECT_EQ(result.status_, hven::SolveStatus::kTimeLimit);
+    EXPECT_FALSE(phase->mesh_converged_);
+    EXPECT_TRUE(phase->get_mesh_iters().empty());
 }
 
 // The adaptive mesh loop stops on a main-stage status at least as severe as

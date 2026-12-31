@@ -2534,7 +2534,7 @@ class PhaseInterface(_tychopy.solvers.OptimizationProblemBase):
     @property
     def mesh_abort_status(self) -> _tychopy.solvers.SolveStatus:
         """
-        The mesh loop stops when a solve ends with a status at least this severe (SolveStatus, default kDiverging). The order is kOptimal, kAcceptable, kInterrupted, kIterationLimit, kWorkLimit, kTimeLimit, kStalled, kInfeasible, kDiverging, kNumericalError. An interrupted solve always stops the loop.
+        The mesh loop stops when a solve ends with a status at least this severe (SolveStatus, default kDiverging). The order is kOptimal, kAcceptable, kInterrupted, kIterationLimit, kWorkLimit, kTimeLimit, kStalled, kInfeasible, kDiverging, kNumericalError. An interrupted solve or a stage that ends at its time limit always stops the loop.
         """
 
     @mesh_abort_status.setter
@@ -3233,7 +3233,8 @@ class OptimalControlProblem(_tychopy.solvers.OptimizationProblemBase):
         The mesh loop stops when a solve ends with a status at least this severe
         (SolveStatus, default kDiverging). The order is kOptimal, kAcceptable,
         kInterrupted, kIterationLimit, kWorkLimit, kTimeLimit, kStalled, kInfeasible,
-        kDiverging, kNumericalError. An interrupted solve always stops the loop.
+        kDiverging, kNumericalError. An interrupted solve or a stage that ends at its time limit
+        always stops the loop.
         """
 
     @mesh_abort_status.setter

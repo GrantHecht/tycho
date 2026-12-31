@@ -26,7 +26,13 @@ options persisting between calls. An engine is also single-use at a time: a
 second `solve()` on an engine that is already inside one (as the main,
 presolve or polish engine of that call) raises `ValueError` ("this engine
 instance is already inside a solve; engines serve solves sequentially"). Using
-the same engine object in two roles within one call is allowed.
+the same engine object in two roles within one call is allowed. A problem or
+phase is also single-use at a time: solving it while it is already inside a
+solve, in another thread or from a callback of its own solve, raises
+`ValueError` ("this phase or problem is already being solved, in another thread
+or from a callback of its own solve; use a copy for each thread"); an
+`OptimalControlProblem` holds its phases for the duration, so a phase cannot be
+solved alone while the problem holding it is being solved.
 
 `IpmSolver`/`IPM` owns a live interior-point engine and keeps its matrix
 analysis (the symbolic analysis of the KKT sparsity pattern) between solves of
@@ -123,7 +129,7 @@ Options people set most (defaults from hven's table; Tycho sets
 | `common.feasibility_tol` | Equality and inequality residuals and declared bound violation; SQP's bound-activity tolerance. Finite, > 0. | `1e-6` |
 | `termination.complementarity_tol` | Barrier complementarity tolerance; `None` uses `common.optimality_tol` (IPM). Finite, > 0, or `None`. | `None` |
 | `common.max_iterations` | Iteration cap: per phase on the IPM, subproblems on SQP. IPM >= 1; SQP >= 0. | `1000` |
-| `common.time_limit_seconds` | Wall-clock limit (`kTimeLimit`) for each stage (presolve, main, polish) and each mesh iteration, not for the whole `solve()` call; `None` is no limit. > 0, or `None`. Not reproducible. | `None` |
+| `common.time_limit_seconds` | Wall-clock limit (`kTimeLimit`) for each stage (presolve, main, polish) and each mesh iteration, not for the whole `solve()` call; a main stage that reaches it ends the mesh loop, and a `polish=` stage after it still runs. `None` is no limit. > 0, or `None`. Not reproducible. | `None` |
 | `common.threads` | Backend factorization threads. SQP `0` leaves the process default; IPM must be >= 1. | IPM `8` (`HVEN_DEFAULT_IPM_THREADS`), SQP `0` |
 | `common.verbosity` | Console output: `kSilent`, `kWarnings`, `kSummary`, `kIterations`, `kDetail`. | hven `kSilent`; Tycho `kIterations` |
 | `termination.acceptable_iterations` | Consecutive iterates inside the acceptable tolerances before `kAcceptable`. >= 1 (IPM). | `15` |
@@ -204,6 +210,8 @@ is visible up front:
   feasibility-only mode.
 - an adaptive-mesh problem with an `IpoptSolver` as the main engine.
 - an engine named in any role that is already inside a solve.
+- a problem or phase that is already inside a solve, in another thread or from a
+  callback of its own solve (including a phase of a problem being solved).
 - a `warm=` payload whose declaration-identity stamp differs from the current
   transcription's (naming both digests; see below).
 - an argument of the wrong type, or an unrecognized `mode=` string.

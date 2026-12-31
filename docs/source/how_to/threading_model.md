@@ -38,6 +38,10 @@ A few facts about the threading model explain the behavior of the calls below:
   inside a single worker — the batched state-transition-matrix paths use this.
   The two compose, and SIMD is automatic where the dynamics support it; there is
   no knob to set.
+- **A problem or phase solves alone.** A `solve()` latches its problem object —
+  an `OptimalControlProblem` also latches each of its phases — so a second solve
+  of the same problem or phase from another thread, or from a callback of its
+  own solve, raises `ValueError`; use a copy for each thread.
 
 ## Query and set the thread count
 

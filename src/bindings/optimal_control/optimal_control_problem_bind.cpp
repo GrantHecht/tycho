@@ -368,7 +368,8 @@ call without ``presolve=``.
                R"doc(The mesh loop stops when a solve ends with a status at least this severe
 (SolveStatus, default kDiverging). The order is kOptimal, kAcceptable,
 kInterrupted, kIterationLimit, kWorkLimit, kTimeLimit, kStalled, kInfeasible,
-kDiverging, kNumericalError. An interrupted solve always stops the loop.)doc");
+kDiverging, kNumericalError. An interrupted solve or a stage that ends at its time limit
+always stops the loop.)doc");
 
     obj.def("set_adaptive_mesh", &OptimalControlProblemBase::set_adaptive_mesh,
             nb::arg("adaptive_mesh") = true, nb::arg("apply_to_phases") = true,

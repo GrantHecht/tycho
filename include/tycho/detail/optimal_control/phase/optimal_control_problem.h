@@ -233,7 +233,7 @@ struct OptimalControlProblemBase : BackendProblemBase {
     int max_mesh_iters_ = 10; ///< Maximum mesh-refinement iterations.
     /// The mesh loop stops at a status at least this severe, in hven::severity's order;
     /// kInfeasible and kStalled are below the default, so the loop goes on to the next mesh
-    /// after them.
+    /// after them. A main stage that ends kTimeLimit always stops the loop.
     hven::SolveStatus mesh_abort_status_ = hven::SolveStatus::kDiverging;
 
     bool mesh_converged_ = false; ///< Whether all adaptive phases have converged.
@@ -1872,6 +1872,18 @@ struct OptimalControlProblemBase : BackendProblemBase {
 
     /// @brief solve() hook: mirrors the old adaptive_mesh_ gate.
     bool adaptive_mesh_enabled() const override { return this->adaptive_mesh_; }
+
+    /// @brief solve() hook: this problem and every phase it holds share one
+    ///        concurrency latch with standalone phase solves.
+    std::vector<const void *> solve_identities() const override {
+        std::vector<const void *> identities;
+        identities.reserve(this->phases.size() + 1);
+        identities.push_back(this);
+        for (const auto &phase : this->phases) {
+            identities.push_back(phase.get());
+        }
+        return identities;
+    }
 
     /// @brief solve() hook: the multi-phase adaptive-mesh loop, built on
     ///        run_engine_stage. Defined in optimal_control_problem.cpp.

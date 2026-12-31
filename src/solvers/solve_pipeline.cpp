@@ -3,8 +3,9 @@
 // =============================================================================
 //
 // The staged solve() pipeline on BackendProblemBase: the refusal matrix,
-// the per-engine concurrency latch, the warm-start stamp pre-check, and the
-// presolve/main/polish stage sequence -- coded once here, for every concrete
+// the concurrency latch on engines and problems, the warm-start stamp
+// pre-check, and the presolve/main/polish stage sequence -- coded once here,
+// for every concrete
 // problem type (OptimizationProblem, ODEPhaseBase, OptimalControlProblemBase),
 // which supply only the hooks declared in nlp_backend.h.
 //
@@ -106,46 +107,64 @@ const void *engine_identity(EngineRef e) {
     return std::visit([](auto *p) -> const void * { return p; }, e);
 }
 
-/// @brief Process-wide set of engine identities presently inside a solve()
-///        call. One table keyed by the address serves all three engine classes
-///        because EngineRef erases which one it holds.
-std::mutex &engine_latch_mutex() {
+/// @brief Process-wide set of engine and problem identities presently inside
+///        a solve() call. One table keyed by the address serves every engine
+///        class and every problem type.
+std::mutex &solve_latch_mutex() {
     static std::mutex m;
     return m;
 }
-std::unordered_set<const void *> &engines_in_solve() {
+std::unordered_set<const void *> &identities_in_solve() {
     static std::unordered_set<const void *> s;
     return s;
 }
 
 constexpr const char *kEngineInSolve =
     "this engine instance is already inside a solve; engines serve solves sequentially";
+constexpr const char *kProblemInSolve =
+    "this phase or problem is already being solved, in another thread or from a callback of "
+    "its own solve; use a copy for each thread";
 
-/// @brief RAII latch on one engine identity: acquired in the constructor,
-///        released in the destructor, refusing a re-entrant acquire.
-class EngineLatch {
+/// @brief RAII latch on one identity: acquired in the constructor, released
+///        in the destructor, refusing a re-entrant acquire with `refusal`.
+class SolveLatch {
   public:
-    explicit EngineLatch(const void *key) : key_(key) {
-        std::lock_guard<std::mutex> lock(engine_latch_mutex());
-        if (!engines_in_solve().insert(key_).second) {
-            throw std::invalid_argument(kEngineInSolve);
+    SolveLatch(const void *key, const char *refusal) : key_(key) {
+        std::lock_guard<std::mutex> lock(solve_latch_mutex());
+        if (!identities_in_solve().insert(key_).second) {
+            throw std::invalid_argument(refusal);
         }
     }
-    EngineLatch(const EngineLatch &) = delete;
-    EngineLatch &operator=(const EngineLatch &) = delete;
-    EngineLatch(EngineLatch &&other) noexcept : key_(other.key_) { other.key_ = nullptr; }
-    EngineLatch &operator=(EngineLatch &&) = delete;
-    ~EngineLatch() {
+    SolveLatch(const SolveLatch &) = delete;
+    SolveLatch &operator=(const SolveLatch &) = delete;
+    SolveLatch(SolveLatch &&other) noexcept : key_(other.key_) { other.key_ = nullptr; }
+    SolveLatch &operator=(SolveLatch &&) = delete;
+    ~SolveLatch() {
         if (key_ == nullptr) {
             return;
         }
-        std::lock_guard<std::mutex> lock(engine_latch_mutex());
-        engines_in_solve().erase(key_);
+        std::lock_guard<std::mutex> lock(solve_latch_mutex());
+        identities_in_solve().erase(key_);
     }
 
   private:
     const void *key_;
 };
+
+/// @brief Latches every DISTINCT identity in `keys` for the call's duration,
+///        refusing the first one already inside another solve() with
+///        `refusal`.
+std::vector<SolveLatch> latch_identities(std::vector<const void *> keys, const char *refusal) {
+    std::sort(keys.begin(), keys.end());
+    keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+
+    std::vector<SolveLatch> latches;
+    latches.reserve(keys.size());
+    for (const void *k : keys) {
+        latches.emplace_back(k, refusal);
+    }
+    return latches;
+}
 
 /// @brief Latches every DISTINCT engine identity this solve() call names --
 ///        `engine` itself, plus `opts.presolve_engine`/`opts.polish` when set
@@ -153,7 +172,7 @@ class EngineLatch {
 ///        engine object in two roles within ONE call (e.g. polish == the
 ///        main engine) latches it once, not twice: that is sequential reuse
 ///        within one call, not concurrency across two.
-std::vector<EngineLatch> latch_solve_engines(EngineRef engine, const SolveOptions &opts) {
+std::vector<SolveLatch> latch_solve_engines(EngineRef engine, const SolveOptions &opts) {
     std::vector<const void *> keys;
     keys.push_back(engine_identity(engine));
     if (opts.presolve_engine != nullptr) {
@@ -162,15 +181,14 @@ std::vector<EngineLatch> latch_solve_engines(EngineRef engine, const SolveOption
     if (opts.polish != nullptr) {
         keys.push_back(engine_identity(*opts.polish));
     }
-    std::sort(keys.begin(), keys.end());
-    keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+    return latch_identities(std::move(keys), kEngineInSolve);
+}
 
-    std::vector<EngineLatch> latches;
-    latches.reserve(keys.size());
-    for (const void *k : keys) {
-        latches.emplace_back(k);
-    }
-    return latches;
+/// @brief Latches every DISTINCT problem and phase identity this solve() call
+///        names -- the problem itself, plus every phase an
+///        OptimalControlProblem holds -- for the call's duration.
+std::vector<SolveLatch> latch_solve_problems(std::vector<const void *> keys) {
+    return latch_identities(std::move(keys), kProblemInSolve);
 }
 
 /// @brief Appends one stage's report to `r.stages_`, tagging it with `role`.
@@ -387,8 +405,8 @@ class ClonedEngine {
 } // namespace
 
 void change_idle_engine(const void *engine, const std::function<void()> &change) {
-    std::lock_guard<std::mutex> lock(engine_latch_mutex());
-    if (engines_in_solve().contains(engine)) {
+    std::lock_guard<std::mutex> lock(solve_latch_mutex());
+    if (identities_in_solve().contains(engine)) {
         throw std::invalid_argument(kEngineInSolve);
     }
     change();
@@ -425,9 +443,12 @@ SolveResult BackendProblemBase::solve(EngineRef engine, const SolveOptions &opts
             engine_name(engine)));
     }
 
-    // Throws std::invalid_argument, naming the reason, if any named engine is
-    // already inside another solve() call. Held for the rest of this call.
-    std::vector<EngineLatch> latches = latch_solve_engines(engine, opts);
+    // Throws std::invalid_argument, naming the reason, if any named engine or
+    // this problem (or a phase it holds) is already inside another solve()
+    // call. Held for the rest of this call.
+    std::vector<SolveLatch> latches = latch_solve_engines(engine, opts);
+    std::vector<SolveLatch> problem_latches =
+        latch_solve_problems(this->solve_identities());
 
     // --- Transcription / wiring ---
     this->prepare_solve();
@@ -632,7 +653,7 @@ hven::SolveStatus BackendProblemBase::jet_run() {
         EngineRef presolve_ref{};
         EngineRef polish_ref{};
         {
-            std::lock_guard<std::mutex> lock(engine_latch_mutex());
+            std::lock_guard<std::mutex> lock(solve_latch_mutex());
             main_clone.emplace(*this->jet_prototype_);
             if (opts.presolve_engine != nullptr) {
                 presolve_clone.emplace(*opts.presolve_engine);
@@ -702,10 +723,12 @@ AmrLoopOutcome BackendProblemBase::run_amr_loop(EngineRef engine, Mode mode, Sol
         return out;
     };
 
-    // A main stage stops the loop when its status is at least as severe as
-    // mesh_abort_status, or when it was interrupted.
+    // A main stage stops the loop when its status is kTimeLimit, when its
+    // status is at least as severe as mesh_abort_status, or when it was
+    // interrupted.
     auto stop_mesh = [mesh_abort_status](const StageOutput &out) {
-        return hven::severity(out.report_.status_) >= hven::severity(mesh_abort_status) ||
+        return out.report_.status_ == hven::SolveStatus::kTimeLimit ||
+               hven::severity(out.report_.status_) >= hven::severity(mesh_abort_status) ||
                interrupted(out.report_);
     };
 

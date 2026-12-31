@@ -222,7 +222,7 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
                                                                               ///< aggregation.
     /// The mesh loop stops at a status at least this severe, in hven::severity's order;
     /// kInfeasible and kStalled are below the default, so the loop goes on to the next mesh
-    /// after them.
+    /// after them. A main stage that ends kTimeLimit always stops the loop.
     hven::SolveStatus mesh_abort_status_ = hven::SolveStatus::kDiverging;
 
     bool mesh_converged_ = false; ///< Whether the mesh has met the tolerance.

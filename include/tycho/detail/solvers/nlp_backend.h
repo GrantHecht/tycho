@@ -32,6 +32,7 @@
 #include <stdexcept>
 #include <string>
 #include <variant>
+#include <vector>
 
 #include <Eigen/Core>
 
@@ -275,7 +276,10 @@ struct BackendProblemBase {
     /// mesh error from; `engine`, `opts.presolve_engine` (if set) or
     /// `opts.polish` (if set) already inside another solve() call (a
     /// per-engine concurrency latch -- engines serve solves sequentially,
-    /// never concurrently). A `opts.presolve_engine` with
+    /// never concurrently), or this problem (or any phase an
+    /// OptimalControlProblem holds) already inside another solve() call (the
+    /// same latch, with its own refusal: a phase cannot be solved alone while
+    /// a problem holding it is being solved). A `opts.presolve_engine` with
     /// `opts.presolve == false` is not a refusal: it implies
     /// `presolve = true`.
     ///
@@ -384,6 +388,13 @@ struct BackendProblemBase {
     ///        the main stage. Base: false (a bare VF problem never does).
     virtual bool adaptive_mesh_enabled() const { return false; }
 
+    /// @brief The object identities the concurrency latch keys on for this
+    ///        problem: the problem itself, plus any phase objects a problem
+    ///        type owns. Base: only this object; OptimalControlProblemBase
+    ///        adds each of its phases, so a phase cannot be solved alone while
+    ///        a problem holding it is being solved, and vice versa.
+    virtual std::vector<const void *> solve_identities() const { return {this}; }
+
     /// @brief Runs the main stage as an adaptive-mesh loop: `active_
     ///        solve_options_->presolve` (if set) runs a Feasible stage
     ///        before mesh iteration 0 only, unless the override's own
@@ -426,7 +437,8 @@ struct BackendProblemBase {
     ///        pieces; `mesh_abort_status`/`max_mesh_iters`/`solve_only_first`/
     ///        `print_mesh_info` are the calling type's own settings, read by
     ///        the override and passed through unchanged. The loop stops when
-    ///        hven::severity(status) >= hven::severity(mesh_abort_status), or
+    ///        hven::severity(status) >= hven::severity(mesh_abort_status), when
+    ///        a main stage ends kTimeLimit (whatever mesh_abort_status is), or
     ///        when any stage ends kInterrupted. After a solved main stage
     ///        (kOptimal or kAcceptable), only an hven::EvaluationError from
     ///        `hooks.mesh_converged` is caught; after any other status, a
@@ -558,6 +570,8 @@ struct BackendProblemBase {
     ///        concurrency latch (solve()'s "this engine instance is already
     ///        inside a solve" guard), and every shared engine is left
     ///        exactly as cold as it started once the whole batch finishes.
+    ///        A problem instance is latched by its own solve() call, so it
+    ///        must appear in only one job of a batch at a time.
     ///
     ///        Refusal-matrix predicates that do not depend on engine/NLP
     ///        state (`polish=` with `mode=Feasible`, `presolve=`/
@@ -685,7 +699,9 @@ struct BackendProblemBase {
     ///        status. last_result() reflects this call afterward,
     ///        same as any other solve() call. Called by Jet::map on pool
     ///        worker threads (see the concurrency note on set_jet_job()
-    ///        above for why that is safe against shared engines).
+    ///        above for why that is safe against shared engines). This
+    ///        problem is latched for the duration of its solve() call, so
+    ///        two jet_run() calls on the same instance cannot overlap.
     ///
     /// jet_release() still runs when this->solve() throws, so a failed
     /// jet_run() leaves the problem in the same released state a successful

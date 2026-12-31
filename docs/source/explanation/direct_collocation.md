@@ -193,8 +193,8 @@ Tycho closes this gap with an **estimate–refine loop** (adaptive mesh
 refinement). After a solve, the phase estimates the discretization error in each
 interval, and if the worst (or aggregated) error exceeds the target tolerance, it
 builds a finer mesh — adding intervals where the error is concentrated — and
-re-solves, repeating until the tolerance is met or an iteration cap is hit. Two
-settings shape it:
+re-solves, repeating until the tolerance is met, an iteration cap is hit, or a
+solve ends at its time limit. Two settings shape it:
 
 - **`MeshErrorEstimators`** — how per-interval error is estimated. `DEBOOR`
   reuses the solve you already did (cheap); `INTEGRATOR` re-integrates the

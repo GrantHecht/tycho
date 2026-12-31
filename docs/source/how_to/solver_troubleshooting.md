@@ -302,8 +302,8 @@ print([stage.engine_notes.get("mesh_check") for stage in result.stages])
   [as above](#the-model-has-no-value). If it had not, find out first why the solve
   failed.
 - *Refinement goes on although the solves fail.* It stops at `kDiverging` and
-  `kNumericalError`, but not at `kInfeasible` or at the iteration limit. To stop at
-  every solve that does not converge:
+  `kNumericalError`, and at any time limit, but not at `kInfeasible` or at the iteration
+  limit. To stop at every solve that does not converge:
 
   ```python
   phase.mesh_abort_status = slv.SolveStatus.kIterationLimit

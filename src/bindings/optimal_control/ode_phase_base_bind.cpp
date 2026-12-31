@@ -2035,7 +2035,8 @@ without ``presolve=``.
                "The mesh loop stops when a solve ends with a status at least this severe "
                "(SolveStatus, default kDiverging). The order is kOptimal, kAcceptable, "
                "kInterrupted, kIterationLimit, kWorkLimit, kTimeLimit, kStalled, kInfeasible, "
-               "kDiverging, kNumericalError. An interrupted solve always stops the loop.");
+               "kDiverging, kNumericalError. An interrupted solve or a stage that ends at its "
+               "time limit always stops the loop.");
 
     obj.def_rw("num_extra_segs", &ODEPhaseBase::num_extra_segs_,
                "Extra segments added when refining a mesh interval (int, default 4).");
