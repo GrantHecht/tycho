@@ -24,7 +24,7 @@ jobs:
       CC: /opt/homebrew/opt/llvm/bin/clang
       CXX: /opt/homebrew/opt/llvm/bin/clang++
       CMAKE_BUILD_PARALLEL_LEVEL: '3'
-      SKBUILD_CMAKE_DEFINE: 'TYCHO_HEAVY_COMPILE_JOBS=1;CMAKE_C_COMPILER=/opt/homebrew/opt/llvm/bin/clang;CMAKE_CXX_COMPILER=/opt/homebrew/opt/llvm/bin/clang++'
+      SKBUILD_CMAKE_DEFINE: 'TYCHO_SIMD_ARCH=apple-m1;TYCHO_HEAVY_COMPILE_JOBS=1;CMAKE_C_COMPILER=/opt/homebrew/opt/llvm/bin/clang;CMAKE_CXX_COMPILER=/opt/homebrew/opt/llvm/bin/clang++'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -82,7 +82,7 @@ jobs:
       CC: clang-cl
       CXX: clang-cl
       CMAKE_BUILD_PARALLEL_LEVEL: '3'
-      SKBUILD_CMAKE_DEFINE: 'TYCHO_HEAVY_COMPILE_JOBS=2;CMAKE_C_COMPILER=C:/Program Files/LLVM/bin/clang-cl.exe;CMAKE_CXX_COMPILER=C:/Program Files/LLVM/bin/clang-cl.exe;CMAKE_C_COMPILER_AR=C:/Program Files/LLVM/bin/llvm-ar.exe;CMAKE_C_COMPILER_RANLIB=C:/Program Files/LLVM/bin/llvm-ranlib.exe;CMAKE_CXX_COMPILER_AR=C:/Program Files/LLVM/bin/llvm-ar.exe;CMAKE_CXX_COMPILER_RANLIB=C:/Program Files/LLVM/bin/llvm-ranlib.exe;CMAKE_LINKER=C:/Program Files/LLVM/bin/lld-link.exe'
+      SKBUILD_CMAKE_DEFINE: 'TYCHO_SIMD_ARCH=x86-64-v3;TYCHO_HEAVY_COMPILE_JOBS=2;CMAKE_C_COMPILER=C:/Program Files/LLVM/bin/clang-cl.exe;CMAKE_CXX_COMPILER=C:/Program Files/LLVM/bin/clang-cl.exe;CMAKE_C_COMPILER_AR=C:/Program Files/LLVM/bin/llvm-ar.exe;CMAKE_C_COMPILER_RANLIB=C:/Program Files/LLVM/bin/llvm-ranlib.exe;CMAKE_CXX_COMPILER_AR=C:/Program Files/LLVM/bin/llvm-ar.exe;CMAKE_CXX_COMPILER_RANLIB=C:/Program Files/LLVM/bin/llvm-ranlib.exe;CMAKE_LINKER=C:/Program Files/LLVM/bin/lld-link.exe'
       HVEN_ONEAPI_CACHE_KEY: windows-oneapi-2026.1.0.191-mkl.devel-openmp-v1
     steps:
       - name: Checkout repository
