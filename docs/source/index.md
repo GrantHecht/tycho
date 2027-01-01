@@ -26,7 +26,7 @@ Trajectory design and optimal control in C++ and Python
 A high-performance library for general optimal-control problems and space
 trajectory optimization. Problems are defined with composable, self-
 differentiating **VectorFunctions**, transcribed by **direct collocation**, and
-solved with the bundled **interior-point solver**.
+solved with the bundled **hven** nonlinear solvers.
 ```
 
 ::::{div} sd-text-center sd-pt-3 sd-pb-2
@@ -138,10 +138,13 @@ problems into sparse NLPs, with adaptive mesh refinement to certify the result.
 :::
 
 :::{grid-item}
-{octicon}`zap;1.3em;tycho-feature-icon` **Interior-point solver**
+{octicon}`zap;1.3em;tycho-feature-icon` **Built on hven**
 
-A bundled, high-performance sparse interior-point solver built for the large,
-structured nonlinear programs that trajectory optimization produces.
+Two sparse, high-performance solvers from the
+[hven](https://github.com/GrantHecht/hven) library come with Tycho: an
+interior-point method for solving large problems from a rough guess, and a
+sequential quadratic programming (SQP) method for polishing a solution or
+starting from a nearby one.
 :::
 
 :::{grid-item}
