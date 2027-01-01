@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(Tycho VERSION 0.2.0 LANGUAGES CXX)
+project(Tycho VERSION 0.2.1 LANGUAGES CXX)
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
 # Detect if Tycho is the top-level project or consumed as a subdirectory
