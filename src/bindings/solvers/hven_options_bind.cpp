@@ -102,7 +102,7 @@ double convert_real(nb::handle value, const std::string &name, const std::string
             throw_range_error(name, value, expected);
         throw_wrong_type(name, expected, value);
     }
-    return PyFloat_AS_DOUBLE(real.ptr());
+    return PyFloat_AsDouble(real.ptr());
 }
 
 template <class T>
@@ -147,13 +147,10 @@ T convert_value(nb::handle value, const std::string &name, const std::string &ex
         using U = typename T::value_type;
         if (!(nb::isinstance<nb::list>(value) || nb::isinstance<nb::tuple>(value)))
             throw_wrong_type(name, expected, value);
-        nb::object seq_object = nb::steal<nb::object>(PySequence_Fast(value.ptr(), ""));
-        PyObject *seq = seq_object.ptr();
-        const Py_ssize_t count = PySequence_Fast_GET_SIZE(seq);
+        nb::tuple items(value);
         T result;
-        result.reserve(static_cast<std::size_t>(count));
-        for (Py_ssize_t i = 0; i < count; ++i) {
-            nb::handle item = PySequence_Fast_GET_ITEM(seq, i);
+        result.reserve(items.size());
+        for (nb::handle item : items) {
             result.push_back(convert_value<U>(item, name, hven::detail::option_type_name<U>()));
         }
         return result;

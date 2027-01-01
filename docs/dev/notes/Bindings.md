@@ -434,7 +434,7 @@ Python numpy.ndarray (C-contiguous, CPU) <-> Eigen::Tensor<Scalar, N>
 The most important caster. Two-stage `from_python`:
 
 1. **numpy fast path** -- uses `nb::ndarray<double, c_contig, cpu>`. Zero-copy reference to the numpy buffer (but our caster copies into a VectorXd for ownership safety).
-2. **Sequence fallback** -- if not a numpy array, tries `PySequence_Fast()` to handle `list`, `tuple`, `range`, and other sequence types. Converts each element via `PyNumber_Float()`.
+2. **Sequence fallback** -- if not a numpy array, makes a tuple with `PySequence_Tuple()`, which handles `list`, `tuple`, `range`, and other sequence types, and converts each element via `PyNumber_Float()`. The tuple is needed because converting an element can run Python code that changes the list. Only functions of Python's stable ABI are used here, not the `PySequence_Fast_*` or `PyTuple_GET_*` macros.
 
 `from_cpp` **always copies** -- nanobind cannot safely share an Eigen vector's internal buffer with Python's GC (no owner object to prevent deallocation).
 
@@ -460,7 +460,7 @@ Used for indexing operations. Priority order in `from_python`:
 
 1. **`int`** -- `PyLong_Check` -> `int`
 2. **`str`** -- `PyUnicode_Check` -> `std::string`
-3. **Sequence** -- `PySequence_Fast`, then check first element:
+3. **Sequence** -- `PySequence_Tuple`, then check first element:
    - If first element is `str` -> `std::vector<std::string>`
    - Otherwise try as ints -> `Eigen::VectorXi`
 
