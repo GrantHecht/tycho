@@ -456,37 +456,6 @@ if(UNIX AND NOT APPLE)
   elseif(CMAKE_CXX_COMPILER_ID MATCHES "GCC|GNU")
     list(APPEND COMPILE_FLAGS "-fopenmp")
   endif()
-elseif(APPLE)
-  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    if(CMAKE_CXX_COMPILER_ID MATCHES "AppleClang")
-      # find_package(OpenMP) fails with AppleClang, so detect libomp manually.
-      find_path(TYCHO_OMP_INCLUDE_DIR omp.h
-          PATHS
-              /opt/homebrew/opt/libomp/include   # Apple Silicon Homebrew
-              /usr/local/opt/libomp/include      # Intel Mac Homebrew
-          REQUIRED
-      )
-      find_library(TYCHO_OMP_LIBRARY omp
-          PATHS
-              /opt/homebrew/opt/libomp/lib
-              /usr/local/opt/libomp/lib
-          REQUIRED
-      )
-      include_directories("${TYCHO_OMP_INCLUDE_DIR}")
-      get_filename_component(_tycho_omp_lib_dir "${TYCHO_OMP_LIBRARY}" DIRECTORY)
-      link_directories("${_tycho_omp_lib_dir}")
-      list(APPEND COMPILE_FLAGS "-Xclang")
-      list(APPEND COMPILE_FLAGS "-fopenmp")
-      list(APPEND OpenMP_CXX_FLAGS "-lomp")
-    else()
-      # With homebrew LLVM clang compiler on Mac, this seems to work well for 
-      # finding homebrew OpenMP 
-      find_package(OpenMP REQUIRED)
-
-      list(APPEND COMPILE_FLAGS "-fopenmp")
-      list(APPEND OpenMP_CXX_FLAGS "-lomp")
-    endif()
-  endif()
 endif()
 
 # Binding-specific compile flags: -Os (nanobind best practice) instead of -O3.
@@ -507,14 +476,9 @@ endif()
 # INCLUDE_DIRS/LINK_LIBS, lives in cmake/tycho_sparse_backend.cmake
 # (tycho_resolve_sparse_backend()).
 tycho_resolve_sparse_backend()
-
-# Handle OpenMP for Apple
-if (APPLE)
-  if(CMAKE_CXX_COMPILER_ID MATCHES "AppleClang")
-    list(APPEND LINK_LIBS ${OpenMP_CXX_FLAGS})
-  else()
-    list(APPEND LINK_LIBS OpenMP::OpenMP_CXX)
-  endif()
+if(SKBUILD AND NOT APPLE)
+  include(cmake/tycho_mkl_notices.cmake)
+  tycho_check_mkl_notices("${CMAKE_CURRENT_SOURCE_DIR}/notices")
 endif()
 
 if(ENABLE_PYTHON_BINDINGS)
@@ -548,13 +512,10 @@ endif()
 
 
 if(UNIX AND NOT APPLE)  # Linux (MKL group wrapping is in LINK_LIBS)
-  list(APPEND LINKER_FLAGS ${OpenMP_CXX_FLAGS} -Wl,--no-undefined)
+  list(APPEND LINKER_FLAGS -Wl,--no-undefined)
 elseif(APPLE)  # Apple Dynamic and Static Linking
-  list(APPEND LINKER_FLAGS ${OpenMP_CXX_FLAGS})
   list(APPEND LINKER_FLAGS "-Wl,-bind_at_load")
   list(APPEND LINKER_FLAGS "-Wl,-undefined,dynamic_lookup")
-else()  # Windows Static Linking
-  list(APPEND LINKER_FLAGS "${OpenMP_CXX_FLAGS}")
 endif()
 
 ###########################################################
@@ -685,34 +646,8 @@ include(CMakePackageConfigHelpers)
 # Variables substituted into tychoConfig.cmake.in
 if(APPLE)
     set(TYCHO_SPARSE_SOLVER "AccelerateSparse")
-    # macOS needs libomp linked explicitly. On Linux/Windows, MKL_LIBRARIES
-    # includes Intel's libiomp5 which satisfies OpenMP runtime linkage.
-    set(TYCHO_NEEDS_OPENMP ON)
-    # Derive libomp prefix from the library found at configure time.
-    # TYCHO_OMP_LIBRARY is set by the AppleClang find_library() block above;
-    # for Homebrew LLVM, find_package(OpenMP) handles it, but the config
-    # template still needs a hint path for consumer-side re-detection.
-    if(TYCHO_OMP_LIBRARY)
-        get_filename_component(_tycho_omp_lib_dir "${TYCHO_OMP_LIBRARY}" DIRECTORY)
-        get_filename_component(TYCHO_LIBOMP_DIR "${_tycho_omp_lib_dir}" DIRECTORY)
-    else()
-        # Homebrew LLVM fallback: OpenMP found via find_package; derive
-        # hint path for consumer-side libomp re-detection.
-        if(EXISTS "/opt/homebrew/opt/libomp/lib")
-            set(TYCHO_LIBOMP_DIR "/opt/homebrew/opt/libomp")
-        elseif(EXISTS "/usr/local/opt/libomp/lib")
-            set(TYCHO_LIBOMP_DIR "/usr/local/opt/libomp")
-        else()
-            set(TYCHO_LIBOMP_DIR "/opt/homebrew/opt/libomp")
-            message(WARNING
-                "tycho: could not detect libomp prefix for consumer hint. "
-                "Defaulting to ${TYCHO_LIBOMP_DIR}. Consumers may need to "
-                "install libomp: brew install libomp")
-        endif()
-    endif()
 else()
     set(TYCHO_SPARSE_SOLVER "MKL")
-    set(TYCHO_NEEDS_OPENMP OFF)
 endif()
 
 write_basic_package_version_file(

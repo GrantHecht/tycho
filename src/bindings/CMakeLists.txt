@@ -145,6 +145,15 @@ if(UNIX AND NOT APPLE)
     endif()
 endif()
 
+# A wheel must find Intel's OpenMP library (package intel-openmp) on the user's
+# machine: in <environment>/lib, seen from site-packages, or in lib/ beside the
+# module (`uv pip install --target`). No folder of this machine may stay in the
+# file; conda's compiler adds one through LDFLAGS.
+if(SKBUILD AND UNIX AND NOT APPLE)
+    set_target_properties(_tychopy PROPERTIES
+        INSTALL_RPATH "\$ORIGIN/../../../lib;\$ORIGIN/lib"
+        INSTALL_REMOVE_ENVIRONMENT_RPATH ON)
+endif()
 # Install rule for scikit-build-core: places _tychopy alongside the tychopy package in the wheel.
 install(TARGETS _tychopy LIBRARY DESTINATION .)
 

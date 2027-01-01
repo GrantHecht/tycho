@@ -221,10 +221,9 @@ endif()
 # Compile options required for correct ABI with header-template code.
 # Tycho's public headers contain Eigen types and template definitions that are
 # instantiated in the consumer's translation units. Consumers MUST compile with
-# matching SIMD, FP, and OpenMP flags to ensure:
+# matching SIMD and FP flags to ensure:
 #   - Eigen vectorization/alignment matches the library (prevents segfaults)
 #   - Floating-point semantics match for template ABI consistency
-#   - OpenMP runtime is linked (static libs contain OpenMP symbols)
 # Generator expressions ensure correct flags per compiler/platform, and work
 # in both build-tree and install-tree usage (CMake stores genexes as-is in
 # tychoTargets.cmake, evaluating them against the consumer's compiler).
@@ -253,9 +252,6 @@ target_compile_options(tycho INTERFACE
 target_compile_options(tycho INTERFACE
     $<$<AND:$<PLATFORM_ID:Linux>,$<CXX_COMPILER_ID:Clang>>:-fopenmp=libiomp5>
     $<$<AND:$<PLATFORM_ID:Linux>,$<CXX_COMPILER_ID:GNU>>:-fopenmp>
-    $<$<AND:$<PLATFORM_ID:Darwin>,$<CXX_COMPILER_ID:AppleClang>>:-Xclang>
-    $<$<AND:$<PLATFORM_ID:Darwin>,$<CXX_COMPILER_ID:AppleClang>>:-fopenmp>
-    $<$<AND:$<PLATFORM_ID:Darwin>,$<CXX_COMPILER_ID:Clang>,$<NOT:$<CXX_COMPILER_ID:AppleClang>>>:-fopenmp>
 )
 
 #-------------------------------------------------------------------------------

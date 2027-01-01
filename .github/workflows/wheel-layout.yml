@@ -23,15 +23,9 @@ jobs:
   # Build the wheel once, then immediately exercise it (import smoke test +
   # pytest suite) on this same runner.
   #
-  # Why import/test live here and not in a separate runner: the bundled
-  # _tychopy.so bakes ABSOLUTE rpaths to this runner's conda env and oneAPI
-  # install dirs (…/miniconda/envs/tycho/lib, …/oneapi/{mkl,compiler}/…/lib)
-  # for libmkl_rt / libiomp5. A bare downstream runner that only downloads the
-  # wheel has none of those dirs, so `import _tychopy` fails with
-  # "libiomp5.so: cannot open shared object file". The wheel is not yet
-  # self-contained (no auditwheel/MKL vendoring), so the only place it imports
-  # cleanly is the runner that built it. The wheel artifact is still uploaded
-  # for the static layout check, which needs no shared libraries.
+  # The module statically links MKL and finds Intel's OpenMP runtime in the
+  # environment's lib directory through its relative RPATH; the wheel's
+  # intel-openmp dependency supplies that library at install time.
   # ---------------------------------------------------------------------------
   build:
     runs-on: ubuntu-latest
@@ -64,7 +58,8 @@ jobs:
           echo "deb [signed-by=/usr/share/keyrings/oneapi-archive-keyring.gpg] https://apt.repos.intel.com/oneapi all main" \
             | sudo tee /etc/apt/sources.list.d/oneAPI.list
           sudo apt-get update
-          sudo apt-get install -y intel-oneapi-mkl-devel
+          # This version belongs to notices/intel-mkl-*.txt; the build compares them.
+          sudo apt-get install -y intel-oneapi-mkl-devel-2026.2
 
       - name: Build wheel
         shell: bash -el {0}
@@ -89,9 +84,9 @@ jobs:
 
       - name: Smoke-test wheel import (fresh venv, no setvars.sh)
         # Deliberately does NOT source /opt/intel/oneapi/setvars.sh: setvars.sh
-        # exports LD_LIBRARY_PATH with the same MKL/iomp5 dirs the .so bakes
-        # into rpath, which would mask an rpath bug. The .so must import via its
-        # baked rpath alone (those dirs exist on this build runner).
+        # exports LD_LIBRARY_PATH with the build machine's MKL/iomp5 dirs, which
+        # would mask a broken relative RPATH. The .so must resolve libiomp5
+        # from the environment via its RPATH and the intel-openmp dependency.
         run: |
           set -euo pipefail
           wheel=$(ls /tmp/wheels/tychopy-*.whl | head -1)
@@ -102,7 +97,8 @@ jobs:
           so=$(ls /tmp/wheel-venv/lib/python3.13/site-packages/_tychopy*.so)
           echo "Bundled .so RUNPATH (informational):"
           readelf -d "$so" | grep -E 'RPATH|RUNPATH' || true
-          /tmp/wheel-venv/bin/python -c "import _tychopy; import tychopy; print(_tychopy.__file__)"
+          cd /tmp  # away from ./tychopy of the checkout
+          /tmp/wheel-venv/bin/python -c "import tychopy, _tychopy; print(_tychopy.__file__)"
 
       - name: Run pytest suite (against the installed wheel)
         env:
@@ -163,3 +159,93 @@ jobs:
           # dropped the first zip entry because python -m zipfile -l
           # emits only one header row, not two.
           python scripts/inspect_wheel_layout.py "$wheel"
+
+      - name: Check runtime RPATH and needed libraries
+        run: |
+          set -euo pipefail
+          wheel=$(ls /tmp/wheels/tychopy-*.whl | head -1)
+          rm -rf /tmp/wheel-unpacked
+          mkdir -p /tmp/wheel-unpacked
+          unzip -q "$wheel" -d /tmp/wheel-unpacked
+          shopt -s nullglob
+          sos=(/tmp/wheel-unpacked/_tychopy.cpython-*.so)
+          if [ "${#sos[@]}" -ne 1 ]; then
+            echo "::error::expected one _tychopy module in wheel, found ${#sos[@]}"
+            exit 1
+          fi
+          so="${sos[0]}"
+          rpath=$(readelf -d "$so" | sed -nE 's/.*\((RPATH|RUNPATH)\).*Library (r|run)path: \[(.*)\]/\3/p')
+          echo "RPATH/RUNPATH: ${rpath:-<none>}"
+          if [ "$rpath" != '$ORIGIN/../../../lib:$ORIGIN/lib' ]; then
+            echo "::error::_tychopy RPATH/RUNPATH is not exactly \$ORIGIN/../../../lib:\$ORIGIN/lib"
+            exit 1
+          fi
+          needed=$(readelf -d "$so" | sed -nE 's/.*\(NEEDED\).*Shared library: \[(.*)\]/\1/p')
+          echo "NEEDED:"
+          printf '  %s\n' $needed
+          allowed='libiomp5.so libm.so.6 libstdc++.so.6 libgcc_s.so.1 libc.so.6 ld-linux-x86-64.so.2 libdl.so.2 libpthread.so.0 librt.so.1'
+          for lib in $needed; do
+            case " $allowed " in
+              *" $lib "*) ;;
+              *)
+                echo "::error::_tychopy needs $lib, which is not in the allowed list"
+                exit 1
+                ;;
+            esac
+          done
+
+  # ---------------------------------------------------------------------------
+  # Install the wheel into a fresh environment with only its PyPI dependencies,
+  # verify the Intel OpenMP runtime comes from inside that environment, and
+  # solve a small optimal control problem.
+  # ---------------------------------------------------------------------------
+  import-clean:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: tycho-wheel
+          path: /tmp/wheels
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install wheel into a fresh environment
+        run: |
+          set -euo pipefail
+          wheel=$(ls /tmp/wheels/tychopy-*.whl | head -1)
+          python3.13 -m venv /tmp/clean-venv
+          /tmp/clean-venv/bin/python -m pip install --upgrade pip
+          /tmp/clean-venv/bin/python -m pip install "$wheel"
+      - name: Import wheel and verify loaded libiomp5.so
+        run: |
+          set -euo pipefail
+          cd /tmp  # away from ./tychopy of the checkout
+          /tmp/clean-venv/bin/python - <<'PY'
+          import pathlib
+          import sys
+
+          import tychopy
+          import _tychopy
+
+          loaded = set()
+          maps = pathlib.Path("/proc/self/maps").read_text().splitlines()
+          for line in maps:
+              fields = line.split(maxsplit=5)
+              if len(fields) == 6 and pathlib.Path(fields[5]).name == "libiomp5.so":
+                  loaded.add(fields[5])
+          loaded = sorted(loaded)
+          print("Loaded libiomp5.so:", loaded)
+          if len(loaded) != 1:
+              raise SystemExit(f"expected exactly one libiomp5.so, found {len(loaded)}")
+          env = pathlib.Path(sys.prefix).resolve()
+          lib = pathlib.Path(loaded[0]).resolve()
+          if not lib.is_relative_to(env):
+              raise SystemExit(f"{lib} is not inside the environment {env}")
+          PY
+      - name: Solve a small optimal control problem
+        # Fails if the script fails or its solve does.
+        run: /tmp/clean-venv/bin/python scripts/run_examples.py --filter Brachistochrone
