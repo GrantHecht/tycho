@@ -131,6 +131,20 @@ endif()
 # Linux/Windows: tycho provides LINK_LIBS (MKL, threads, dl) transitively.
 # Linux: no --no-undefined — Python symbols are resolved at runtime by the interpreter.
 
+# Linux: keep the functions of a static MKL inside the module. When the module
+# exports them and another library (Anaconda's NumPy, for example) has already
+# made its own MKL visible in the process, the loader sends calls of this module
+# to that other MKL. Windows exports only marked functions, and macOS has no MKL.
+if(UNIX AND NOT APPLE)
+    set(_TYCHOPY_MKL_ARCHIVES ${MKL_LIBRARIES})
+    list(FILTER _TYCHOPY_MKL_ARCHIVES INCLUDE REGEX "\\.a$")
+    if(_TYCHOPY_MKL_ARCHIVES)
+        list(TRANSFORM _TYCHOPY_MKL_ARCHIVES REPLACE ".*/" "")
+        list(JOIN _TYCHOPY_MKL_ARCHIVES ":" _TYCHOPY_MKL_ARCHIVES)
+        target_link_options(_tychopy PRIVATE "LINKER:--exclude-libs,${_TYCHOPY_MKL_ARCHIVES}")
+    endif()
+endif()
+
 # Install rule for scikit-build-core: places _tychopy alongside the tychopy package in the wheel.
 install(TARGETS _tychopy LIBRARY DESTINATION .)
 
