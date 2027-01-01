@@ -213,14 +213,61 @@ class TestLambertBatchVectorized(unittest.TestCase):
             np.testing.assert_allclose(V1s_t[i, :], v1, rtol=1e-12)
             np.testing.assert_allclose(V2s_t[i, :], v2, rtol=1e-12)
 
+    def test_batch_vectorized_independent_of_neighbours(self):
+        # A problem that has converged waits for the slowest one of its pack and
+        # must not change meanwhile. So its solution does not depend on the order
+        # of the problems, apart from rounding. Near-parabolic transfers are left
+        # out: there the time equation itself loses digits.
+        n = 200_000
+        rng = np.random.default_rng(7)
+        thetas = np.deg2rad(rng.uniform(10.0, 150.0, n))
+        r2 = rng.uniform(0.5, 2.0, n)
+        R1s = np.tile(np.array([[1.0], [0.0], [0.0]]), (1, n))
+        R2s = np.vstack([r2 * np.cos(thetas), r2 * np.sin(thetas), np.zeros(n)])
+        dts = rng.uniform(0.5, 3.5, n)
+        lws = [False] * n
+
+        def solve(order):
+            V1s, V2s = np.zeros((3, n)), np.zeros((3, n))
+            R2o = np.asfortranarray(R2s[:, order])
+            codes = typy.astro.lambert_izzo(
+                R1s, R2o, dts[order], self.MU, lws, V1s, V2s, 0, True
+            )
+            V1, V2, failed = np.empty((3, n)), np.empty((3, n)), np.empty(n)
+            V1[:, order], V2[:, order], failed[order] = V1s, V2s, codes
+            return V1, V2, failed
+
+        V1a, V2a, failed_a = solve(np.arange(n))
+        V1b, V2b, failed_b = solve(rng.permutation(n))
+        energy = 0.5 * np.sum(V1a**2, axis=0) - self.MU
+        keep = ~(np.abs(energy) <= 0.05)  # keeps NaN, which then fails below
+        self.assertFalse(failed_a[keep].any() or failed_b[keep].any())
+        for a, b in ((V1a, V1b), (V2a, V2b)):
+            change = np.linalg.norm(a - b, axis=0) / np.linalg.norm(a, axis=0)
+            self.assertLess(change[keep].max(), 1e-12)
+
+    def test_invalid_problem_leaves_its_pack_alone(self):
+        # One problem without a solution in each pack: the other seven still
+        # converge, to the same solution as without it.
+        n = 80_000
+        rng = np.random.default_rng(3)
+        thetas = np.deg2rad(rng.uniform(10.0, 150.0, n))
+        R1s = np.tile(np.array([[1.0], [0.0], [0.0]]), (1, n))
+        R2s = np.vstack([np.cos(thetas), np.sin(thetas), np.zeros(n)])
+        dts = rng.uniform(2.0, 4.0, n)  # elliptic for all these angles
+        lws = [False] * n
+        good = np.arange(n) % 8 != np.arange(n) // 8 % 8  # each place in turn
+        V1a, V2a = np.zeros((3, n)), np.zeros((3, n))
+        V1b, V2b = np.zeros((3, n)), np.zeros((3, n))
+        typy.astro.lambert_izzo(R1s, R2s, dts, self.MU, lws, V1a, V2a, 0, True)
+        dts[~good] = np.nan
+        codes = typy.astro.lambert_izzo(R1s, R2s, dts, self.MU, lws, V1b, V2b, 0, True)
+        np.testing.assert_array_equal(codes != 0, ~good)
+        np.testing.assert_allclose(V1b[:, good], V1a[:, good], rtol=0, atol=1e-12)
+        np.testing.assert_allclose(V2b[:, good], V2a[:, good], rtol=0, atol=1e-12)
+
     def test_vectorized_collinear_exitcodes(self):
-        # NEW BEHAVIOR: passes only after rebuilding against the
-        # updated lambert_solvers_bind.cpp. On the pre-Task-10 .so, the
-        # vectorized packed loop does *not* promote the "NaN-with-success"
-        # collinear exit code (verified: codes stayed all-zero even though
-        # V1s/V2s were NaN at both collinear indices below), so this test
-        # is expected to fail until the branch's binding changes are built.
-        #
+        # Collinear points give NaN velocities, which must come with a nonzero code.
         # One collinear problem inside the packed SIMD lane (index 3, the
         # 4th of the first 8-wide pack) and one in the scalar remainder
         # (index 9, the last of the 2-wide tail).
