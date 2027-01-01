@@ -171,6 +171,14 @@ compiler is on `$CC`/`$CXX` in the active env — the conda toolchain
 installed above provides a binary that imports cleanly under the conda
 env.
 
+By default, the wheel is compiled for the processor of the building
+machine. For a wheel that runs on other machines, choose a fixed level,
+`x86-64-v3` (any x86-64 processor with AVX2) or `apple-m1`:
+
+```bash
+pip wheel . --no-deps -w dist/ -C cmake.define.TYCHO_SIMD_ARCH=x86-64-v3
+```
+
 ## Building the documentation
 
 The docs build is opt-in via the `BUILD_SPHINX_DOCS` CMake option.
@@ -224,6 +232,7 @@ The most commonly overridden CMake variables:
 | `BUILD_CPP_TESTS`             | `ON` to build C++ unit tests (Google Test via FetchContent).              |
 | `BUILD_CPP_BENCHMARKS`        | `ON` to build benchmarks (Google Benchmark via FetchContent).             |
 | `TYCHO_FP_MODE`               | Floating-point mode of tycho and hven: `STRICT` or `SAFER_FAST` (default). |
+| `TYCHO_SIMD_ARCH`             | Processor level of tycho and hven: `native` (default, this machine), an `-march` value such as `x86-64-v3` (AVX2), or an Apple `-mcpu` value such as `apple-m1`. A module for other machines needs a fixed level. |
 | `TYCHO_HEAVY_COMPILE_JOBS`    | Override the auto-detected heavy-TU job-pool depth (default: 1 per 10 GB).|
 
 Pass with `-D`, e.g.

@@ -70,7 +70,21 @@ endif()
 
 set(LINK_TIME_OPT FALSE)          ### DO LTO - Recommended for full release
 set(CLANG_MAX_INLINE_DEPTH 225)
-#set(BUILD_TYCHO_WHEEL TRUE)      ### CI Build for generic wheels
+
+# Processor level tycho and hven are compiled for.
+set(TYCHO_SIMD_ARCH "native" CACHE STRING
+    "Processor level tycho and hven are compiled for: native (this machine), an -march value such as x86-64-v3 (AVX2), or an Apple -mcpu value such as apple-m1.")
+if("${TYCHO_SIMD_ARCH}" STREQUAL "")
+    message(FATAL_ERROR
+        "TYCHO_SIMD_ARCH is empty. Set it to native (this machine), an -march value "
+        "such as x86-64-v3 (AVX2), or an Apple -mcpu value such as apple-m1.")
+endif()
+if(BUILD_TYCHO_WHEEL)
+    message(FATAL_ERROR
+        "BUILD_TYCHO_WHEEL was removed. Use -DTYCHO_SIMD_ARCH=x86-64-v3 (x86-64) "
+        "or -DTYCHO_SIMD_ARCH=apple-m1 (Apple Silicon) instead. In an existing build "
+        "folder also pass -UBUILD_TYCHO_WHEEL.")
+endif()
 
 # Floating-point optimization policy.
 # STRICT: no fast-math relaxations
@@ -357,6 +371,10 @@ if(TYCHO_USE_SYSTEM_EIGEN)
         "time. Build with the bundled Eigen (-DTYCHO_USE_SYSTEM_EIGEN=OFF).")
 endif()
 
+# hven is compiled for the same processor level as tycho. FORCE, so that a
+# changed TYCHO_SIMD_ARCH also reaches hven in an existing build folder.
+set(HVEN_SIMD_ARCH "${TYCHO_SIMD_ARCH}" CACHE STRING
+    "SIMD target for the hven subproject (follows TYCHO_SIMD_ARCH)." FORCE)
 # Both halves of the binary get the same floating-point mode, tycho's, because
 # they share Eigen's inline functions and the linker keeps one copy of each.
 # hven's own default is STRICT. Its few files that need strict floating point

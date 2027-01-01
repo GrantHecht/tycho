@@ -601,6 +601,7 @@ revisit `simd_math.h` and the rule-of-thumb above.
 | `Python_EXECUTABLE`           | Path to Python interpreter to build against                                                  |
 | `PYTHON_LOCAL_INSTALL_DIR`    | Site-packages directory to install into; defaults to `python -m site --user-site` if not set |
 | `TYCHO_FP_MODE`               | Floating-point mode of tycho and hven: `STRICT` or `SAFER_FAST` (default `SAFER_FAST`)      |
+| `TYCHO_SIMD_ARCH`             | Processor level of tycho and hven: `native` (default, this machine), an `-march` value such as `x86-64-v3` (AVX2), or an Apple `-mcpu` value such as `apple-m1`. A module for other machines needs a fixed level. |
 | `BUILD_SPHINX_DOCS`           | `ON` to also build documentation (requires Doxygen and the packages in `docs/requirements-docs.txt`) |
 | `BUILD_CPP_EXAMPLES`          | `ON` to build C++ example programs under `examples/cpp_examples/` (default OFF)              |
 | `BUILD_CPP_TESTS`             | `ON` to build C++ unit tests via Google Test (fetched via FetchContent)                       |

@@ -16,9 +16,6 @@
 # via PARENT_SCOPE; a macro avoids that entirely by executing directly in the
 # caller's scope, matching the behavior of the code this was extracted from.
 #
-# Extracted verbatim from the root CMakeLists.txt "Set Compiler Flags"
-# section -- no flag values were changed by this move.
-#
 # Prerequisites the caller must set before invoking (all read from caller
 # scope; the macro sets none of them itself):
 #
@@ -29,14 +26,13 @@
 #                   The spelling of -fno-finite-math-only that the active
 #                   Windows frontend accepts ("/clang:-..." under clang-cl).
 #                   Only read when WIN32 and TYCHO_FP_MODE=SAFER_FAST.
-#   BUILD_TYCHO_WHEEL
-#                   TRUE selects the portable wheel SIMD baseline (AVX2 /
-#                   apple-m1) and forces LTO; unset/FALSE selects -march=native.
-#   LINK_TIME_OPT   TRUE enables IPO/LTO. Ignored when BUILD_TYCHO_WHEEL forces
-#                   it on.
+#   TYCHO_SIMD_ARCH Processor level to compile for: native (default, this
+#                   machine), an -march value such as x86-64-v3 (AVX2), or an
+#                   Apple -mcpu value such as apple-m1. Empty values are
+#                   rejected by the root listfile.
+#   LINK_TIME_OPT   TRUE enables IPO/LTO.
 #   CLANG_MAX_INLINE_DEPTH
-#                   Value for Clang's -inline-threshold. Overwritten to 400 by
-#                   the wheel path; otherwise used as given.
+#                   Value for Clang's -inline-threshold, used as given.
 #   COMPILE_TIME_TRACE
 #                   ON adds -ftime-trace directory-wide (Clang only).
 ################################################################################
@@ -58,50 +54,15 @@ endif()
 
 
 ## Generic Binary Flags
-if(BUILD_TYCHO_WHEEL)
-    # Detect architecture for wheel builds
-    if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64|ARM64")
-        # ARM64 wheels are macOS-only (Apple Silicon); target M1 baseline
-        list(APPEND SIMD_FLAGS "-mcpu=apple-m1")
-        message(STATUS "Building ARM64 wheel targeting Apple M1+")
-    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
-        # x86-64 (Intel/AMD) - use AVX2 (x86-64-v3 flags written out for older compilers)
-        list(APPEND SIMD_FLAGS "-mcx16")
-        list(APPEND SIMD_FLAGS "-mpopcnt")
-        list(APPEND SIMD_FLAGS "-msse3")
-        list(APPEND SIMD_FLAGS "-msse4.1")
-        list(APPEND SIMD_FLAGS "-msse4.2")
-        list(APPEND SIMD_FLAGS "-mssse3")
-        list(APPEND SIMD_FLAGS "-mavx")
-        list(APPEND SIMD_FLAGS "-mavx2")
-        list(APPEND SIMD_FLAGS "-mbmi")
-        list(APPEND SIMD_FLAGS "-mbmi2")
-        list(APPEND SIMD_FLAGS "-mf16c")
-        list(APPEND SIMD_FLAGS "-mfma")
-        list(APPEND SIMD_FLAGS "-mlzcnt")
-        list(APPEND SIMD_FLAGS "-mmovbe")
-        list(APPEND SIMD_FLAGS "-mxsave")
-        message(STATUS "Building x86-64 wheel with AVX2 support")
-    else()
-        # Fallback for other architectures
-        list(APPEND SIMD_FLAGS "-march=native")
-        message(WARNING "Unknown architecture ${CMAKE_SYSTEM_PROCESSOR}, using -march=native")
-    endif()
-
-    # Windows runs out of ram with LINK_TIME_OPT on gh-actions
-    if(NOT WIN32)
-        if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
-            list(APPEND SIMD_FLAGS "-mtune=skylake")
-        endif()
-    endif()
-    set(LINK_TIME_OPT TRUE)   ### DO LTO - Recommended for full release
-    set(CLANG_MAX_INLINE_DEPTH 400)
-
-else()
+if(TYCHO_SIMD_ARCH STREQUAL "native")
     list(APPEND SIMD_FLAGS "-march=native")
     if(NOT WIN32)
         list(APPEND SIMD_FLAGS "-mtune=native")
     endif()
+elseif(TYCHO_SIMD_ARCH MATCHES "^apple-")
+    list(APPEND SIMD_FLAGS "-mcpu=${TYCHO_SIMD_ARCH}")
+else()
+    list(APPEND SIMD_FLAGS "-march=${TYCHO_SIMD_ARCH}")
 endif()
 
 
@@ -127,14 +88,8 @@ if(LINK_TIME_OPT)
   if(${CMAKE_CXX_COMPILER_ID} STREQUAL "Clang")
     if(WIN32)
         ## clang-cl flag
-        if(BUILD_TYCHO_WHEEL)
-            ## Do full LTO for CI builds since it is single threaded anyway
-            list(APPEND RELEASE_FLAGS "-flto=full")
-            list(APPEND RELEASE_FLAGS "/opt:lldltojobs=1")
-        else()
-            list(APPEND RELEASE_FLAGS "-flto=thin")
-            list(APPEND RELEASE_FLAGS "/opt:lldltojobs=8")
-        endif()
+        list(APPEND RELEASE_FLAGS "-flto=thin")
+        list(APPEND RELEASE_FLAGS "/opt:lldltojobs=8")
     else()
         set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
     endif()
