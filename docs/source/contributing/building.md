@@ -22,7 +22,7 @@ conda activate tycho
 pip install numpy scipy matplotlib spiceypy seaborn
 ```
 
-For all 34 Python example scripts to run (some need extra packages):
+For all 35 Python example scripts to run (some need extra packages):
 
 ```bash
 conda install -n tycho -c conda-forge basemap

@@ -10,7 +10,7 @@ exactly what runs.
 
 Each page shows the whole program: imports, the ODE definition, the initial
 guess, the phase (or multi-phase) setup, the solve, and a solution plot — plus
-the matching C++ builder-API source.
+the matching C++ builder-API source (the halo transfer is Python only).
 
 ::::{grid} 1 2 2 3
 :gutter: 3
@@ -57,6 +57,12 @@ Astrodynamics orbit-raising with a vector-norm control bound.
 Interpolated table data (`InterpTable1D`/`2D`) with adaptive mesh refinement.
 :::
 
+:::{grid-item-card} Halo transfer with lunar flybys
+:link: halo_transfer
+:link-type: doc
+Burn and coast phases in the Earth-Moon CRTBP, and three local optima.
+:::
+
 ::::
 
 ```{toctree}
@@ -70,4 +76,5 @@ van_der_pol
 multi_phase_cannon
 simple_low_thrust
 min_time_to_climb
+halo_transfer
 ```

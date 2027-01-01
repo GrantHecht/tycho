@@ -34,6 +34,9 @@ def apply():
             # Let the page background show through (no white box in dark mode).
             "figure.facecolor": "none",
             "axes.facecolor": "none",
+            "axes3d.xaxis.panecolor": "none",
+            "axes3d.yaxis.panecolor": "none",
+            "axes3d.zaxis.panecolor": "none",
             "savefig.facecolor": "none",
             "savefig.transparent": True,
             # Mid-steel chrome reads on both themes.

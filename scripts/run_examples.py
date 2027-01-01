@@ -68,6 +68,7 @@ ALL_EXAMPLES = [
     "CartPole.py",
     "FreeFlyingRobotExample.py",
     "GoddardRocket.py",
+    "HaloTransfer.py",
     "HangingChain.py",
     "Heteroclinic.py",
     "HyperSens.py",
