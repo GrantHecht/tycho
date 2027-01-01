@@ -8,8 +8,12 @@ Covers:
   - VectorXd / VectorXi type casters (list, tuple, numpy input / int32 dtype output)
   - Integer arguments (Python and NumPy integers accepted, other types refused)
   - ParsePythonArgs stability (stack, sum with repeated calls)
+  - Names of MKL functions that the module must not export (Linux)
 """
 
+import ctypes
+import os
+import sys
 import unittest
 from decimal import Decimal
 
@@ -990,6 +994,46 @@ class TestNumPartitionsValidation(unittest.TestCase):
         prob = ast.solvers.OptimizationProblem()
         prob.num_partitions = 4
         self.assertEqual(prob.num_partitions, 4)
+
+
+# ---------------------------------------------------------------------------
+# TestExportedNames
+# ---------------------------------------------------------------------------
+
+
+class _DlInfo(ctypes.Structure):
+    _fields_ = [
+        ("dli_fname", ctypes.c_char_p),
+        ("dli_fbase", ctypes.c_void_p),
+        ("dli_sname", ctypes.c_char_p),
+        ("dli_saddr", ctypes.c_void_p),
+    ]
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "a linker option for Linux")
+class TestExportedNames(unittest.TestCase):
+    """The module keeps its static MKL to itself: an exported MKL function can be
+    replaced by that of another MKL in the process, and the other way round."""
+
+    @staticmethod
+    def _exported_by_module(name):
+        lib = ctypes.CDLL(ast.__file__)
+        if not hasattr(lib, name):
+            return False
+        # The lookup also finds names in the libraries that the module needs.
+        info = _DlInfo()
+        address = ctypes.cast(getattr(lib, name), ctypes.c_void_p)
+        if not ctypes.CDLL(None).dladdr(address, ctypes.byref(info)):
+            return False
+        return os.path.samefile(os.fsdecode(info.dli_fname), ast.__file__)
+
+    def test_module_exports_its_init_function(self):
+        self.assertTrue(self._exported_by_module("PyInit__tychopy"))
+
+    def test_mkl_functions_are_not_exported(self):
+        for name in ("pardiso", "dpotrf_", "mkl_serv_allocate", "mkl_blas_dgemm"):
+            with self.subTest(name=name):
+                self.assertFalse(self._exported_by_module(name))
 
 
 if __name__ == "__main__":
