@@ -415,6 +415,10 @@ This ordering is enforced in `pch_nb.h`:
 #include <nanobind/stl/vector.h>
 ```
 
+### Integer Arguments
+
+nanobind converts integer arguments (`int`, `size_t`, ...) itself. It accepts Python integers (also `bool`) and everything that implements `__index__`, such as NumPy integers and integer arrays without dimensions. Floating-point numbers (including `np.float32`), strings, `Decimal`, `np.bool_` and arrays with one element raise `TypeError`. Our own casters for index lists (`VectorXi`, `VarIndexType`) still convert each element with `int()`, so `[1.7]` becomes index 1.
+
 ### Caster Reference
 
 #### `Eigen::Tensor<Scalar, N>` -- numpy ndarray
@@ -848,6 +852,8 @@ obj.def("integrate_parallel", ...,
 
 This allows Python threads to run while C++ threads do integration work.
 
+Code that takes the GIL with `nb::gil_scoped_acquire` must check `is_valid()` before it uses Python: from Python 3.15 on, taking the GIL can fail while the interpreter shuts down.
+
 ### `nb::is_operator()` on Python Dunder Methods
 
 All operator overloads use `nb::is_operator()`:
@@ -856,7 +862,7 @@ All operator overloads use `nb::is_operator()`:
 obj.def("__add__", [](const Derived &a, const Derived &b) { ... }, nb::is_operator());
 ```
 
-This tells nanobind the function is an operator, affecting error handling behavior (returns `NotImplemented` instead of raising `TypeError` for unsupported operand types).
+This tells nanobind the function is an operator, affecting error handling behavior (returns `NotImplemented` instead of raising `TypeError` for unsupported operand types). Do not use it for `__getitem__`: Python does not handle `NotImplemented` there, so `f["3"]` would return that object without an error.
 
 ### `__array_ufunc__ = None`
 
@@ -921,7 +927,7 @@ This creates a submodule `_tychopy.optimal_control.my_ode` with `ode`, `integrat
 ```cpp
 template <> struct type_caster<MyType> {
     NB_TYPE_CASTER(MyType, const_name("MyType"))
-    bool from_python(handle src, uint8_t flags, cleanup_list *cleanup) noexcept { ... }
+    bool from_python(handle src, uint32_t flags, cleanup_list *cleanup) noexcept { ... }
     static handle from_cpp(const MyType &src, rv_policy policy, cleanup_list *cleanup) { ... }
 };
 ```
@@ -937,7 +943,7 @@ template <> struct type_caster<MyType> {
 - [ ] Include paths use explicit subdirectory names (no shadowing)
 - [ ] New `.cpp` files added to `nanobind_add_module(_tychopy ...)` in `src/bindings/CMakeLists.txt`
 - [ ] `nb::arg(...).none()` used for any parameter that accepts Python `None`
-- [ ] `nb::is_operator()` used for all dunder methods
+- [ ] `nb::is_operator()` used for arithmetic and comparison operators, not for `__getitem__`
 - [ ] `nb::call_guard<nb::gil_scoped_release>()` used for parallel methods
 - [ ] Re-exported in the corresponding `tychopy/` Python subpackage
 - [ ] Build and test: `cd build && ninja -j6 all && python scripts/run_examples.py`

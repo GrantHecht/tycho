@@ -32,7 +32,7 @@ class VectorFunction:
     """
 
     @overload
-    def __init__(self, arg: VectorFunction) -> None:
+    def __init__(self, arg: VectorFunction, /) -> None:
         """
         Construct a GenericFunction as a shared-ownership copy of another.
 
@@ -1299,7 +1299,7 @@ class ScalarFunction:
     """
 
     @overload
-    def __init__(self, arg: ScalarFunction) -> None:
+    def __init__(self, arg: ScalarFunction, /) -> None:
         """
         Construct a GenericFunction as a shared-ownership copy of another.
 
@@ -14081,7 +14081,7 @@ class ChebTable:
 
     @overload
     @staticmethod
-    def from_values(grid_values: Annotated[NDArray[numpy.float64], dict(shape=(None, None), order='F')], lb: float, ub: float, order: int, nthreads: int = 1, out_of_domain: OutOfDomain = OutOfDomain.Clamp) -> ChebTable:
+    def from_values(grid_values: Annotated[NDArray[numpy.float64], dict(shape=(None, None), order='F')], lb: float, ub: float, order: int, nthreads: int = 1, out_of_domain: ChebTable.OutOfDomain = ChebTable.OutOfDomain.Clamp) -> ChebTable:
         """
         Build a ChebTable from values sampled at the Chebyshev nodes (1-D).
 
@@ -14120,7 +14120,7 @@ class ChebTable:
 
     @overload
     @staticmethod
-    def from_values(grid_values_flat: Annotated[NDArray[numpy.float64], dict(shape=(None, None), order='F')], lb: numpy.ndarray, ub: numpy.ndarray, orders: Sequence[int], nthreads: int = 1, out_of_domain: Sequence[OutOfDomain] = []) -> ChebTable:
+    def from_values(grid_values_flat: Annotated[NDArray[numpy.float64], dict(shape=(None, None), order='F')], lb: numpy.ndarray, ub: numpy.ndarray, orders: Sequence[int], nthreads: int = 1, out_of_domain: Sequence[ChebTable.OutOfDomain] = []) -> ChebTable:
         """
         Build a ChebTable from values on an N-D tensor-product Chebyshev grid.
 

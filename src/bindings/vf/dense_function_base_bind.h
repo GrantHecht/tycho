@@ -1081,7 +1081,6 @@ ScalarFunction
 )doc");
     obj.def(
         "__getitem__", [](const Derived &a, int elem) { return ElemRetType(a.coeff(elem)); },
-        nb::is_operator(),
         R"doc(Extract a single output element by integer index (``self[i]``).
 
 A ``slice`` argument is handled by a sibling overload and raises
@@ -1097,30 +1096,27 @@ Returns
 VectorFunction
     Scalar expression for the selected output element.
 )doc");
-    obj.def(
-        "__getitem__",
-        [](const Derived &a, const nb::slice &slice) {
-            auto [start, stop, step, slicelength] = slice.compute(a.output_rows());
+    obj.def("__getitem__", [](const Derived &a, const nb::slice &slice) {
+        auto [start, stop, step, slicelength] = slice.compute(a.output_rows());
 
-            if (step != 1) {
-                throw std::invalid_argument("Non continous slices not supported");
-            }
-            if (start >= a.output_rows()) {
-                throw std::invalid_argument("Segment index out of bounds.");
-            }
-            if (start > stop) {
-                throw std::invalid_argument("Backward indexing not supported.");
-            }
-            if (slicelength == 0) {
-                throw std::invalid_argument("Slice length must be greater than 0.");
-            }
+        if (step != 1) {
+            throw std::invalid_argument("Non continous slices not supported");
+        }
+        if (start >= a.output_rows()) {
+            throw std::invalid_argument("Segment index out of bounds.");
+        }
+        if (start > stop) {
+            throw std::invalid_argument("Backward indexing not supported.");
+        }
+        if (slicelength == 0) {
+            throw std::invalid_argument("Slice length must be greater than 0.");
+        }
 
-            int start_ = start;
-            int size_ = stop - start;
+        int start_ = start;
+        int size_ = stop - start;
 
-            return SegRetType(a.segment(start_, size_));
-        },
-        nb::is_operator());
+        return SegRetType(a.segment(start_, size_));
+    });
 
     // if constexpr (OR != 1) {
     //     obj.def("colmatrix", [](const Derived& a, int rows, int cols) {

@@ -6,7 +6,7 @@ from typing import Annotated, Union, overload
 
 import numpy
 from numpy.typing import NDArray
-from . import (
+from _tychopy.optimal_control import (
     ode_6 as ode_6,
     ode_6_3 as ode_6_3,
     ode_7_3 as ode_7_3,
