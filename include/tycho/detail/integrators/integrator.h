@@ -134,6 +134,25 @@ template <class Fn> inline auto with_public_ivp_alg(IVPAlg alg, Fn &&fn) {
     }
 }
 
+/// @brief User-settable integrator configuration, independent of the ODE type.
+struct IntegratorSettings {
+    IVPAlg method = IVPAlg::DOPRI87;      ///< Active RK method.
+    double def_step_size = 0.1;           ///< Initial/fixed step size.
+    bool adaptive = true;                 ///< Whether adaptive stepping is active.
+    Eigen::VectorXd abs_tols;             ///< Per-component absolute tolerances.
+    Eigen::VectorXd rel_tols;             ///< Per-component relative tolerances.
+    int max_steps = 1'000'000;            ///< Hard cap on total steps.
+    bool enable_vectorization = true;     ///< Whether SuperScalar evaluation is enabled.
+    bool vectorize_batch_calls = true;    ///< Whether batch calls use the vectorized driver.
+    ControllerVariant controller_variant; ///< Prototype step-size controller.
+    ErrorNormType error_norm_type = ErrorNormType::RMS; ///< Error norm variant.
+    double max_step_change = 10.0;                      ///< Max per-step growth ratio.
+    double event_residual_tol = 1.0e-6;                 ///< Event residual tolerance.
+    double event_abscissa_tol = 1.0e-6;                 ///< Event abscissa tolerance.
+    int max_event_iters = 10;             ///< Max Newton iterations per event refinement.
+    bool use_hairer_wanner_initdt = true; ///< Whether Hairer-Wanner auto-initdt is active.
+};
+
 /// @brief Adaptive Runge-Kutta integrator with dense output, event detection, and STM computation.
 ///
 /// Wraps a user-supplied ODE VectorFunction and provides single-trajectory and parallel-batch
@@ -956,12 +975,34 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
     /// be declared a friend.
     IVPAlg get_method() const { return this->rk_method_; }
 
-    /// Shallow-copy user-settable config from a source Integrator (possibly
-    /// over a different DODE template parameter); ODE-structure state and
-    /// per-call output counters are not copied.
-    template <class OtherDODE> void copy_settings_from(const Integrator<OtherDODE> &src) {
+    /// @brief Returns the user-settable integrator configuration.
+    IntegratorSettings get_settings() const {
+        IntegratorSettings s;
+        s.method = this->rk_method_;
+        s.def_step_size = this->def_step_size_;
+        s.adaptive = this->adaptive_;
+        s.abs_tols = this->abs_tols_;
+        s.rel_tols = this->rel_tols_;
+        s.max_steps = this->max_steps_;
+        s.enable_vectorization = this->enable_vectorization_;
+        s.vectorize_batch_calls = this->vectorize_batch_calls_;
+        s.controller_variant = this->controller_variant_;
+        s.error_norm_type = this->error_norm_type_;
+        s.max_step_change = this->max_step_change_;
+        s.event_residual_tol = this->event_residual_tol_;
+        s.event_abscissa_tol = this->event_abscissa_tol_;
+        s.max_event_iters = this->max_event_iters_;
+        s.use_hairer_wanner_initdt = this->use_hairer_wanner_initdt_;
+        return s;
+    }
+
+    /// @brief Apply a user-settable configuration; ODE-structure state and
+    /// per-call output counters are not changed.
+    /// @param s  Settings, for example from get_settings() of another integrator.
+    /// @throws std::invalid_argument if a tolerance vector does not have x_vars() entries.
+    void apply_settings(const IntegratorSettings &s) {
         const bool target_uses_controller = this->use_controller_;
-        // copy_settings_from preserves the target's own controller wiring —
+        // The target keeps its own controller wiring —
         // varlocs and the user-controller function are ODE-structure state,
         // not user config, so they don't carry across from src. When the
         // target uses a controller, controller_spec_ has_value (invariant
@@ -975,45 +1016,52 @@ struct Integrator : VectorFunction<Integrator<DODE>, SZ_SUM<DODE::IRC, 1>::value
             target_controller_varlocs = this->controller_spec_->second;
         }
 
-        this->set_method(src.get_method(), this->ode_, src.def_step_size_, target_uses_controller,
+        this->set_method(s.method, this->ode_, s.def_step_size, target_uses_controller,
                          target_controller_source, target_controller_varlocs);
 
         // Tolerances are sized to the source ODE's x_vars().  set_abs_tols /
         // set_rel_tols enforce dimension agreement with the target's
-        // ode_.x_vars(); copy_settings_from must enforce the same invariant
-        // because the cross-DODE template signature admits arbitrary source
+        // ode_.x_vars(); apply_settings must enforce the same invariant
+        // because the settings record admits arbitrary source
         // and target dimensions, and downstream consumers
         // (driver.integrate, initial-step estimation, residual scaling)
         // index abs_tols_ / rel_tols_ by the target's x_vars().  A silent
         // size mismatch would surface as Eigen dimension assertions in
         // debug builds and as out-of-bounds reads in release.
-        if (src.abs_tols_.size() != this->ode_.x_vars()) {
+        if (s.abs_tols.size() != this->ode_.x_vars()) {
             throw std::invalid_argument("copy_settings_from: src abs_tols size (" +
-                                        std::to_string(src.abs_tols_.size()) +
+                                        std::to_string(s.abs_tols.size()) +
                                         ") does not match target ode_.x_vars() (" +
                                         std::to_string(this->ode_.x_vars()) + ")");
         }
-        if (src.rel_tols_.size() != this->ode_.x_vars()) {
+        if (s.rel_tols.size() != this->ode_.x_vars()) {
             throw std::invalid_argument("copy_settings_from: src rel_tols size (" +
-                                        std::to_string(src.rel_tols_.size()) +
+                                        std::to_string(s.rel_tols.size()) +
                                         ") does not match target ode_.x_vars() (" +
                                         std::to_string(this->ode_.x_vars()) + ")");
         }
 
-        this->adaptive_ = src.adaptive_;
-        this->abs_tols_ = src.abs_tols_;
-        this->rel_tols_ = src.rel_tols_;
-        this->max_steps_ = src.get_max_steps();
-        this->enable_vectorization_ = src.enable_vectorization_;
-        this->vectorize_batch_calls_ = src.vectorize_batch_calls_;
-        this->controller_variant_ = src.controller_variant_;
-        this->error_norm_type_ = src.error_norm_type_;
-        this->max_step_change_ = src.max_step_change_;
-        this->event_residual_tol_ = src.event_residual_tol_;
-        this->event_abscissa_tol_ = src.event_abscissa_tol_;
-        this->max_event_iters_ = src.max_event_iters_;
-        this->use_hairer_wanner_initdt_ = src.use_hairer_wanner_initdt_;
-        this->def_step_size_ = src.def_step_size_;
+        this->adaptive_ = s.adaptive;
+        this->abs_tols_ = s.abs_tols;
+        this->rel_tols_ = s.rel_tols;
+        this->max_steps_ = s.max_steps;
+        this->enable_vectorization_ = s.enable_vectorization;
+        this->vectorize_batch_calls_ = s.vectorize_batch_calls;
+        this->controller_variant_ = s.controller_variant;
+        this->error_norm_type_ = s.error_norm_type;
+        this->max_step_change_ = s.max_step_change;
+        this->event_residual_tol_ = s.event_residual_tol;
+        this->event_abscissa_tol_ = s.event_abscissa_tol;
+        this->max_event_iters_ = s.max_event_iters;
+        this->use_hairer_wanner_initdt_ = s.use_hairer_wanner_initdt;
+        this->def_step_size_ = s.def_step_size;
+    }
+
+    /// Shallow-copy user-settable config from a source Integrator (possibly
+    /// over a different DODE template parameter); ODE-structure state and
+    /// per-call output counters are not copied.
+    template <class OtherDODE> void copy_settings_from(const Integrator<OtherDODE> &src) {
+        this->apply_settings(src.get_settings());
     }
 
     /////////////////////////////////////////////////////////////////////////////////////

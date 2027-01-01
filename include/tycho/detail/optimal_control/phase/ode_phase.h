@@ -16,6 +16,7 @@
 
 #include "tycho/detail/integrators/integrator.h"
 #include "tycho/detail/optimal_control/phase/ode_phase_base.h"
+#include "tycho/detail/optimal_control/phase/phase_defect.h"
 #include "tycho/detail/optimal_control/transcription/blocked_ode_wrapper.h"
 #include "tycho/detail/optimal_control/transcription/lgl_defects.h"
 #include "tycho/detail/optimal_control/transcription/shooting_defects.h"
@@ -492,6 +493,37 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
     }
 
     /// @internal
+    /// @brief Build the central-shooting defect function for the active configuration.
+    /// @return A type-erased defect VectorFunction in user units.
+    /// @endinternal
+    virtual VectorFunctionalX make_shooter_function() { return this->make_erased_defect(); }
+
+    /// @internal
+    /// @brief Build the defect function of the active transcription on the type-erased ODE.
+    ///
+    /// The defect classes are compiled once, in phase_defect.cpp, and not for each ODE type.
+    /// @return A type-erased defect VectorFunction in user units.
+    /// @throws std::invalid_argument if the transcription mode is invalid.
+    /// @endinternal
+    VectorFunctionalX make_erased_defect() const {
+        VectorFunctionalX func;
+        if constexpr (DODE::IsGenericODE) {
+            func = this->ode_.func_;
+        } else {
+            func = this->ode_;
+        }
+
+        PhaseDefectSettings settings;
+        settings.transcription_mode = this->transcription_mode_;
+        settings.block_constant_controls = this->control_mode_ == ControlModes::BlockConstant;
+        settings.old_shooting_defect = this->old_shooting_defect_;
+        settings.enable_vectorization = this->enable_vectorization_;
+        settings.enable_hessian_sparsity = this->enable_hessian_sparsity_;
+        settings.integrator = this->integrator_.get_settings();
+        return make_defect_function(func, this->x_vars(), this->u_vars(), this->p_vars(), settings);
+    }
+
+    /// @internal
     /// @brief Compute the end-to-end error by re-integrating the trajectory through the mesh.
     /// @return Per-state absolute end-to-end error.
     /// @endinternal
@@ -783,37 +815,49 @@ template <class DODE> struct ODEPhase : ODEPhaseBase {
     }
 
     /// @brief Return the ODE defect function for the active transcription mode.
+    ///
+    /// The returned function evaluates the same mathematics as the
+    /// transcription with its flags, through the type-erased ODE, so it is
+    /// slower than the solver's own. Without automatic scaling the values agree
+    /// with the transcription up to rounding. With automatic scaling, this
+    /// function stays in user units, and in central shooting the integrator
+    /// then takes other steps than in the transcription.
+    ///
+    /// A central-shooting function keeps work memory that its copies share,
+    /// so do not evaluate it in several threads at once.
+    ///
+    /// Input order:
+    /// - LGL3/LGL5/LGL7 with interpolated controls: `CS` cardinal-state blocks
+    ///   of `[state, time, controls]`, followed by one block of
+    ///   `[ODE parameters]` (`CS = 2, 3, 4` for LGL3/5/7).
+    /// - Trapezoidal with interpolated controls: two cardinal-state blocks of
+    ///   `[state, time, controls]`, followed by one block of
+    ///   `[ODE parameters]`.
+    /// - LGL3/LGL5/LGL7 and Trapezoidal with `BlockConstant` controls and an
+    ///   ODE with controls or parameters: `CS` cardinal-state blocks of
+    ///   `[state, time]` (two for Trapezoidal), followed by one block of
+    ///   `[controls, ODE parameters]`. With neither controls nor parameters
+    ///   there is no trailing block.
+    /// - CentralShooting: `[state1, time1, controls1, state2, time2, controls2,
+    ///   ODE parameters]`.
+    ///
+    /// Output is the defect residual: `(CS - 1) * x_vars()` rows for LGL and
+    /// `x_vars()` rows for Trapezoidal and CentralShooting.
+    ///
+    /// The returned function is a copy; later changes to the phase do not
+    /// change it. The function is built from the current settings of the phase,
+    /// so after a change of settings it can differ from the function of an
+    /// earlier transcription.
+    ///
+    /// A class that overrides `make_shooter()` must override
+    /// `make_shooter_function()` too.
+    ///
     /// @return A type-erased defect VectorFunction.
     /// @throws std::invalid_argument if the transcription mode is invalid.
     VectorFunctionalX get_defect() {
-        VectorFunctionalX func;
-
-        switch (this->transcription_mode_) {
-        case TranscriptionModes::LGL7: {
-            return func = LGLDefects<DODE, 4>(this->ode_);
-            break;
-        }
-        case TranscriptionModes::LGL5: {
-            return func = LGLDefects<DODE, 3>(this->ode_);
-            break;
-        }
-        case TranscriptionModes::LGL3: {
-            return func = LGLDefects<DODE, 2>(this->ode_);
-            break;
-        }
-        case TranscriptionModes::Trapezoidal: {
-            return func = LGLDefects<DODE, 2>(this->ode_);
-            break;
-        }
-        case TranscriptionModes::CentralShooting: {
-            return func = LGLDefects<DODE, 2>(this->ode_);
-            break;
-        }
-        default:
-            throw std::invalid_argument("Invalid Transcription Method");
-        }
-
-        return func;
+        return this->transcription_mode_ == TranscriptionModes::CentralShooting
+                   ? this->make_shooter_function()
+                   : this->make_erased_defect();
     }
 };
 

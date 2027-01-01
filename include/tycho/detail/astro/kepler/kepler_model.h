@@ -75,18 +75,6 @@ struct KeplerPhase : ODEPhase<Kepler> {
     /// @return ConstraintInterface for the shooting defect.
     tycho::solvers::ConstraintInterface make_shooter() {
         if (use_kepler_propagator_) {
-            auto kprop = KeplerPropagator(this->ode_.mu_);
-            auto Args = Arguments<14>();
-            auto X1 = Args.head<6>();
-            auto X2 = Args.segment<6, 7>();
-            auto t1 = Args.coeff<6>();
-            auto t2 = Args.coeff<13>();
-
-            auto Xk1 = StackedOutputs{X1, (t2 - t1) / 2.0};
-            auto Xk2 = StackedOutputs{X2, (t1 - t2) / 2.0};
-
-            auto shooter = kprop.eval(Xk1) - kprop.eval(Xk2);
-
             // A composed expression has no nameable type to register an
             // adapter for, so it enters the solver interface wrapped in a
             // GenericFunction: the wrapper's inner erasure hands the concrete
@@ -96,10 +84,37 @@ struct KeplerPhase : ODEPhase<Kepler> {
             // every hot path. This is the standing route for entry sites whose
             // function is an expression built in place; a named, reused family
             // registers instead (see the transcription headers).
-            return tycho::solvers::ConstraintInterface(vf::GenericFunction<-1, -1>(shooter));
+            return tycho::solvers::ConstraintInterface(make_kepler_shooter_function());
         } else {
             return Base::make_shooter();
         }
+    }
+
+    /// @internal
+    /// @brief Build the central-shooting defect, using KeplerPropagator when enabled.
+    /// @return A type-erased defect VectorFunction in user units.
+    /// @endinternal
+    VectorFunctionalX make_shooter_function() override {
+        if (use_kepler_propagator_) {
+            return make_kepler_shooter_function();
+        }
+        return Base::make_shooter_function();
+    }
+
+  private:
+    VectorFunctionalX make_kepler_shooter_function() const {
+        auto kprop = KeplerPropagator(this->ode_.mu_);
+        auto Args = Arguments<14>();
+        auto X1 = Args.head<6>();
+        auto X2 = Args.segment<6, 7>();
+        auto t1 = Args.coeff<6>();
+        auto t2 = Args.coeff<13>();
+
+        auto Xk1 = StackedOutputs{X1, (t2 - t1) / 2.0};
+        auto Xk2 = StackedOutputs{X2, (t1 - t2) / 2.0};
+
+        auto shooter = kprop.eval(Xk1) - kprop.eval(Xk2);
+        return VectorFunctionalX(shooter);
     }
 };
 

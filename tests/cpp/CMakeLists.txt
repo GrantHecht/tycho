@@ -201,6 +201,8 @@ set(TYCHO_TEST_HEAVY_SOURCES
     solvers/test_unevaluable_trial.cpp # file-local prefix: unevaluable_trial_*
     # result.objective() in the caller's scale with automatic scaling on.
     optimal_control/test_objective_scaling.cpp # file-local prefix: objective_scaling_*
+    # get_defect() returns the transcribed defect class for every transcription.
+    optimal_control/test_get_defect.cpp # file-local prefix: GetDefect*/get_defect_*
 )
 
 #-------------------------------------------------------------------------------
