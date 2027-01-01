@@ -1,6 +1,6 @@
 """Tycho"""
 
-from . import (
+from _tychopy import (
     astro as astro,
     extensions as extensions,
     optimal_control as optimal_control,

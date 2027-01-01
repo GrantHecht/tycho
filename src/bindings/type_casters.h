@@ -81,7 +81,7 @@ template <typename Scalar, int N> struct type_caster<Eigen::Tensor<Scalar, N>> {
     using TensorType = Eigen::Tensor<Scalar, N>;
     NB_TYPE_CASTER(TensorType, const_name("numpy.ndarray"))
 
-    bool from_python(handle src, uint8_t flags, cleanup_list *cleanup) noexcept {
+    bool from_python(handle src, uint32_t flags, cleanup_list *cleanup) noexcept {
         using Array = nb::ndarray<Scalar, nb::c_contig, nb::device::cpu>;
         auto caster = make_caster<Array>();
         if (!caster.from_python(src, flags, cleanup))
@@ -139,11 +139,11 @@ template <typename Scalar, int N> struct type_caster<Eigen::Tensor<Scalar, N>> {
 template <> struct type_caster<Eigen::VectorXd> {
     NB_TYPE_CASTER(Eigen::VectorXd, const_name("numpy.ndarray"))
 
-    bool from_python(handle src, uint8_t flags, cleanup_list *cleanup) noexcept {
+    bool from_python(handle src, uint32_t flags, cleanup_list *cleanup) noexcept {
         // First: try nanobind's ndarray caster (numpy arrays).
         using Array = nb::ndarray<double, nb::c_contig, nb::device::cpu>;
         auto caster = make_caster<Array>();
-        if (caster.from_python(src, flags & ~(uint8_t)nb::detail::cast_flags::accepts_none,
+        if (caster.from_python(src, flags & ~(uint32_t)nb::detail::cast_flags::accepts_none,
                                cleanup)) {
             const Array &arr = caster.value;
             if (arr.ndim() != 1)
@@ -207,12 +207,12 @@ template <> struct type_caster<Eigen::VectorXd> {
 template <> struct type_caster<Eigen::VectorXi> {
     NB_TYPE_CASTER(Eigen::VectorXi, const_name("numpy.ndarray"))
 
-    bool from_python(handle src, uint8_t flags, cleanup_list *cleanup) noexcept {
+    bool from_python(handle src, uint32_t flags, cleanup_list *cleanup) noexcept {
         // First: try nanobind's ndarray caster (numpy int32 arrays).
         using Scalar = Eigen::VectorXi::Scalar;
         using Array = nb::ndarray<Scalar, nb::c_contig, nb::device::cpu>;
         auto caster = make_caster<Array>();
-        if (caster.from_python(src, flags & ~(uint8_t)nb::detail::cast_flags::accepts_none,
+        if (caster.from_python(src, flags & ~(uint32_t)nb::detail::cast_flags::accepts_none,
                                cleanup)) {
             const Array &arr = caster.value;
             if (arr.ndim() != 1)
@@ -289,7 +289,7 @@ template <> struct type_caster<Eigen::VectorXi> {
 template <> struct type_caster<tycho::oc::VarIndexType> {
     NB_TYPE_CASTER(tycho::oc::VarIndexType, const_name("int | Sequence[int] | str | list[str]"))
 
-    bool from_python(handle src, uint8_t flags, cleanup_list *cleanup) noexcept {
+    bool from_python(handle src, uint32_t flags, cleanup_list *cleanup) noexcept {
         // int
         if (PyLong_Check(src.ptr())) {
             int converted;
@@ -404,7 +404,7 @@ template <> struct type_caster<std::vector<Eigen::VectorXd>> {
     using T = std::vector<Eigen::VectorXd>;
     NB_TYPE_CASTER(T, const_name("list[numpy.ndarray]"))
 
-    bool from_python(handle src, uint8_t flags, cleanup_list *cleanup) noexcept {
+    bool from_python(handle src, uint32_t flags, cleanup_list *cleanup) noexcept {
         PyObject *seq = PySequence_Fast(src.ptr(), "");
         if (!seq) {
             PyErr_Clear();
@@ -484,7 +484,7 @@ template <> struct type_caster<std::variant<double, Eigen::VectorXd>> {
     using T = std::variant<double, Eigen::VectorXd>;
     NB_TYPE_CASTER(T, const_name("float | numpy.ndarray | Sequence[float]"))
 
-    bool from_python(handle src, uint8_t flags, cleanup_list *cleanup) noexcept {
+    bool from_python(handle src, uint32_t flags, cleanup_list *cleanup) noexcept {
         // float
         if (PyFloat_Check(src.ptr())) {
             value = PyFloat_AS_DOUBLE(src.ptr());
@@ -562,7 +562,7 @@ template <> struct type_caster<tycho::oc::ScaleType> {
     NB_TYPE_CASTER(tycho::oc::ScaleType,
                    const_name("Union[float, numpy.ndarray, optimal_control.ScaleModes, str, None]"))
 
-    bool from_python(handle src, uint8_t flags, cleanup_list *cleanup) noexcept {
+    bool from_python(handle src, uint32_t flags, cleanup_list *cleanup) noexcept {
         if (src.is_none()) {
             value = tycho::ScaleModes::NONE;
             return true;

@@ -4,7 +4,7 @@ from typing import Annotated, overload
 import numpy
 from numpy.typing import NDArray
 
-from . import kepler as kepler
+from _tychopy.astro import kepler as kepler
 import _tychopy.vector_functions
 
 

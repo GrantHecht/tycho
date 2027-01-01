@@ -6,10 +6,12 @@ Covers:
   - NumbaVectorFunction null-ptr fix (Fix A) and registration (Fix F)
   - Comparison operator bindings (__lt__, __gt__, __rlt__, __rgt__, __le__, __ge__)
   - VectorXd / VectorXi type casters (list, tuple, numpy input / int32 dtype output)
+  - Integer arguments (Python and NumPy integers accepted, other types refused)
   - ParsePythonArgs stability (stack, sum with repeated calls)
 """
 
 import unittest
+from decimal import Decimal
 
 import _tychopy as ast
 import numpy as np
@@ -812,6 +814,63 @@ class TestConstantOperandSizeChecks(unittest.TestCase):
         g = vf.VectorFunction(self.f)
         scaled = vf.IOScaled(g, [2.0, 2.0, 2.0], [3.0, 3.0, 3.0])
         np.testing.assert_allclose(scaled.compute([1.0, 2.0, 3.0]), [6.0, 12.0, 18.0])
+
+
+# ---------------------------------------------------------------------------
+# TestIntegerArguments
+# ---------------------------------------------------------------------------
+
+
+class TestIntegerArguments(unittest.TestCase):
+    """Integer arguments take Python integers (also ``bool``), NumPy integers and
+    integer arrays without dimensions. Other numbers, strings and arrays with one
+    element raise ``TypeError``; nothing is cut off or converted silently."""
+
+    def setUp(self):
+        self.f = vf.Arguments(5)
+
+    def test_accepts_integers(self):
+        x = [10.0, 11.0, 12.0, 13.0, 14.0]
+        for n in (
+            3,
+            True,
+            np.int8(3),
+            np.int32(3),
+            np.int64(3),
+            np.uint64(3),
+            np.array(3),
+        ):
+            size = 1 if n is True else 3
+            with self.subTest(value=repr(n)):
+                self.assertEqual(vf.Arguments(n).input_rows(), size)
+                self.assertEqual(self.f.head(n).output_rows(), size)
+                self.assertEqual(self.f.segment(np.int64(1), n).output_rows(), size)
+                np.testing.assert_allclose(self.f[n].compute(x), [x[size]])
+
+    def test_rejects_other_types(self):
+        bad = (
+            3.0,
+            np.float64(3.0),
+            np.float32(3.0),
+            np.float32(3.7),
+            "3",
+            b"3",
+            Decimal(3),
+            np.bool_(True),
+            np.array([3]),
+            np.array(3.0),
+            None,
+        )
+        for n in bad:
+            with self.subTest(value=repr(n)):
+                with self.assertRaises(TypeError):
+                    vf.Arguments(n)
+                with self.assertRaises(TypeError):
+                    self.f.head(n)
+                with self.assertRaises(TypeError):
+                    self.f.segment(1, n)
+                with self.assertRaises(TypeError):
+                    self.f[n]
 
 
 # ---------------------------------------------------------------------------

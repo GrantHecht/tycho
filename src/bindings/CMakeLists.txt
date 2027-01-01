@@ -182,7 +182,7 @@ file(MAKE_DIRECTORY "${_TYCHOPY_STUB_DIR}/_tychopy")
 
 # Wrapper: nanobind_add_stub unconditionally adds stub targets to the
 # default ALL (its EXCLUDE_FROM_ALL keyword is only honored under
-# INSTALL_TIME, see dep/nanobind/cmake/nanobind-config.cmake:725).
+# INSTALL_TIME, see dep/nanobind/cmake/nanobind-config.cmake).
 # Override the property post-hoc so every stub target is opt-in via
 # tychopy_stubs_snapshot only. Centralizing the workaround here means
 # new stub additions can't accidentally bring back the always-ALL

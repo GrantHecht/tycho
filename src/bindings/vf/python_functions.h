@@ -71,6 +71,10 @@ struct PyVectorFunction
     inline void compute_impl(const Eigen::MatrixBase<InType> &x,
                              Eigen::MatrixBase<OutType> const &fx_) const {
         nb::gil_scoped_acquire acquire; // safe no-op if GIL already held
+        if (!acquire.is_valid()) {
+            throw std::runtime_error(
+                "PyVectorFunction: Python is shutting down, the callable can no longer be called");
+        }
         Eigen::MatrixBase<OutType> &fx = fx_.const_cast_derived();
         auto result = pyfun(Input<double>(x), *pyargs);
         const Py_ssize_t n = PyObject_Length(result.ptr());
