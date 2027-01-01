@@ -30,7 +30,7 @@ namespace detail {
 // A Python object can satisfy the sequence/iteration protocol without being
 // a sensible numeric-vector payload: str parses digit-strings element-wise,
 // bytes/bytearray yield code points, dict iterates keys. Reject these
-// before any PySequence_Fast fallback (CODEBASE_REVIEW 1.1).
+// before any PySequence_Tuple fallback.
 // ---------------------------------------------------------------------------
 inline bool rejected_sequence_payload(PyObject *obj) {
     return PyUnicode_Check(obj) || PyBytes_Check(obj) || PyByteArray_Check(obj) ||
@@ -157,22 +157,24 @@ template <> struct type_caster<Eigen::VectorXd> {
         if (rejected_sequence_payload(src.ptr())) {
             return false;
         }
-        PyObject *seq = PySequence_Fast(src.ptr(), "");
+        // Read a tuple made from the sequence: converting an element can run Python
+        // code that changes the list. The tuple functions are in Python's stable ABI.
+        PyObject *seq = PySequence_Tuple(src.ptr());
         if (!seq) {
             PyErr_Clear();
             return false;
         }
-        Py_ssize_t n = PySequence_Fast_GET_SIZE(seq);
+        Py_ssize_t n = PyTuple_Size(seq);
         value.resize(n);
         bool ok = true;
         for (Py_ssize_t i = 0; i < n; ++i) {
-            PyObject *f = PyNumber_Float(PySequence_Fast_GET_ITEM(seq, i));
+            PyObject *f = PyNumber_Float(PyTuple_GetItem(seq, i));
             if (!f) {
                 PyErr_Clear();
                 ok = false;
                 break;
             }
-            value[i] = PyFloat_AS_DOUBLE(f);
+            value[i] = PyFloat_AsDouble(f);
             Py_DECREF(f);
         }
         Py_DECREF(seq);
@@ -226,16 +228,16 @@ template <> struct type_caster<Eigen::VectorXi> {
         if (rejected_sequence_payload(src.ptr())) {
             return false;
         }
-        PyObject *seq = PySequence_Fast(src.ptr(), "");
+        PyObject *seq = PySequence_Tuple(src.ptr());
         if (!seq) {
             PyErr_Clear();
             return false;
         }
-        Py_ssize_t n = PySequence_Fast_GET_SIZE(seq);
+        Py_ssize_t n = PyTuple_Size(seq);
         value.resize(n);
         bool ok = true;
         for (Py_ssize_t i = 0; i < n; ++i) {
-            PyObject *as_long = PyNumber_Long(PySequence_Fast_GET_ITEM(seq, i));
+            PyObject *as_long = PyNumber_Long(PyTuple_GetItem(seq, i));
             if (!as_long) {
                 PyErr_Clear();
                 ok = false;
@@ -308,31 +310,29 @@ template <> struct type_caster<tycho::oc::VarIndexType> {
             }
             PyErr_Clear();
         }
-        // Try any iterable (list, tuple, range, numpy array) via PySequence_Fast.
-        // Note: PySequence_Check returns 0 for range objects (they use mp_subscript
-        // rather than sq_item), so we skip that check and call PySequence_Fast directly.
+        // Try any iterable (list, tuple, range, numpy array) via PySequence_Tuple.
         PyErr_Clear(); // clear any pending error before C API calls
         if (rejected_sequence_payload(src.ptr())) {
             return false;
         }
-        PyObject *seq = PySequence_Fast(src.ptr(), "");
+        PyObject *seq = PySequence_Tuple(src.ptr());
         if (!seq) {
             PyErr_Clear();
             return false;
         }
-        Py_ssize_t n = PySequence_Fast_GET_SIZE(seq);
+        Py_ssize_t n = PyTuple_Size(seq);
         if (n == 0) {
             Py_DECREF(seq);
             value = Eigen::VectorXi(0);
             return true;
         }
-        PyObject *first = PySequence_Fast_GET_ITEM(seq, 0); // borrowed
+        PyObject *first = PyTuple_GetItem(seq, 0); // borrowed
         // List of strings?
         if (PyUnicode_Check(first)) {
             std::vector<std::string> vs;
             bool ok = true;
             for (Py_ssize_t i = 0; i < n; ++i) {
-                PyObject *item = PySequence_Fast_GET_ITEM(seq, i);
+                PyObject *item = PyTuple_GetItem(seq, i);
                 if (!PyUnicode_Check(item)) {
                     ok = false;
                     break;
@@ -358,7 +358,7 @@ template <> struct type_caster<tycho::oc::VarIndexType> {
             Eigen::VectorXi v(n);
             bool ok = true;
             for (Py_ssize_t i = 0; i < n; ++i) {
-                PyObject *item = PySequence_Fast_GET_ITEM(seq, i);
+                PyObject *item = PyTuple_GetItem(seq, i);
                 PyObject *as_long = PyNumber_Long(item);
                 if (!as_long) {
                     PyErr_Clear();
@@ -405,15 +405,15 @@ template <> struct type_caster<std::vector<Eigen::VectorXd>> {
     NB_TYPE_CASTER(T, const_name("list[numpy.ndarray]"))
 
     bool from_python(handle src, uint32_t flags, cleanup_list *cleanup) noexcept {
-        PyObject *seq = PySequence_Fast(src.ptr(), "");
+        PyObject *seq = PySequence_Tuple(src.ptr());
         if (!seq) {
             PyErr_Clear();
             return false;
         }
-        Py_ssize_t n = PySequence_Fast_GET_SIZE(seq);
+        Py_ssize_t n = PyTuple_Size(seq);
         value.resize((size_t)n);
         for (Py_ssize_t i = 0; i < n; ++i) {
-            handle item(PySequence_Fast_GET_ITEM(seq, i)); // borrowed ref
+            handle item(PyTuple_GetItem(seq, i)); // borrowed ref
             // First: try nanobind's Eigen VectorXd caster (handles numpy arrays).
             auto caster = make_caster<Eigen::VectorXd>();
             if (caster.from_python(item, flags, cleanup)) {
@@ -426,23 +426,23 @@ template <> struct type_caster<std::vector<Eigen::VectorXd>> {
                 Py_DECREF(seq);
                 return false;
             }
-            PyObject *sub = PySequence_Fast(item.ptr(), "");
+            PyObject *sub = PySequence_Tuple(item.ptr());
             if (!sub) {
                 PyErr_Clear();
                 Py_DECREF(seq);
                 return false;
             }
-            Py_ssize_t m = PySequence_Fast_GET_SIZE(sub);
+            Py_ssize_t m = PyTuple_Size(sub);
             value[i].resize(m);
             bool ok = true;
             for (Py_ssize_t j = 0; j < m; ++j) {
-                PyObject *f = PyNumber_Float(PySequence_Fast_GET_ITEM(sub, j));
+                PyObject *f = PyNumber_Float(PyTuple_GetItem(sub, j));
                 if (!f) {
                     PyErr_Clear();
                     ok = false;
                     break;
                 }
-                value[i][j] = PyFloat_AS_DOUBLE(f);
+                value[i][j] = PyFloat_AsDouble(f);
                 Py_DECREF(f);
             }
             Py_DECREF(sub);
@@ -467,7 +467,7 @@ template <> struct type_caster<std::vector<Eigen::VectorXd>> {
                 Py_DECREF(list);
                 return handle();
             }
-            PyList_SET_ITEM(list, i, h.ptr()); // steals reference
+            PyList_SetItem(list, i, h.ptr()); // steals reference
         }
         return handle(list);
     }
@@ -487,7 +487,7 @@ template <> struct type_caster<std::variant<double, Eigen::VectorXd>> {
     bool from_python(handle src, uint32_t flags, cleanup_list *cleanup) noexcept {
         // float
         if (PyFloat_Check(src.ptr())) {
-            value = PyFloat_AS_DOUBLE(src.ptr());
+            value = PyFloat_AsDouble(src.ptr());
             return true;
         }
         // int -> double
@@ -512,20 +512,20 @@ template <> struct type_caster<std::variant<double, Eigen::VectorXd>> {
             if (rejected_sequence_payload(src.ptr())) {
                 return false;
             }
-            PyObject *seq = PySequence_Fast(src.ptr(), "");
+            PyObject *seq = PySequence_Tuple(src.ptr());
             if (seq) {
-                Py_ssize_t n = PySequence_Fast_GET_SIZE(seq);
+                Py_ssize_t n = PyTuple_Size(seq);
                 Eigen::VectorXd v(n);
                 bool ok = true;
                 for (Py_ssize_t i = 0; i < n; ++i) {
-                    PyObject *item = PySequence_Fast_GET_ITEM(seq, i);
+                    PyObject *item = PyTuple_GetItem(seq, i);
                     PyObject *f = PyNumber_Float(item);
                     if (!f) {
                         PyErr_Clear();
                         ok = false;
                         break;
                     }
-                    v[i] = PyFloat_AS_DOUBLE(f);
+                    v[i] = PyFloat_AsDouble(f);
                     Py_DECREF(f);
                 }
                 Py_DECREF(seq);
@@ -586,7 +586,7 @@ template <> struct type_caster<tycho::oc::ScaleType> {
             return true;
         }
         if (PyFloat_Check(src.ptr())) {
-            value = PyFloat_AS_DOUBLE(src.ptr());
+            value = PyFloat_AsDouble(src.ptr());
             return true;
         }
         if (PyLong_Check(src.ptr())) {

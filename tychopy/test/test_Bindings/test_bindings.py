@@ -54,6 +54,18 @@ def _make_pyscalar(irows: int):
     return vf.PyScalarFunction(irows, _fn, 1e-6, 1e-4)
 
 
+def _make_decay_ode():
+    """Return a two-state ODE x' = -x."""
+    oc = ast.optimal_control
+
+    class _Decay(oc.ode_x.ode):
+        def __init__(self):
+            args = oc.ODEArguments(2)
+            super().__init__((-1.0) * args.x_vec(), 2)
+
+    return _Decay()
+
+
 # ---------------------------------------------------------------------------
 # TestPyVectorFunction
 # ---------------------------------------------------------------------------
@@ -344,6 +356,68 @@ class TestTypeCasters(unittest.TestCase):
         phase = ode.phase("LGL3", traj, 4)
         with self.assertRaises(Exception):
             phase.add_boundary_value("Front", 0, 0.0, auto_scale=10**400)
+
+    def test_tuples_are_read_like_lists(self):
+        """The converters for sequences read a tuple the same way as a list."""
+        f = vf.stack(Args(2), [1.0, 2.0])
+        x = [0.5] * 4
+        for idx in ([2, 3], (2, 3)):
+            np.testing.assert_array_equal(f.eval(4, idx).compute(x), [0.5, 0.5, 1, 2])
+
+        rows = [[1.0, 2.0, t] for t in np.linspace(0.0, 1.0, 20)]
+        trajs = []
+        for kind in (list, tuple):
+            phase = _make_decay_ode().phase("LGL3", kind(kind(row) for row in rows), 4)
+            phase.add_boundary_value("Front", kind([0, 1]), kind([1.0, 2.0]))
+            trajs.append(phase.return_traj())
+        np.testing.assert_array_equal(trajs[0], trajs[1])
+
+    def test_list_that_changes_while_it_is_read(self):
+        """The values the list had at the start are used, even if reading them changes it."""
+        values = []
+
+        class _Clears:
+            def __float__(self):
+                values.clear()
+                return 1.0
+
+        values.extend([_Clears(), 2.0])
+        np.testing.assert_array_equal(
+            self.f2.compute(values), self.f2.compute([1.0, 2.0])
+        )
+
+        rows = []
+
+        class _ClearsRows:
+            def __float__(self):
+                rows.clear()
+                return 1.0
+
+        times = np.linspace(0.0, 1.0, 20)
+        rows.extend([[_ClearsRows(), 2.0, t] for t in times])
+        plain = [[1.0, 2.0, t] for t in times]
+        changed = _make_decay_ode().phase("LGL3", rows, 4)
+        unchanged = _make_decay_ode().phase("LGL3", plain, 4)
+        np.testing.assert_array_equal(changed.return_traj(), unchanged.return_traj())
+
+        idx = []
+
+        class _ClearsIndex(int):
+            def __int__(self):
+                idx.clear()
+                return int.__int__(self)
+
+        idx.extend([_ClearsIndex(0), 1])
+        phase = _make_decay_ode().phase("LGL3", plain, 4)
+        phase.add_boundary_value("Front", idx, [1.0, 2.0])
+        self.assertEqual(idx, [])
+
+        idx.extend([_ClearsIndex(2), 3])
+        f = vf.stack(Args(2), [1.0, 2.0])
+        np.testing.assert_array_equal(
+            f.eval(4, idx).compute([0.5] * 4), [0.5, 0.5, 1, 2]
+        )
+        self.assertEqual(idx, [])
 
     def test_stack_list_arg(self):
         """ParsePythonArgs must accept a Python list as a constant vector."""
