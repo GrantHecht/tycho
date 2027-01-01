@@ -189,10 +189,10 @@ void lambert_izzo_impl(const Vector3<Scalar> &R1dim, const Vector3<Scalar> &R2di
                 beta = lwsign * 2 * asinh(sqrt((s - c) / (-2 * a)));
             }
         } else {
-            if (x.maxCoeff() < 1.0) {
+            if ((x < 1.0).all()) {
                 alpha = 2 * acos(x);
                 beta = lwsign * 2 * asin(sqrt((s - c) / (2 * a)));
-            } else if (x.minCoeff() > 1.0) {
+            } else if ((x > 1.0).all()) {
                 alpha = 2 * acosh(x);
                 beta = lwsign * 2 * asinh(sqrt((s - c) / (-2 * a)));
             } else {
@@ -215,9 +215,9 @@ void lambert_izzo_impl(const Vector3<Scalar> &R1dim, const Vector3<Scalar> &R2di
                 tof = -a * sqrt(-a) * ((sinh(alpha) - alpha) - (sinh(beta) - beta));
             }
         } else {
-            if (a.minCoeff() > 0.0) {
+            if ((a > 0.0).all()) {
                 tof = a * sqrt(a) * ((alpha - sin(alpha)) - (beta - sin(beta)) + 2 * Pi * N);
-            } else if (a.maxCoeff() < 0.0) {
+            } else if ((a < 0.0).all()) {
                 tof = -a * sqrt(-a) * ((sinh(alpha) - alpha) - (sinh(beta) - beta));
             } else {
                 for (int i = 0; i < Scalar::SizeAtCompileTime; i++) {
@@ -251,16 +251,18 @@ void lambert_izzo_impl(const Vector3<Scalar> &R1dim, const Vector3<Scalar> &R2di
     while (true) {
 
         xn = (x1 * y2 - y1 * x2) / (y2 - y1);
+        if constexpr (!RisScalar) {
+            // A problem that has converged keeps its solution while the others go on. Further
+            // secant steps would soon divide two differences that are rounding errors only.
+            if (it > 0) {
+                xn = (err < tol).select(x2, xn);
+            }
+        }
         yn = tofcon(xn);
         x1 = x2;
         x2 = xn;
         y1 = y2;
         y2 = yn;
-        if constexpr (!RisScalar) {
-            // Fuzz y1 when vectorizing to prevent division by zero, not sure if this is the best
-            // way to do it Doesnt seem to hurt convergence or accuracy
-            y1 += Scalar(1.0e-15);
-        }
 
         err = abs(x1 - xn);
         if constexpr (RisScalar) {
@@ -268,7 +270,7 @@ void lambert_izzo_impl(const Vector3<Scalar> &R1dim, const Vector3<Scalar> &R2di
                 break;
             }
         } else {
-            if (err.maxCoeff() < tol) {
+            if ((err < tol).all()) {
                 break;
             }
         }
@@ -319,13 +321,13 @@ void lambert_izzo_impl(const Vector3<Scalar> &R1dim, const Vector3<Scalar> &R2di
             eta = sqrt(eta2);
         }
     } else {
-        if (x.maxCoeff() < 1.0) {
+        if ((x < 1.0).all()) {
             alpha = 2.0 * acos(x);
             beta = lwsign * 2.0 * asin(sqrt((s - c) / (2 * a)));
             psi = (alpha - beta) / 2.0;
             eta2 = 2.0 * a * pow(sin(psi), 2) / s;
             eta = sqrt(eta2);
-        } else if (x.minCoeff() > 1.0) {
+        } else if ((x > 1.0).all()) {
             alpha = 2.0 * acosh(x);
             beta = lwsign * 2.0 * asinh(sqrt((s - c) / (-2 * a)));
             psi = (alpha - beta) / 2.0;
