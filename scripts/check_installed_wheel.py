@@ -2,14 +2,19 @@
 """Check that an installed tycho wheel loads the libraries it should.
 
 Run it with the Python of the environment that the wheel is installed in:
-``python scripts/check_installed_wheel.py [--mkl-numpy]``.
+``python scripts/check_installed_wheel.py [--mkl-numpy] [--no-msvc-runtime]``.
 
 * ``tychopy`` and ``_tychopy`` come from this environment.
 * Linux and Windows: the process contains exactly one OpenMP library, the
   ``libiomp5`` of this environment. A second one makes Python abort or hang.
   On macOS the module needs none, see scripts/check_wheel_module.sh.
+* Windows: the loaded files of Microsoft's Visual C++ runtime are listed.
 * With ``--mkl-numpy``, NumPy is imported first and must have brought its own
   MKL (Anaconda's NumPy), so that two MKLs are in the process.
+* With ``--no-msvc-runtime`` (for a Windows without Microsoft's Visual C++
+  runtime), Python must not find the two files of it that the wheel brings
+  before tychopy is imported, and then must have loaded them from
+  ``tychopy/.libs``.
 """
 
 from __future__ import annotations
@@ -22,6 +27,8 @@ from pathlib import Path
 
 OPENMP_PATTERN = re.compile(r"^(?:lib)?(?:iomp|omp|gomp|vcomp)\d*(?:md)?[-.]")
 MKL_PATTERN = re.compile(r"^(?:lib)?mkl_")
+MSVC_RUNTIME_PATTERN = re.compile(r"^(?:msvcp|vcruntime)\d")
+MSVC_RUNTIME = ("msvcp140.dll", "msvcp140_atomic_wait.dll")
 
 
 def loaded_libraries() -> set[Path]:
@@ -60,8 +67,24 @@ def main() -> int:
         action="store_true",
         help="require a NumPy that loads its own MKL",
     )
+    parser.add_argument(
+        "--no-msvc-runtime",
+        action="store_true",
+        help="require a Windows without Microsoft's Visual C++ runtime",
+    )
     args = parser.parse_args()
     errors = []
+
+    if args.no_msvc_runtime:
+        # For a name without a folder, ctypes looks where an import looks.
+        for name in MSVC_RUNTIME:
+            try:
+                ctypes.WinDLL(name)
+            except FileNotFoundError:
+                print(f"{name} is not on this machine")
+            else:
+                print(f"::error::{name} is on this machine, so this shows nothing")
+                return 1
 
     if args.mkl_numpy:
         import numpy
@@ -89,6 +112,14 @@ def main() -> int:
         print("Loaded OpenMP libraries:", *(openmp or ["none"]), sep="\n  ")
         if len(openmp) != 1 or not openmp[0].samefile(expected):
             errors.append(f"expected exactly one OpenMP library, {expected}")
+
+    if sys.platform == "win32":
+        runtime = matching(MSVC_RUNTIME_PATTERN)
+        print("Loaded files of the Visual C++ runtime:", *runtime, sep="\n  ")
+        folder = Path(tychopy.__file__).resolve().parent / ".libs"
+        found = {p.resolve() for p in runtime if p.name.lower() in MSVC_RUNTIME}
+        if args.no_msvc_runtime and found != {folder / n for n in MSVC_RUNTIME}:
+            errors.append(f"expected {' and '.join(MSVC_RUNTIME)} from {folder}")
 
     for error in errors:
         print(f"::error::{error}")
