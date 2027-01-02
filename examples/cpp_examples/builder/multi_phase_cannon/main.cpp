@@ -138,10 +138,13 @@ int main() {
     }
 
     aphase.add_boundary_value(PhaseRegionFlags::Back, "gamma", 0.0);
+    // A level shot would give an ascent of length zero.
+    aphase.add_lower_delta_time_bound(1.0 / Tstar);
 
     auto dphase = ode.phase(tmode, descent_traj, nsegs);
 
     dphase.add_boundary_value(PhaseRegionFlags::Back, "h", 0.0);
+    dphase.add_lower_delta_time_bound(1.0 / Tstar);
 
     dphase.add_value_objective(PhaseRegionFlags::Back, "r", -1.0);
 

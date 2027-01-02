@@ -1,6 +1,9 @@
+#include <algorithm>
 #include <cmath>
 #include <iomanip>
 #include <iostream>
+#include <sstream>
+#include <stdexcept>
 #include <tycho/tycho.h>
 #include <vector>
 
@@ -10,7 +13,6 @@ using namespace tycho::oc;
 
 static constexpr double MuEarth = 3.986004418e14; // m^3/s^2
 static constexpr double MuMoon = 4.9048695e12;    // m^3/s^2
-static constexpr double LD = 384400000.0;         // m (Earth-Moon distance)
 
 static const double mu = MuMoon / (MuEarth + MuMoon);
 
@@ -32,13 +34,11 @@ ODE make_cr3bp_ode(double mu_val) {
 
 static constexpr double integ_dt = 3.1415 / 10000.0;
 
-std::vector<Eigen::VectorXd> solve_periodic(const ODE &ode, const Eigen::VectorXd &ig, double tf,
+std::vector<Eigen::VectorXd> solve_periodic(const ODE &ode, const Eigen::VectorXd &ig,
+                                            const std::vector<Eigen::VectorXd> &traj_guess,
                                             const std::vector<int> &fix_init = {0, 1, 2}) {
-    auto integ = ode.integrator().step(integ_dt).build();
-    auto trajGuess = integ.integrate_dense(ig, tf, 1000);
-
     constexpr int nSeg = 150;
-    auto phase = ode.phase(TranscriptionModes::LGL3, trajGuess, nSeg);
+    auto phase = ode.phase(TranscriptionModes::LGL3, traj_guess, nSeg);
     phase.set_num_partitions(8);
 
     for (int idx : fix_init) {
@@ -54,11 +54,17 @@ std::vector<Eigen::VectorXd> solve_periodic(const ODE &ode, const Eigen::VectorX
     phase.add_boundary_value(PhaseRegionFlags::Back, 3, 0.0);
     phase.add_boundary_value(PhaseRegionFlags::Back, 5, 0.0);
 
+    // A phase of length zero would meet all of these conditions too. The check
+    // for jumps in contin compares neighbors, so it would miss that in the first orbit.
+    phase.add_lower_delta_time_bound(0.5);
+
     tycho::solvers::IpmSolver ipm;
     ipm.options().common.feasibility_tol = 1e-12;
     auto flag = phase.solve(ipm, {.mode = tycho::solvers::Mode::Feasible}).status_;
     if (!tycho::solvers::stage_succeeded(flag)) {
-        return {}; // caller checks for empty
+        std::ostringstream msg;
+        msg << "No orbit found near " << ig.head<6>().transpose() << ": " << hven::to_string(flag);
+        throw std::runtime_error(msg.str());
     }
 
     return phase.return_traj();
@@ -68,31 +74,48 @@ std::vector<Eigen::VectorXd> solve_periodic(const ODE &ode, const Eigen::VectorX
 std::vector<std::vector<Eigen::VectorXd>> contin(const ODE &ode, const Eigen::VectorXd &ig,
                                                  double tf, int cIdx, double dx, double lim,
                                                  const std::vector<int> &fix_init = {0, 1, 2}) {
+    // Calculate the first orbit; its guess is the integrated initial state.
+    auto integ = ode.integrator().step(integ_dt).build();
+    auto traj_guess = integ.integrate_dense(ig, tf, 1000);
+
     std::vector<std::vector<Eigen::VectorXd>> traj_list;
-    auto first = solve_periodic(ode, ig, tf, fix_init);
-    if (first.empty())
-        return traj_list;
-    traj_list.push_back(first);
+    traj_list.push_back(solve_periodic(ode, ig, traj_guess, fix_init));
 
     int sign = (traj_list.back().front()[cIdx] - lim) >= 0.0 ? 1 : -1;
     int sign_last = sign;
     while (sign == sign_last) {
-        Eigen::VectorXd g = traj_list.back().front();
-        double t = traj_list.back().back()[6];
+        // The guess for this step is the whole last orbit. Integrating its shifted
+        // initial state instead would miss the final conditions, more so the closer
+        // the orbits come to the Moon: near z = 0.19 we would lose the halos.
+        auto last = traj_list.back();
+        Eigen::VectorXd g = last.front();
         g[cIdx] += dx;
 
-        auto sol = solve_periodic(ode, g, t, fix_init);
-        if (sol.empty())
-            break;
+        auto sol = solve_periodic(ode, g, last, fix_init);
 
-        traj_list.push_back(sol);
+        // Neighbors in these families differ by about 20 |dx| at most, so a larger jump
+        // means that the family is lost. With a large dx, a loss can go unnoticed.
+        double jump = (sol.front().head<6>() - last.front().head<6>()).cwiseAbs().maxCoeff();
+        jump = std::max(jump, std::abs(sol.back()[6] - last.back()[6]));
+        if (jump > 25.0 * std::abs(dx)) {
+            std::ostringstream msg;
+            msg << "Lost the family at " << g.head<6>().transpose() << ": jump of " << std::fixed
+                << std::setprecision(3) << jump;
+            throw std::runtime_error(msg.str());
+        }
+
+        traj_list.push_back(std::move(sol));
         sign_last = sign;
         sign = (traj_list.back().front()[cIdx] - lim) >= 0.0 ? 1 : -1;
     }
+
+    std::cout << "Followed " << traj_list.size() << " orbits, half period from " << std::fixed
+              << std::setprecision(4) << traj_list.front().back()[6] << " to "
+              << traj_list.back().back()[6] << "\n";
     return traj_list;
 }
 
-int main() {
+int main() try {
     auto ode = make_cr3bp_ode(mu);
 
     std::cout << "=== Orbit Continuation: CR3BP L1 families (Earth-Moon) ===\n\n";
@@ -105,11 +128,6 @@ int main() {
 
     std::cout << "L1 Lyapunov continuation...\n";
     auto lyap_family = contin(ode, ig_lyap, tf_lyap, /*cIdx=*/0, /*dx=*/-0.001, /*lim=*/0.77);
-    if (lyap_family.empty()) {
-        std::cerr << "  Failed to converge initial Lyapunov orbit\n";
-        return EXIT_FAILURE;
-    }
-    std::cout << "  Computed " << lyap_family.size() << " Lyapunov orbits\n";
 
     Eigen::VectorXd ig_halo(7);
     ig_halo.setZero();
@@ -120,11 +138,6 @@ int main() {
     std::cout << "L1 Halo continuation...\n";
     auto halo_family =
         contin(ode, ig_halo, tf_halo, /*cIdx=*/2, /*dx=*/0.001, /*lim=*/0.214, {1, 2, 5});
-    if (halo_family.empty()) {
-        std::cerr << "  Failed to converge initial Halo orbit\n";
-        return EXIT_FAILURE;
-    }
-    std::cout << "  Computed " << halo_family.size() << " Halo orbits\n";
 
     std::cout << "\n=== Results ===\n";
     std::cout << "  Lyapunov orbits: " << lyap_family.size() << "\n";
@@ -145,5 +158,8 @@ int main() {
         return EXIT_SUCCESS;
     }
     std::cerr << "\nOrbitContinuation: FAILED (periodicity or orbit count insufficient)\n";
+    return EXIT_FAILURE;
+} catch (const std::exception &e) {
+    std::cerr << "OrbitContinuation: " << e.what() << "\n";
     return EXIT_FAILURE;
 }

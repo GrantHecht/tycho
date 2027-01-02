@@ -195,6 +195,9 @@ int main() {
     // Upper bound on final time
     phase4.add_upper_var_bound(PhaseRegionFlags::Back, 7, c.tf_phase4);
 
+    // Without a lower bound the last stage could gain mass by flying backwards in time.
+    phase4.add_lower_delta_time_bound(100.0 / c.Tstar, 1.0, ScaleModes::AUTO);
+
     // Terminal orbital element constraint — returned pre-erased from the ODE TU.
     auto target_orbit_fn = tycho_examples::make_target_orbit_residuals(at, et, istart, Ot, Wt);
     phase4.add_equal_con(PhaseRegionFlags::Back, target_orbit_fn, rv_idx, ScaleModes::AUTO);

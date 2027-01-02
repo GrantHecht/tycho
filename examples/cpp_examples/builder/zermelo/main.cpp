@@ -40,6 +40,10 @@ std::vector<Eigen::VectorXd> navigate(ODE &ode, const Eigen::VectorXd &A, const 
 
     phase.add_lu_var_bound(PhaseRegionFlags::Path, "theta", -M_PI, M_PI);
 
+    // The final time is free: keep it above zero, but far below the time in still air,
+    // because a tail wind makes the trip shorter.
+    phase.add_lower_delta_time_bound(0.1 * t0);
+
     phase.add_delta_time_objective(1.0);
 
     IpmSolver ipm;

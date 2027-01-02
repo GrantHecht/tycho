@@ -51,6 +51,9 @@ int main() {
 
     phase.add_boundary_value(PhaseRegionFlags::Back, {"x", "y"}, Eigen::Vector2d(xf, yf));
 
+    // The final time is free: keep the solver away from zero and negative times.
+    phase.add_lower_delta_time_bound(0.5);
+
     phase.add_lu_var_bound(PhaseRegionFlags::Path, "theta", -0.1, 2.0);
 
     phase.add_delta_time_objective(1.0);
