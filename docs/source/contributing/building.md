@@ -209,6 +209,10 @@ machine. For a wheel that runs on other machines, choose a fixed level,
 pip wheel . --no-deps -w dist/ -C cmake.define.TYCHO_SIMD_ARCH=x86-64-v3
 ```
 
+A Linux wheel built like this still needs the glibc and libstdc++ of a recent
+system. The wheels for releases are built by `.github/workflows/wheels.yml`, on
+Linux in the manylinux container.
+
 On Linux and Windows, such a wheel builds only if the files
 `notices/intel-mkl-*.txt` belong to the MKL version that is linked; otherwise
 the build names the file to replace.

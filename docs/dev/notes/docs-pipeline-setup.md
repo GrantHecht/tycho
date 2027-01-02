@@ -52,6 +52,10 @@ only by the deploy job on `push: main` events, not by PR runs (the
 - **`wheel-layout.yml`** — Linux wheel build via `pip wheel .`,
   asserts the `wheel.exclude` rules. Independent of `docs-build`
   because it tests the scikit-build-core path specifically.
+- **`wheels.yml`** — the wheels for users: Linux, macOS and Windows, tested on
+  clean runners. Runs for `v*` tags, by hand, and on PRs that change it or its
+  scripts. For a tag it attaches the wheels to the GitHub release. See
+  `pypi-wheel-redistributability.md`.
 - **`docs-linkcheck.yml`** — weekly cron (Mondays 06:00 UTC) plus
   manual dispatch. Opens a GitHub issue on failure so silent cron
   rot is visible.
