@@ -432,6 +432,29 @@ residuals (Ipopt reports one combined `constraint_violation` in
 `engine_details` and no stationarity measure), and the annex notes listed
 above.
 
+## Literature
+
+The methods behind the options, for readers who want the details:
+
+- **Filter search, second-order correction, restoration, and the barrier schedule of
+  the filter search:** A. Wächter and L. T. Biegler, "On the implementation of an
+  interior-point filter line-search algorithm for large-scale nonlinear programming",
+  Math. Program. 106(1):25–57 (2006).
+- **Funnel** (`advanced.acceptance_mode = "kFunnel"`, and the SQP engine):
+  D. Kiessling, S. Leyffer and C. Vanaret, "A Unified Funnel Restoration SQP
+  Algorithm", arXiv:2409.09208.
+- **The merit test of `merit_l1`:** R. A. Waltz, J. L. Morales, J. Nocedal and D. Orban,
+  "An interior algorithm for nonlinear optimization that combines line search and trust
+  region steps", Math. Program. 107:391–408 (2006). Its variant `kFlexible`: F. E. Curtis
+  and J. Nocedal, "Flexible penalty functions for nonlinear constrained optimization",
+  IMA J. Numer. Anal. 28(4):749–769 (2008).
+- **Watchdog** (in `soc_recovery_l1`): R. M. Chamberlain, M. J. D. Powell,
+  C. Lemaréchal and H. C. Pedersen, "The watchdog technique for forcing convergence in
+  algorithms for constrained optimization", Math. Program. Study 16:1–17 (1982).
+- **The shift of `soc_proximal` and `soc_recovery_l1`:** S. Cipolla and J. Gondzio,
+  arXiv:2205.01775, for its lower limit; the shift on the constraints follows the
+  solver Ipopt.
+
 ## Class and enumeration reference
 
 ```{eval-rst}
