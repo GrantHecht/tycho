@@ -271,8 +271,9 @@ point it finds. Here that is enough, from the original guess:
 
 ## Next steps
 
-- {doc}`How to troubleshoot a failing solve </how_to/solver_troubleshooting>` —
-  what each failure looks like, and what to change first.
+- {doc}`How to troubleshoot a solve that fails or is slow
+  </how_to/solver_troubleshooting>` — what to check, in which order, and what each
+  failure looks like.
 - {doc}`Solvers reference </reference/python/solvers>` — engines, options, presets,
   the `solve()` call and the result in full.
 - {doc}`How to scale variables and constraints </how_to/scaling>` — often the real
