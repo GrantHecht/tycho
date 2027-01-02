@@ -235,6 +235,43 @@ nitpick_ignore_regex = [
     ("cpp:identifier", r"(ControllerVariant|AdaptiveConfig|ScalarState|ScalarDeriv|LGLInterpTable|int64_t)"),
 ]
 
+# -- Version in the install commands -----------------------------------------
+# The installation page is written with X.Y.Z as the version. A release shows its
+# own version. The docs of main show the one in pyproject.toml: the newest
+# release, or for a short time the one that is about to be tagged. wheels.yml
+# refuses a tag that differs from pyproject.toml. Releases up to v0.2.1 have no
+# wheels; for those, X.Y.Z stays and the page says that there are none yet.
+def _find_wheel_version() -> str:
+    version = docs_version
+    if version in ("", "dev"):
+        pyproject = Path(_DOCS_SOURCE_DIR).parents[1] / "pyproject.toml"
+        found = re.search(r'^version = "(.+)"$', pyproject.read_text("utf-8"), re.M)
+        if not found:
+            raise ValueError(f"no version in {pyproject}")
+        version = found[1]
+    numbers = re.match(r"(\d+)\.(\d+)\.(\d+)", version)
+    if not numbers:
+        raise ValueError(f'the version "{version}" does not begin with X.Y.Z')
+    return version if tuple(map(int, numbers.groups())) > (0, 2, 1) else ""
+
+
+wheel_version = _find_wheel_version()
+if wheel_version:
+    tags.add("has_wheels")  # noqa: F821 (Sphinx defines tags)
+
+
+def _insert_wheel_version(app, docname, source):
+    if docname == "getting_started/install" and app.config.wheel_version:
+        source[0] = source[0].replace("X.Y.Z", app.config.wheel_version)
+
+
+def setup(app):
+    # "env": a new version makes Sphinx read the pages again, also when it starts
+    # from saved doctrees, as docs-build.yml does.
+    app.add_config_value("wheel_version", "", "env")
+    app.connect("source-read", _insert_wheel_version)
+
+
 # -- HTML output -------------------------------------------------------------
 html_theme = "pydata_sphinx_theme"
 html_title = "Tycho"

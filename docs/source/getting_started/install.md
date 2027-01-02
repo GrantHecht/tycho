@@ -1,121 +1,238 @@
 (getting-started-install)=
 # Installing Tycho
 
-Tycho is currently distributed as source and builds in a
-[conda](https://docs.conda.io/) environment — there is no PyPI package yet, so
-"installing" means building the `_tychopy` extension yourself. The
-build is driven by CMake + Ninja; the first build takes between half an hour and
-two hours, depending on the machine.
+% docs/source/conf.py replaces X.Y.Z on this page by the newest version with wheels.
 
-This page is the quick path to a working `import tychopy`. For wheels, the
-documentation build, and the full list of CMake options, see
-{doc}`Building from Source </contributing/building>`.
+Tycho comes as a compiled Python package, a *wheel*, so you need no compiler.
+The package is called `tycho-oc`; in Python you import `tychopy`. The wheels are
+attached to the [releases on GitHub](https://github.com/GrantHecht/tycho/releases).
+Tycho is not on PyPI.
 
-## 1. Create the conda environment
-
-The build picks up the active interpreter from `$PATH`, so create and activate
-the `tycho` environment first:
-
-```bash
-conda create -n tycho python=3.13
-conda activate tycho
-pip install numpy scipy matplotlib spiceypy
-```
-
-## 2. Get the source
-
-Tycho vendors five submodules (`dep/eigen`, `dep/fmt`, `dep/nanobind`,
-`dep/pocketfft`, `dep/hven`). `dep/hven` — the NLP solver library tycho builds
-on — carries nested submodules of its own, so clone recursively:
-
-```bash
-git clone --recurse-submodules https://github.com/GrantHecht/tycho.git
-cd tycho
-```
-
-(If you already cloned without `--recurse-submodules`, run
-`git submodule update --init --recursive`. Configuring stops with an error when
-the submodules are missing.)
-
-## 3. Build for your platform
-
-Each platform has a CMake preset and a sparse linear solver. **Always use the
-preset for your platform.** On macOS and Linux only the setup and the preset name
-differ; Windows builds into the preset's own output directory.
-
-::::{tab-set}
-:::{tab-item} macOS (Apple Silicon)
-System tools via Homebrew; the sparse solver is **Apple Accelerate** (ships with
-macOS, detected automatically):
-
-```bash
-brew install llvm ninja ccache jq
-mkdir build
-cmake --preset macos-llvm-release
-cd build && ninja -j6 all
-```
+:::{only} has_wheels
+The commands on this page install version X.Y.Z.
 :::
-:::{tab-item} Linux / WSL2
-The recommended preset uses the conda-forge clang toolchain, so the extension
-links against conda's libstdc++ and imports cleanly regardless of the host
-distro. The sparse solver is **Intel oneAPI MKL**.
 
-```bash
-# conda-forge clang toolchain (into the tycho env)
-conda install -n tycho -c conda-forge \
-  clangxx_linux-64 clang_linux-64 libstdcxx-devel_linux-64 sysroot_linux-64
-
-# system Ninja + ccache
-sudo apt install ninja-build ccache      # Debian/Ubuntu
-# sudo dnf install ninja-build ccache    # Fedora
-
-# Intel oneAPI MKL (see the building guide for the apt-repo setup),
-# then source it (add to your shell rc):
-source /opt/intel/oneapi/setvars.sh
-
-mkdir build
-cmake --preset linux-clang-conda
-cd build && ninja -j6 all
-```
-:::
-:::{tab-item} Windows x64
-The Windows build uses LLVM/Clang with the `clang-cl` frontend and **Intel
-oneAPI MKL**. Install LLVM (with `clang-cl` and `lld-link`), Ninja, and MKL; the
-preset hard-codes the LLVM paths (see `CMakePresets.json`). This preset builds
-into `out/build/x64-Clang-Release/`, so build it through the preset rather than
-`cd`-ing into a directory:
-
-```bat
-cmake --preset x64-Clang-Release
-cmake --build --preset x64-Clang-Release
-```
+::::{only} not has_wheels
+:::{important}
+No release has wheels yet: they begin with the release after v0.2.1. Until then,
+{doc}`build Tycho from source </contributing/building>`. When that release is on
+the [releases page](https://github.com/GrantHecht/tycho/releases), put its version
+in place of `X.Y.Z` in the commands below.
 :::
 ::::
 
-:::{note}
-`ninja -j6` is the upper bound on a 32 GB machine; use `-j4` on 16 GB. Tycho's
-`heavy_compile` job pool auto-throttles RAM-heavy translation units, so lighter
-files keep filling the remaining slots.
-:::
+## What you need
 
-The build copies both `_tychopy.*.so` and the `tychopy/` package into your
-Python user site-packages directory (the environment's site-packages on
-Windows).
+|           | Linux                                                  | macOS                       | Windows                                        |
+| --------- | ------------------------------------------------------ | --------------------------- | ---------------------------------------------- |
+| System    | Ubuntu 20.04, Debian 11, RHEL 8, or newer (glibc 2.28) | macOS 14 or newer           | 64-bit; tested on Windows Server 2022 and 2025 |
+| Processor | x86-64 with AVX2                                       | Apple Silicon (M1 or newer) | x86-64 with AVX2                               |
+| Python    | 3.10 or newer                                          | 3.10 or newer               | 3.10 or newer                                  |
 
-## 4. Verify the install
+Most Intel processors since 2013 and AMD processors since 2015 have AVX2. WSL2
+counts as Linux.
+
+## Install with uv
+
+We recommend [uv](https://docs.astral.sh/uv/) to manage the environment that you
+use Tycho in. Its documentation shows
+[how to install it](https://docs.astral.sh/uv/getting-started/installation/).
+
+Then make a folder with an environment and install Tycho into it. The commands
+are the same on Linux, macOS, and Windows:
 
 ```bash
-python -c "from tychopy import vector_functions as vf; print(vf.Arguments(3).compute([1.0, 2.0, 3.0]))"
+mkdir my-project
+cd my-project
+uv venv --python 3.13
+uv pip install tycho-oc==X.Y.Z --find-links https://github.com/GrantHecht/tycho/releases/expanded_assets/vX.Y.Z
 ```
 
-You should see `[1. 2. 3.]` — the identity VectorFunction evaluated at
-$(1, 2, 3)$.
+uv downloads Python 3.13 if you do not have it, picks the wheel for your system,
+and takes the other packages, such as NumPy, from PyPI. Always give the version:
+without it, uv could take a package of this name from PyPI, which would not be
+ours.
+
+To check the installation, start Python with `uv run python` and enter two lines:
+
+```python
+import tychopy
+tychopy.software_info()
+```
+
+This prints the version of Tycho and how it was compiled.
+
+## Run a first example
+
+Save this program as `brachistochrone.py` in the same folder. It finds the path
+on which a bead slides from one point to another in the shortest time.
+
+::::{dropdown} Show the program
+```{literalinclude} ../../../examples/python_examples/Brachistochrone.py
+:language: python
+:start-at: import matplotlib.pyplot
+```
+::::
+
+```bash
+uv run python brachistochrone.py
+```
+
+The solver prints one line per iteration. Near the end you see:
+
+```text
+exit        Optimal (none) -- converged: optimality and feasibility tolerances met
+...
+objective   1.80129548e+00
+```
+
+So the fastest path takes 1.80 s. A window then shows the path; close it to see
+the second plot, the angle of the path over time.
+
+## Keep Tycho in a project
+
+For work that you keep or share, write the packages you need into a
+`pyproject.toml`. This is a complete one:
+
+```toml
+[project]
+name = "my-project"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = ["tycho-oc==X.Y.Z"]
+
+[tool.uv.sources]
+tycho-oc = { index = "tycho" }
+
+[[tool.uv.index]]
+name = "tycho"
+url = "https://github.com/GrantHecht/tycho/releases/expanded_assets/vX.Y.Z"
+format = "flat"
+explicit = true
+```
+
+Then run this in the same folder:
+
+```bash
+uv sync
+```
+
+uv makes the environment and writes the version of every package into `uv.lock`.
+Share both files: with them, `uv sync` gives a colleague the same packages, also
+on another of the three systems.
+
+## Install with pip
+
+In a virtual environment:
+
+```bash
+python3 -m venv .venv            # Windows: py -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+python -m pip install tycho-oc==X.Y.Z --find-links https://github.com/GrantHecht/tycho/releases/expanded_assets/vX.Y.Z
+```
+
+In a new conda environment:
+
+```bash
+conda create -n my-project python=3.13
+conda activate my-project
+python -m pip install tycho-oc==X.Y.Z --find-links https://github.com/GrantHecht/tycho/releases/expanded_assets/vX.Y.Z
+```
+
+If you want to add Tycho to a conda environment that already has other packages,
+read [](#a-second-openmp-library) first.
+
+## Update or remove
+
+To update, run the install command again with the new version, which appears in
+it twice. In a project, change the version in both places of `pyproject.toml` and
+run `uv sync`.
+
+To remove Tycho, delete the folder of the environment, `.venv`, or remove only the
+package:
+
+```bash
+uv pip uninstall tycho-oc        # in a project: uv remove tycho-oc
+```
+
+With pip, it is `python -m pip uninstall tycho-oc`.
+
+## If something goes wrong
+
+### No matching version is found
+
+uv says `No solution found` and names the reason, for example
+`no wheels with a matching platform tag`. pip says
+`No matching distribution found for tycho-oc`.
+
+- Compare your system, processor, and Python with the [table](#what-you-need).
+  There are no wheels for Macs with an Intel processor, for Linux and Windows on
+  ARM, and for free-threaded Python.
+- On a Mac with Apple Silicon, Python itself must be made for it. An Intel version
+  of Python also runs there, but finds no wheel.
+- Look at the [releases page](https://github.com/GrantHecht/tycho/releases) to see
+  whether the version has wheels (files ending in `.whl`).
+
+### Python stops with "Illegal instruction"
+
+Your processor does not have AVX2. Python ends at `import tychopy` without a Python
+error. Linux prints `Illegal instruction (core dumped)`; on Windows there may be no
+message at all. In a virtual machine, the processor may have AVX2 while the machine
+is set up not to show it.
+
+On Linux, you can build Tycho from source on that computer instead. On Windows,
+Tycho always needs AVX2.
+
+### An older Tycho is in the same environment
+
+Up to version 0.2.1, the package itself was called `tychopy`. It uses the same
+folders as `tycho-oc`, so the two must not be in one environment. With both, Python
+loads the old one. If you then remove only the old one, you see errors such as
+`module 'tychopy' has no attribute 'software_info'`. Remove both, and then install
+again:
+
+```bash
+uv pip uninstall tychopy tycho-oc
+```
+
+If you have built Tycho from source before, Python may still load that build in a
+conda environment. This shows which file it loads:
+
+```bash
+python -c "import tychopy; print(tychopy._tychopy.__file__)"
+```
+
+### A second OpenMP library
+
+On Linux and Windows, Tycho uses Intel's OpenMP library, from the package
+`intel-openmp`. Two such libraries in one program do not work: Python stops with
+`OMP: Error #15`, or hangs when it ends.
+
+This mostly happens in conda environments whose NumPy uses Intel MKL, because they
+have their own copy, `lib/libiomp5.so`. The simplest way out is a new environment for
+Tycho. To add Tycho to such an environment, take the other packages from conda and
+install Tycho without its dependencies:
+
+```bash
+conda install numpy matplotlib seaborn
+python -m pip install --no-deps tycho-oc==X.Y.Z nanobind-backend spiceypy --find-links https://github.com/GrantHecht/tycho/releases/expanded_assets/vX.Y.Z
+```
+
+If Python then says `libiomp5.so: cannot open shared object file`, the environment
+has no copy of its own. Run the last command again without `--no-deps`.
+
+## Build from source
+
+Build Tycho yourself if you want to change it, if there is no wheel for your
+system, or if you need an option that the wheels do not have, such as the Ipopt
+solver. {doc}`Building from Source </contributing/building>` shows how. This takes a
+compiler, conda, and between half an hour and two hours for the first build.
 
 ## Next steps
 
-- {doc}`Your first Tycho program <first_program>` — the five-minute path from a
-  working import to a runnable, self-differentiating dynamics model.
+- {doc}`Your first Tycho program <first_program>` — five minutes to a
+  self-differentiating dynamics model.
 - {doc}`The first-VectorFunction tutorial </tutorials/basics/your_first_vectorfunction>`
   — build and evaluate VectorFunctions in depth, working up to real dynamics.
-- {doc}`Building from Source </contributing/building>` — wheels, the docs build,
-  and every CMake option.
+- {doc}`Worked examples </tutorials/examples/index>` — complete optimal control
+  problems to start from.

@@ -31,6 +31,19 @@ version menu. The menu and the banner on old and dev pages are those of
 assembly script (`BASE_URL`) and this table have to change together if the
 site moves.
 
+## The version in the install commands
+
+`docs/source/getting_started/install.md` is written with `X.Y.Z`, which `conf.py`
+replaces. Nothing has to be changed by hand at a release:
+
+- The docs of a release show its own version, `TYCHO_DOCS_VERSION`.
+- The docs of `main` and local builds show the version in `pyproject.toml`. That is
+  the newest release, as long as `main` gets a new version only for a release.
+  Between that commit and the release, the commands on `/dev/` do not work yet.
+- For v0.2.1 and older, which have no wheels, `X.Y.Z` stays and the page says that
+  wheels begin with the next release. After that release, the two `{only}` blocks of
+  the page and the comparison with 0.2.1 in `conf.py` can go.
+
 ## Publishing the docs of a release
 
 Publishing a release (not a prerelease) starts `docs-release.yml`, which builds

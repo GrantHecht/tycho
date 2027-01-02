@@ -10,7 +10,7 @@ derivative code.
 
 The whole program is below. Each `{doctest}` block runs as part of Tycho's
 test suite, so the printed results are real. Paste the blocks into a Python
-session (or a `.py` file) in your `tycho` environment and run them in order.
+session (or a `.py` file) in the environment that has Tycho and run them in order.
 
 ## The program
 
