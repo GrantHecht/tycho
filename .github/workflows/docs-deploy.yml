@@ -84,9 +84,13 @@ jobs:
 
       - uses: actions/upload-pages-artifact@v3
         with:
+          # A re-run of this job must not find the artifact of the first try.
+          name: github-pages-${{ github.run_attempt }}
           path: ${{ runner.temp }}/site
 
       - uses: actions/configure-pages@v5
 
       - id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
