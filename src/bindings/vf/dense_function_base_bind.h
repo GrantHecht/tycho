@@ -1450,7 +1450,6 @@ VectorFunction
         /////////////////////////////////////////////////////
         obj.def(
             "__call__", [](const Derived &a, const Gen &b) { return BinGen(a.eval(b)); },
-            nb::is_operator(),
             R"doc(Compose this VectorFunction with an inner VectorFunction (``self(g)``).
 
 When called with a VectorFunction argument rather than a numeric vector,
@@ -1467,16 +1466,10 @@ Returns
 VectorFunction
     Expression evaluating ``self(g(x))``.
 )doc");
-        obj.def(
-            "__call__", [](const Derived &a, const ELEM &b) { return BinGen(a.eval(b)); },
-            nb::is_operator());
+        obj.def("__call__", [](const Derived &a, const ELEM &b) { return BinGen(a.eval(b)); });
         obj.def("__call__", [](const Derived &a, const SEG &b) { return BinGen(a.eval(b)); });
-        obj.def(
-            "__call__", [](const Derived &a, const SEG2 &b) { return BinGen(a.eval(b)); },
-            nb::is_operator());
-        obj.def(
-            "__call__", [](const Derived &a, const SEG3 &b) { return BinGen(a.eval(b)); },
-            nb::is_operator());
+        obj.def("__call__", [](const Derived &a, const SEG2 &b) { return BinGen(a.eval(b)); });
+        obj.def("__call__", [](const Derived &a, const SEG3 &b) { return BinGen(a.eval(b)); });
         ///////////////////////////////////////////////////////////////
         obj.def("eval", [](const Derived &a, int ir, Eigen::VectorXi v) {
             return BinGen(ParsedInput<Derived, -1, Derived::ORC>(a, v, ir));

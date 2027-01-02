@@ -139,8 +139,9 @@ mesh : list of numpy.ndarray
 
 Notes
 -----
-Additional overloads accept a defect-segment count or an explicit
-defects-binding/defects-per-block specification; see the C++ reference.
+Additional overloads accept a defect-segment count or explicit bin borders
+(from 0 to 1 in strictly rising order) and segment counts (at least 1 per
+bin); see the C++ reference.
 )doc");
 
     obj.def("switch_transcription_mode",
@@ -154,9 +155,9 @@ mode : TranscriptionModes or str
     The new transcription scheme (e.g. ``"LGL3"``, ``"LGL5"``, ``"Trapezoidal"``,
     ``"CentralShooting"``).
 bin_times : numpy.ndarray, optional
-    Normalized defect-bin boundary times in ``[0, 1]``.
+    Bin boundary times from 0 to 1 in strictly rising order.
 bin_segments : numpy.ndarray of int, optional
-    Number of defect intervals to place in each bin.
+    Number of segments to place in each bin, each at least 1.
 
 Notes
 -----
@@ -208,9 +209,9 @@ num : int
 Parameters
 ----------
 bin_times : numpy.ndarray
-    Normalized bin boundary times in ``[0, 1]``.
+    Bin boundary times from 0 to 1 in strictly rising order.
 bin_segments : numpy.ndarray of int
-    Number of segments to place in each bin.
+    Number of segments to place in each bin, each at least 1.
 )doc");
     obj.def("refine_traj_equal", &ODEPhaseBase::refine_traj_equal, nb::arg("n"),
             nb::call_guard<nb::gil_scoped_release>(),

@@ -161,14 +161,13 @@ numpy.ndarray, shape (vlen, M)
 )doc");
 
     obj.def("__call__", nb::overload_cast<double>(&InterpTable1D::interp, nb::const_),
-            nb::is_operator(),
             R"doc(Evaluate the table numerically — scalar coordinate.
 
 Equivalent to :py:meth:`interp(t) <InterpTable1D.interp>`.
 )doc");
     obj.def("__call__",
             nb::overload_cast<const Eigen::VectorXd &>(&InterpTable1D::interp, nb::const_),
-            nb::is_operator(), nb::call_guard<nb::gil_scoped_release>(),
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(Evaluate the table numerically — vector of coordinates.
 
 Equivalent to :py:meth:`interp(t_vals) <InterpTable1D.interp>`.
@@ -447,14 +446,13 @@ int
 )doc");
 
     obj.def("__call__", nb::overload_cast<double, double>(&InterpTable2D::interp, nb::const_),
-            nb::is_operator(),
             R"doc(Evaluate the table numerically at a single ``(x, y)`` point.
 
 Equivalent to :py:meth:`interp(x, y) <InterpTable2D.interp>`.
 )doc");
     obj.def("__call__",
             nb::overload_cast<const MatType &, const MatType &>(&InterpTable2D::interp, nb::const_),
-            nb::is_operator(), nb::call_guard<nb::gil_scoped_release>(),
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(Evaluate the table numerically over matrices of coordinates.
 
 Equivalent to :py:meth:`interp(x_vals, y_vals) <InterpTable2D.interp>`.
@@ -689,7 +687,6 @@ tuple[float, numpy.ndarray, numpy.ndarray]
 
     obj.def("__call__",
             nb::overload_cast<double, double, double>(&InterpTable3D::interp, nb::const_),
-            nb::is_operator(),
             R"doc(Evaluate the table numerically at a single ``(x, y, z)`` point.
 
 Equivalent to :py:meth:`interp(x, y, z) <InterpTable3D.interp>`.
@@ -936,7 +933,6 @@ tuple[float, numpy.ndarray, numpy.ndarray]
 
     obj.def("__call__",
             nb::overload_cast<double, double, double, double>(&InterpTable4D::interp, nb::const_),
-            nb::is_operator(),
             R"doc(Evaluate the table numerically at a single ``(x, y, z, w)`` point.
 
 Equivalent to :py:meth:`interp(x, y, z, w) <InterpTable4D.interp>`.

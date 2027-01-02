@@ -224,7 +224,6 @@ numpy.ndarray, shape (olen,)
     // ---- __call__(double) numeric evaluation ----
     obj.def(
         "__call__", [](const ChebTable &self, double t) { return self.eval(t); }, nb::arg("t"),
-        nb::is_operator(),
         R"doc(Evaluate all output channels at scalar coordinate t (numeric call).
 
 Equivalent to :py:meth:`eval`.

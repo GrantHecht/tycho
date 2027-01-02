@@ -181,7 +181,6 @@ list of numpy.ndarray
 
     obj.def(
         "__call__", nb::overload_cast<double>(&LGLInterpTable::interpolate<double>, nb::const_),
-        nb::is_operator(),
         R"doc(Interpolate the trajectory at a single time (calling shorthand for :meth:`interpolate`).
 
 Parameters

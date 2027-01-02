@@ -36,6 +36,66 @@ using tycho::vf::SubstitutedVarPlaceholder;
 
 namespace {
 
+/// Check defect-bin borders (0 to 1, strictly rising) and segment counts (at least 1),
+/// and set the two end borders to exactly 0 and 1.
+void check_defect_bins(const char *func, const std::string &ode_name, Eigen::VectorXd &DBS,
+                       const Eigen::VectorXi &DPB, int min_total, int num_card_states) {
+    const std::string prefix =
+        fmt::format("User Input Error in function {0} for ODE:{1}. ", func, ode_name);
+    if (DBS.size() < 2) {
+        throw std::invalid_argument(prefix + "At least one bin is needed");
+    }
+    if ((DBS.size() - 1) != DPB.size()) {
+        throw std::invalid_argument(fmt::format(
+            "{0}Size of Defect Bin Spacing({1}) not consistent with size of Defects Per Bin({2})",
+            prefix, DBS.size(), DPB.size()));
+    }
+    long long total = 0;
+    for (Eigen::Index i = 0; i < DPB.size(); ++i) {
+        if (DPB[i] < 1) {
+            throw std::invalid_argument(
+                fmt::format("{0}Bin {1} must have at least 1 segment, got {2}", prefix, i, DPB[i]));
+        }
+        total += static_cast<long long>(DPB[i]);
+    }
+    if (total < min_total) {
+        throw std::invalid_argument(
+            fmt::format("{0}Phase must have at least {1} segments/defects.", prefix, min_total));
+    }
+    const long long num_nodes = total * static_cast<long long>(num_card_states - 1) + 1;
+    if (num_nodes > std::numeric_limits<int>::max()) {
+        throw std::invalid_argument(fmt::format(
+            "{0}Total number of nodes ({1}) is too large and overflows an int", prefix, num_nodes));
+    }
+    for (Eigen::Index i = 0; i < DBS.size(); ++i) {
+        if (!std::isfinite(DBS[i])) {
+            throw std::invalid_argument(
+                fmt::format("{0}Bin border {1} must be finite, got {2}", prefix, i, DBS[i]));
+        }
+    }
+    constexpr double tol = 1e-9;
+    double &first = DBS[0];
+    double &last = DBS[DBS.size() - 1];
+    if (std::abs(first) > tol) {
+        throw std::invalid_argument(
+            fmt::format("{0}The first bin border must be 0, got {1}", prefix, first));
+    }
+    if (std::abs(last - 1.0) > tol) {
+        throw std::invalid_argument(
+            fmt::format("{0}The last bin border must be 1, got {1}", prefix, last));
+    }
+    // Remove rounding errors at the ends before the order is checked.
+    first = 0.0;
+    last = 1.0;
+    for (Eigen::Index i = 1; i < DBS.size(); ++i) {
+        if (DBS[i] <= DBS[i - 1]) {
+            throw std::invalid_argument(fmt::format(
+                "{0}Bin border {1} is {2}, but it must be larger than the one before it ({3})",
+                prefix, i, DBS[i], DBS[i - 1]));
+        }
+    }
+}
+
 /// Human-readable name of a phase region, for variable-bound diagnostics.
 const char *var_bound_region_name(tycho::PhaseRegionFlags reg) {
     switch (reg) {
@@ -545,30 +605,30 @@ void tycho::oc::ODEPhaseBase::set_traj(const std::vector<Eigen::VectorXd> &mesh,
         throw std::invalid_argument("Input trajectory is empty");
     }
     this->check_traj_rows(mesh);
-    if (DPB.sum() < 2) {
-        throw std::invalid_argument("Phase must have least 2 segments/defects.");
-    }
-    if ((DBS.size() - 1) != DPB.size()) {
-        throw std::invalid_argument(
-            fmt::format("User Input Error in function set_traj for ODE:{0}. Size of Defect Bin "
-                        "Spacing({1}) not consistent with size of Defects Per Bin({2})",
-                        this->table_.ode_.name(), DBS.size(), DPB.size()));
-    }
+    check_defect_bins("set_traj", this->table_.ode_.name(), DBS, DPB, 2,
+                      this->num_tran_card_states_);
     for (auto &X : mesh) {
-        if (X.hasNaN()) {
-            throw std::invalid_argument("NaN detected in State Vector in ODEPhaseBase::set_traj");
+        if (!X.allFinite()) {
+            throw std::invalid_argument(
+                "NaN or infinite value detected in State Vector in ODEPhaseBase::set_traj");
         }
     }
-    this->table_.check_input(mesh);
     if (mesh.size() < 2) {
         throw std::invalid_argument(
             fmt::format("Input trajectory must have at least 2 nodes, got {}.", mesh.size()));
     }
+    const double t0 = mesh.front()[this->t_var()];
+    const double tf = mesh.back()[this->t_var()];
+    if (t0 == tf) {
+        throw std::invalid_argument(fmt::format(
+            "User Input Error in function set_traj for ODE:{0}. First and last trajectory "
+            "times are equal ({1}).",
+            this->table_.ode_.name(), t0));
+    }
+    this->table_.check_input(mesh);
 
     if (LerpTraj) {
 
-        double t0 = mesh[0][this->t_var()];
-        double tf = mesh.back()[this->t_var()];
         Eigen::VectorXd intime_nd(mesh.size());
         for (int i = 0; i < mesh.size(); i++) {
             intime_nd[i] = (mesh[i][this->t_var()] - t0) / (tf - t0);
@@ -634,18 +694,30 @@ void tycho::oc::ODEPhaseBase::set_traj(const std::vector<Eigen::VectorXd> &mesh)
             "Number of states in mesh inconsistent with transcription type.");
     }
     for (auto &X : mesh) {
-        if (X.hasNaN()) {
-            throw std::invalid_argument("NaN detected in State Vector in ODEPhaseBase::set_traj");
+        if (!X.allFinite()) {
+            throw std::invalid_argument(
+                "NaN or infinite value detected in State Vector in ODEPhaseBase::set_traj");
         }
     }
+    if (mesh.size() < 2) {
+        throw std::invalid_argument(
+            fmt::format("Input trajectory must have at least 2 nodes, got {}.", mesh.size()));
+    }
+
+    double t0 = mesh.front()[this->t_var()];
+    double tf = mesh.back()[this->t_var()];
+    if (t0 == tf) {
+        throw std::invalid_argument(fmt::format(
+            "User Input Error in function set_traj for ODE:{0}. First and last trajectory "
+            "times are equal ({1}).",
+            this->table_.ode_.name(), t0));
+    }
+    this->table_.check_input(mesh);
 
     Eigen::VectorXd DBS;
 
     DBS.resize(numdefects + 1);
     DBS[0] = 0;
-
-    double t0 = mesh.front()[this->t_var()];
-    double tf = mesh.back()[this->t_var()];
 
     for (int i = 0; i < numdefects; i++) {
         int elem = (this->num_tran_card_states_ - 1) * (i + 1);
@@ -663,12 +735,8 @@ void tycho::oc::ODEPhaseBase::set_traj(const std::vector<Eigen::VectorXd> &mesh)
 
 void tycho::oc::ODEPhaseBase::refine_traj_manual(VectorXd DBS, VectorXi DPB) {
     this->check_trajectory();
-    if ((DBS.size() - 1) != DPB.size()) {
-        throw std::invalid_argument(fmt::format(
-            "User Input Error in function refine_traj_manual for ODE:{0}. Size of Defect Bin "
-            "Spacing({1}) not consistent with size of Defects Per Bin({2})",
-            this->table_.ode_.name(), DBS.size(), DPB.size()));
-    }
+    check_defect_bins("refine_traj_manual", this->table_.ode_.name(), DBS, DPB, 1,
+                      this->num_tran_card_states_);
 
     this->table_.load_exact_data(this->active_traj_);
     this->active_traj_ = this->table_.nd_distribute(DBS, DPB);
@@ -680,6 +748,12 @@ void tycho::oc::ODEPhaseBase::refine_traj_manual(VectorXd DBS, VectorXi DPB) {
 }
 
 std::vector<Eigen::VectorXd> tycho::oc::ODEPhaseBase::refine_traj_equal(int n) {
+    if (n < 1) {
+        throw std::invalid_argument(fmt::format(
+            "User Input Error in function refine_traj_equal for ODE:{0}. Number of segments must "
+            "be at least 1, got {1}.",
+            this->table_.ode_.name(), n));
+    }
     this->check_trajectory();
     this->check_mesh();
     this->mesh_iters_.back().up_numsegs_ = n;

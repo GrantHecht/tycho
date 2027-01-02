@@ -412,8 +412,8 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     ///
     /// If the switch fails, the phase keeps its transcription and control modes.
     /// @param m    New transcription mode.
-    /// @param DBS  Defect-bin spacing for the new mesh.
-    /// @param DPB  Defects per bin for the new mesh.
+    /// @param DBS  Defect-bin borders from 0 to 1 in strictly rising order.
+    /// @param DPB  Defects per bin, each at least 1.
     void switch_transcription_mode(TranscriptionModes m, VectorXd DBS, VectorXi DPB) {
         this->check_trajectory();
         const TranscriptionModes old_mode = this->transcription_mode_;
@@ -436,8 +436,8 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
 
     /// @brief Switch transcription mode by name onto a new mesh.
     /// @param m    New transcription-mode name (see @c strto_TranscriptionMode).
-    /// @param DBS  Defect-bin spacing for the new mesh.
-    /// @param DPB  Defects per bin for the new mesh.
+    /// @param DBS  Defect-bin borders from 0 to 1 in strictly rising order.
+    /// @param DPB  Defects per bin, each at least 1.
     void switch_transcription_mode(std::string m, VectorXd DBS, VectorXi DPB) {
         this->switch_transcription_mode(strto_TranscriptionMode(m), DBS, DPB);
     }
@@ -1407,8 +1407,8 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
 
     /// @brief Set the initial trajectory and mesh, optionally interpolating onto it.
     /// @param mesh      Initial trajectory (one packed state vector per node).
-    /// @param DBS       Normalized defect-bin spacing.
-    /// @param DPB       Defects per bin.
+    /// @param DBS       Defect-bin borders from 0 to 1 in strictly rising order.
+    /// @param DPB       Defects per bin, each at least 1.
     /// @param LerpTraj  Whether to linearly interpolate the mesh onto the new layout.
     virtual void set_traj(const std::vector<Eigen::VectorXd> &mesh, Eigen::VectorXd DBS,
                           Eigen::VectorXi DPB, bool LerpTraj);
@@ -1419,8 +1419,8 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
 
     /// @brief Set the initial trajectory and mesh without interpolation.
     /// @param mesh  Initial trajectory (one packed state vector per node).
-    /// @param DBS   Normalized defect-bin spacing.
-    /// @param DPB   Defects per bin.
+    /// @param DBS   Defect-bin borders from 0 to 1 in strictly rising order.
+    /// @param DPB   Defects per bin, each at least 1.
     void set_traj(const std::vector<Eigen::VectorXd> &mesh, Eigen::VectorXd DBS,
                   Eigen::VectorXi DPB) {
         this->set_traj(mesh, DBS, DPB, false);
@@ -1446,8 +1446,8 @@ struct ODEPhaseBase : ODESize<-1, -1, -1>, BackendProblemBase {
     }
 
     /// @brief Re-mesh the current trajectory onto a manually specified distribution.
-    /// @param DBS  Normalized defect-bin spacing.
-    /// @param DPB  Defects per bin.
+    /// @param DBS  Defect-bin borders from 0 to 1 in strictly rising order.
+    /// @param DPB  Defects per bin, each at least 1.
     void refine_traj_manual(VectorXd DBS, VectorXi DPB);
 
     /// @brief Re-mesh the current trajectory onto a uniform mesh of @p ndef defects.

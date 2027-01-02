@@ -127,11 +127,11 @@ inline Eigen::VectorXd brach_nonunit_units() {
 // reproducing the zero-density mesh that pre-fix produced 0/0 (NaN) bins
 // (§3.4).
 //
-// NOTE: nsegs >= 2 is required at construction -- the validated set_traj
-// overload (ode_phase_base.cpp:499-501) throws for DPB.sum() < 2. The
+// NOTE: nsegs >= 2 is required at construction -- set_traj throws for
+// DPB.sum() < 2. The
 // num_blocks == 1 state that under-ran the de Boor stencil (§1.7) is only
 // reachable through mesh refinement: update_mesh() -> refine_traj_manual()
-// has no segment-count guard and the min_segments_ clamp permits n == 1.
+// accepts one segment and the min_segments_ clamp permits n == 1.
 // See MeshRobustness.RefinementToSingleSegmentNoCrashConverges.
 ///////////////////////////////////////////////////////////////////////////////
 

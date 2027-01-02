@@ -178,7 +178,17 @@ dict[str, numpy.ndarray of int]
         [](Derived &self, nb::dict d) {
             FlatMap<std::string, Eigen::VectorXi> fm;
             for (auto [k, v] : d) {
-                fm[nb::cast<std::string>(k)] = nb::cast<Eigen::VectorXi>(v);
+                std::string name;
+                if (!nb::try_cast(k, name)) {
+                    throw nb::type_error("set_idxs: group names must be strings");
+                }
+                Eigen::VectorXi idx;
+                if (!nb::try_cast(v, idx)) {
+                    const std::string msg =
+                        "set_idxs: group '" + name + "' expected a sequence of integers";
+                    throw nb::type_error(msg.c_str());
+                }
+                fm[name] = idx;
             }
             self.set_idxs(fm);
         },
@@ -192,6 +202,8 @@ idxs : dict[str, numpy.ndarray of int]
 
 Raises
 ------
+TypeError
+    If a group name is not a string, or a group is not a sequence of integers.
 ValueError
     If any group in ``idxs`` is empty, or contains an index outside
     ``[0, xtu_p_vars())``.
