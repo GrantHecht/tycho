@@ -7,7 +7,7 @@ Run it with the Python of the environment that the wheel is installed in:
 * ``tychopy`` and ``_tychopy`` come from this environment.
 * Linux and Windows: the process contains exactly one OpenMP library, the
   ``libiomp5`` of this environment. A second one makes Python abort or hang.
-* macOS: the process contains no OpenMP library.
+  On macOS the module needs none, see scripts/check_wheel_module.sh.
 * With ``--mkl-numpy``, NumPy is imported first and must have brought its own
   MKL (Anaconda's NumPy), so that two MKLs are in the process.
 """
@@ -20,22 +20,16 @@ import re
 import sys
 from pathlib import Path
 
-OPENMP_PATTERN = re.compile(r"^(?:lib)?(?:iomp|omp|gomp)\d*(?:md)?[-.]")
+OPENMP_PATTERN = re.compile(r"^(?:lib)?(?:iomp|omp|gomp|vcomp)\d*(?:md)?[-.]")
 MKL_PATTERN = re.compile(r"^(?:lib)?mkl_")
 
 
 def loaded_libraries() -> set[Path]:
-    """Paths of all libraries in this process."""
+    """Paths of all libraries in this process, on Linux or Windows."""
     if sys.platform == "linux":
         lines = Path("/proc/self/maps").read_text().splitlines()
         fields = (line.split(maxsplit=5) for line in lines)
         return {Path(f[5]) for f in fields if len(f) == 6 and f[5].startswith("/")}
-    if sys.platform == "darwin":
-        dyld = ctypes.CDLL(None)
-        dyld._dyld_get_image_name.restype = ctypes.c_char_p
-        count = dyld._dyld_image_count()
-        names = (dyld._dyld_get_image_name(i) for i in range(count))
-        return {Path(name.decode()) for name in names if name}
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.GetCurrentProcess.restype = ctypes.c_void_p
     handles = (ctypes.c_void_p * 4096)()
@@ -86,17 +80,15 @@ def main() -> int:
         if not Path(module.__file__).resolve().is_relative_to(prefix):
             errors.append(f"{module.__name__} is not inside this environment")
 
-    openmp = matching(OPENMP_PATTERN)
-    print("Loaded OpenMP libraries:", *(openmp or ["none"]), sep="\n  ")
     expected = {
         "linux": prefix / "lib" / "libiomp5.so",
         "win32": prefix / "Library" / "bin" / "libiomp5md.dll",
     }.get(sys.platform)
-    if expected is None:
-        if openmp:
-            errors.append("the module needs no OpenMP library here")
-    elif len(openmp) != 1 or not openmp[0].samefile(expected):
-        errors.append(f"expected exactly one OpenMP library, {expected}")
+    if expected:
+        openmp = matching(OPENMP_PATTERN)
+        print("Loaded OpenMP libraries:", *(openmp or ["none"]), sep="\n  ")
+        if len(openmp) != 1 or not openmp[0].samefile(expected):
+            errors.append(f"expected exactly one OpenMP library, {expected}")
 
     for error in errors:
         print(f"::error::{error}")
