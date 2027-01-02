@@ -237,6 +237,39 @@ you can set `linear.solve_parallelism` to `"kAdaptivePartitioning"` to run them 
 parallel again; the SQP engine has no such option. With 4 threads or more, a solve
 can then return a wrong result without an error.
 
+### Idle linear-solver threads
+
+Normally nothing needs to be done: Tycho sets a short wait time when it is
+imported. This section explains what the linear solver's threads do after the
+parallel step of a factorization, and how to change it.
+
+By default, Intel's threads keep spinning for up to 200 ms before they sleep.
+This takes time from Tycho's own threads, which evaluate the functions in
+between on the same cores. On Linux and Windows, `import tychopy` sets
+`KMP_BLOCKTIME=1` (1 ms), unless `KMP_BLOCKTIME`, `OMP_WAIT_POLICY`, or
+`KMP_LIBRARY` is already set. On macOS Tycho uses no OpenMP library.
+
+Measured on 8 cores with 8 evaluation threads and 6 solver threads over 14
+example problems, 1 ms gave a time per iteration 4.4 % lower on average
+(geometric mean), from 24 % lower to 3 % higher.
+
+To choose another value, set the variable before the import, in the shell or
+through `os.environ`. `200` gives Intel's usual value.
+
+```python
+import os
+
+os.environ["KMP_BLOCKTIME"] = "10"
+import tychopy
+```
+
+`KMP_BLOCKTIME` also applies to other packages in the process that use the same
+library, for example NumPy built with MKL. If such a package has already
+started the library before the import, the running process keeps its old value.
+Child processes inherit the variable; there it takes precedence over
+`OMP_WAIT_POLICY`, also if that is set later. For C++ programs Tycho sets
+nothing; they can set the variable themselves before the library starts.
+
 (identical-results-from-run-to-run)=
 ## Get identical results from run to run
 
