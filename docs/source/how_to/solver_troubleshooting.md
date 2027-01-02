@@ -114,9 +114,8 @@ guess end where the solution should end, and let it take about the right time. A
 transfer whose best time is 56 took 88 iterations from a guess that lasts 50, and 489 from
 one that lasts 5.
 
-**Get a coarse mesh to converge first.** Turn on
-{doc}`adaptive refinement </how_to/mesh_refinement>` after that, because it can go on
-although the solves fail:
+**Begin with a coarse mesh.** Solve there first, and then turn on
+{doc}`adaptive refinement </how_to/mesh_refinement>`:
 
 ```python
 result = phase.solve(ipm)
@@ -125,6 +124,10 @@ if result.converged():
     # Starts from the coarse solution
     result = phase.solve(ipm)
 ```
+
+If the coarse mesh does not converge, try refinement all the same. It goes on after a
+solve that ended at the iteration limit or at an infeasible point, and a finer mesh can
+sometimes get past it.
 
 **Solve for the constraints first.** With `presolve=True` a first stage solves only the
 constraints, and the main stage starts from the point it found:
@@ -522,7 +525,8 @@ print([stage.engine_notes.get("mesh_check") for stage in result.stages])
   model has no value somewhere on the way between the nodes; limit the variable
   [as above](#the-model-has-no-value). If it had not, find out first why the solve
   failed.
-- *Refinement goes on although the solves fail.* It stops at `kDiverging` and
+- *Refinement goes on although a solve failed.* This is intended: a problem can fail on a
+  coarse mesh and converge on a finer one. Refinement stops at `kDiverging` and
   `kNumericalError`, and when a main stage reaches its time limit, but not at
   `kInfeasible` or at the iteration limit. To stop at every solve that does not converge:
 
