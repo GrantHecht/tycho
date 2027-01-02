@@ -30,6 +30,15 @@ if sys.platform == "win32":
             break
     del _site, _base, _folder
 
+if sys.platform.startswith("linux") or sys.platform == "win32":
+    # Intel's OpenMP library spins idle threads for 200 ms by default; 1 ms
+    # leaves the cores to Tycho's own threads during function evaluation.
+    # An explicit user setting of any of the three variables wins.
+    if not any(
+        key in os.environ for key in ("KMP_BLOCKTIME", "OMP_WAIT_POLICY", "KMP_LIBRARY")
+    ):
+        os.environ["KMP_BLOCKTIME"] = "1"
+
 import _tychopy as _tychopy
 
 import tychopy.astro
