@@ -71,6 +71,84 @@ TEST_F(CwiseJacobianStressTest, ArcCos_SegmentSum) {
     verify_jacobian_fd(f, tp);
 }
 
+// arcsin and arccos evaluate all lanes of a SuperScalar together, like the other
+// operators. Every lane must give what the scalar path gives for that lane's input,
+// for the value and all derivatives. The second pass puts the first lane close to the
+// edge of the domain and the last lane outside of it, where only that lane may become NaN.
+TEST_F(CwiseJacobianStressTest, ArcSinArcCosSuperScalarMatchTheScalarPathLaneByLane) {
+    using SuperScalar = tycho::DefaultSuperScalar;
+    constexpr int kWidth = SuperScalar::SizeAtCompileTime;
+    constexpr double kTol = 1.0e-13;
+
+    auto check = [&](const auto &f, bool special_lanes) {
+        static_assert(std::remove_cvref_t<decltype(f)>::is_vectorizable);
+        Eigen::Matrix<SuperScalar, 2, 1> x;
+        for (int k = 0; k < kWidth; k++) {
+            x[0][k] = 0.9 - 0.2 * k;
+            x[1][k] = 0.2 + 0.1 * k;
+        }
+        if (special_lanes) {
+            // The square of 1 - 2^-20 is exact, so 1 - x^2 is the same with and
+            // without a fused multiply-add.
+            x[0][0] = 1.0 - 0x1p-20;
+            x[1][0] = 0.0;
+            x[0][kWidth - 1] = 1.5;
+            x[1][kWidth - 1] = 0.0;
+        }
+
+        Eigen::Matrix<SuperScalar, 1, 1> fx, fx_c, fx_j, lm;
+        Eigen::Matrix<SuperScalar, 1, 2> jx, jx_j;
+        Eigen::Matrix<SuperScalar, 2, 1> gx;
+        Eigen::Matrix<SuperScalar, 2, 2> hx;
+        fx.setZero(), fx_c.setZero(), fx_j.setZero(), jx.setZero(), jx_j.setZero();
+        gx.setZero(), hx.setZero();
+        lm[0] = SuperScalar::Constant(1.75);
+        f.compute(x, fx_c);
+        f.compute_jacobian(x, fx_j, jx_j);
+        f.compute_jacobian_adjointgradient_adjointhessian(x, fx, jx, gx, hx, lm);
+
+        for (int k = 0; k < kWidth; k++) {
+            SCOPED_TRACE("lane " + std::to_string(k));
+            Eigen::Vector2d xs(x[0][k], x[1][k]);
+            Eigen::Matrix<double, 1, 1> fs, ls;
+            Eigen::Matrix<double, 1, 2> js;
+            Eigen::Vector2d gs;
+            Eigen::Matrix2d hs;
+            fs.setZero(), js.setZero(), gs.setZero(), hs.setZero();
+            ls[0] = 1.75;
+            f.compute_jacobian_adjointgradient_adjointhessian(xs, fs, js, gs, hs, ls);
+
+            auto expect_same = [&](double packed, double scalar) {
+                if (special_lanes && k == kWidth - 1) {
+                    EXPECT_TRUE(std::isnan(packed));
+                } else {
+                    EXPECT_NEAR(packed, scalar, kTol * std::max(1.0, std::abs(scalar)));
+                }
+            };
+            expect_same(fx_c[0][k], fs[0]);
+            expect_same(fx_j[0][k], fs[0]);
+            expect_same(fx[0][k], fs[0]);
+            for (int i = 0; i < 2; i++) {
+                expect_same(jx_j(0, i)[k], js(0, i));
+                expect_same(jx(0, i)[k], js(0, i));
+                expect_same(gx[i][k], gs[i]);
+                for (int j = 0; j < 2; j++) {
+                    expect_same(hx(i, j)[k], hs(i, j));
+                }
+            }
+        }
+    };
+
+    auto a = Arguments<2>();
+    auto inner = a.coeff<0>() * cos(a.coeff<1>());
+    for (bool special_lanes : {false, true}) {
+        check(asin(inner), special_lanes);
+        check(acos(inner), special_lanes);
+        check(GenericFunction<2, 1>(asin(inner)), special_lanes);
+        check(GenericFunction<2, 1>(acos(inner)), special_lanes);
+    }
+}
+
 TEST_F(CwiseJacobianStressTest, ArcTan_SegmentSum) {
     auto a = Arguments<2>();
     auto f = atan(a.coeff<0>() + a.coeff<1>());

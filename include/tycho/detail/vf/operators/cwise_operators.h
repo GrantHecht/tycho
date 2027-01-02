@@ -221,8 +221,6 @@ template <class Func> struct CwiseArcSin : CwiseFunctionOperator<CwiseArcSin<Fun
     using Base = CwiseFunctionOperator<CwiseArcSin<Func>, Func>;
     using Base::Base;
     VF_TYPE_ALIASES(Base);
-    /// @brief Disables SIMD SuperScalar evaluation for this operator.
-    static constexpr bool is_vectorizable = false;
 
     /// @brief Apply the element-wise operation to the operand output.
     /// @tparam InType   Eigen type of the operand output.
@@ -287,8 +285,6 @@ template <class Func> struct CwiseArcCos : CwiseFunctionOperator<CwiseArcCos<Fun
     using Base = CwiseFunctionOperator<CwiseArcCos<Func>, Func>;
     using Base::Base;
     VF_TYPE_ALIASES(Base);
-    /// @brief Disables SIMD SuperScalar evaluation for this operator.
-    static constexpr bool is_vectorizable = false;
 
     /// @brief Apply the element-wise operation to the operand output.
     /// @tparam InType   Eigen type of the operand output.
