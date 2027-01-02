@@ -148,6 +148,11 @@ jobs:
         with:
           name: tycho-wheel
           path: /tmp/wheels
+      - name: Test the layout script
+        run: |
+          python3 -m venv /tmp/pytest-venv
+          /tmp/pytest-venv/bin/pip install pytest
+          /tmp/pytest-venv/bin/python -m pytest scripts/test_inspect_wheel_layout.py
       - name: Inspect wheel layout
         run: |
           set -euo pipefail
