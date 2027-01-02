@@ -49,13 +49,14 @@ jobs:
         with:
           submodules: recursive
 
-      # software_info() prints the version in CMakeLists.txt.
+      # software_info() prints the version in CMakeLists.txt, which cannot hold the
+      # suffix of a release candidate: v0.3.0rc1 is 0.3.0 there.
       - name: Check that the tag names the version of tycho
         if: startsWith(github.ref, 'refs/tags/')
         run: |
           version="${GITHUB_REF_NAME#v}"
           if ! grep -Fx "version = \"${version}\"" pyproject.toml ||
-             ! grep -F "project(Tycho VERSION ${version} " CMakeLists.txt; then
+             ! grep -F "project(Tycho VERSION ${version%%[!0-9.]*} " CMakeLists.txt; then
             echo "::error::the tag is ${GITHUB_REF_NAME}, but pyproject.toml or CMakeLists.txt has another version"
             exit 1
           fi
