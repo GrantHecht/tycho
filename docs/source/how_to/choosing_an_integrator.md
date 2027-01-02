@@ -247,7 +247,7 @@ as long-arc precision orbit determination.
 
 A complete worked example is `examples/python_examples/OrbitContinuation.py`,
 which uses `ode.integrator(dt)` with the default `DOPRI87` algorithm and
-`integrate_dense` to produce initial guesses across a family of orbits.
+`integrate_dense` to produce the initial guess for the first orbit of each family.
 
 ## See also
 
