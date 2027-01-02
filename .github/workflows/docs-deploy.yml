@@ -12,13 +12,13 @@ on:
 
 jobs:
   deploy:
-    # docs-build also runs for pull requests, which change nothing on the site.
+    # Runs for pull requests change nothing on the site.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event != 'pull_request' &&
        (github.event.workflow_run.name == 'docs-release' ||
-        (github.event.workflow_run.event != 'pull_request' &&
-         github.event.workflow_run.head_branch == 'main')))
+        github.event.workflow_run.head_branch == 'main'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
