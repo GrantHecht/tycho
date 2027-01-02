@@ -50,9 +50,23 @@ the current `conf.py`.
 To take a release off the site, delete its docs file from the release and run
 `gh workflow run docs-deploy.yml --ref main`.
 
+## Things to know when running the site
+
+- Merge a change to how the site is deployed only when no `docs-build` of `main`
+  is queued or running. Re-running a run from before the version menu (GitHub
+  allows this for 30 days) deploys the one-version site over this one;
+  `gh workflow run docs-deploy.yml --ref main` repairs that.
+- Replacing a docs file deletes the old one before the upload. If the upload
+  fails, the next deployment leaves that release out without an error; re-run
+  the failed `attach` job.
+- A prerelease that is later marked as a full release sends no new `published`
+  event. Run `docs-release.yml` by hand.
+- Immutable releases must stay off: they do not allow attaching a file after
+  publication.
+
 ## GitHub Pages: source = "GitHub Actions"
 
-The `deploy` job in `docs-build.yml` uses
+The job in `docs-deploy.yml` uses
 [`actions/deploy-pages@v4`](https://github.com/actions/deploy-pages),
 which requires the repository's Pages source to be set to **GitHub
 Actions** (NOT "Deploy from a branch").
