@@ -17,7 +17,7 @@ import tomllib
 
 SCRIPT = Path(__file__).parent / "inspect_wheel_layout.py"
 PYPROJECT = Path(__file__).resolve().parent.parent / "pyproject.toml"
-WHEEL_NAME = "tychopy-0.2.1-cp310-abi3-manylinux_2_34_x86_64.whl"
+WHEEL_NAME = "tycho_oc-0.2.1-cp310-abi3-manylinux_2_28_x86_64.whl"
 
 
 def _make_wheel(
@@ -32,7 +32,7 @@ def _make_wheel(
     return wheel
 
 
-def _run(*args: Path) -> subprocess.CompletedProcess[str]:
+def _run(*args: Path | str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, str(SCRIPT), *(str(a) for a in args)],
         capture_output=True,
@@ -96,28 +96,89 @@ def test_multiple_so_detected(tmp_path: Path) -> None:
     assert "::error::wheel has multiple _tychopy.abi3.so entries" in result.stdout
 
 
-def test_versioned_so_rejected(tmp_path: Path) -> None:
+def test_windows_module_passes(tmp_path: Path) -> None:
     wheel = _make_wheel(
         tmp_path,
-        [
-            "_tychopy.abi3.so",
-            "_tychopy.cpython-313-x86_64-linux-gnu.so",
-            "tychopy/_tychopy.cpython-314-x86_64-linux-gnu.so",
-        ],
+        ["_tychopy.pyd", "_tychopy.pyi", "tychopy/__init__.py"],
+        filename="tycho_oc-0.2.1-cp310-abi3-win_amd64.whl",
+    )
+    result = _run(wheel, "--platform-tag", "win_amd64")
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "library",
+    [
+        "tycho_oc.libs/libiomp5-1a2b3c4d.so",
+        "tychopy/.dylibs/libomp.dylib",
+        "tychopy/libfoo.so.1.2",
+        "tycho_oc.libs/libiomp5md-1a2b3c4d.dll",
+    ],
+)
+def test_bundled_library_detected(tmp_path: Path, library: str) -> None:
+    result = _run(_make_wheel(tmp_path, ["_tychopy.abi3.so", library]))
+    assert result.returncode == 1
+    assert f"::error::wheel contains other compiled libraries: ['{library}']" in (
+        result.stdout
+    )
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        "_tychopy.cpython-313-x86_64-linux-gnu.so",
+        "_tychopy.cp313-win_amd64.pyd",
+        "tychopy/_tychopy.cpython-314-x86_64-linux-gnu.so",
+    ],
+)
+def test_versioned_module_rejected(tmp_path: Path, module: str) -> None:
+    result = _run(_make_wheel(tmp_path, ["_tychopy.abi3.so", module]))
+    assert result.returncode == 1
+    assert (
+        f"::error::wheel contains version-specific _tychopy entries: ['{module}']"
+        in result.stdout
+    )
+
+
+def test_wrong_distribution_name_detected(tmp_path: Path) -> None:
+    wheel = _make_wheel(
+        tmp_path,
+        ["_tychopy.abi3.so"],
+        filename="tychopy-0.2.1-cp310-abi3-manylinux_2_28_x86_64.whl",
     )
     result = _run(wheel)
     assert result.returncode == 1
-    assert (
-        "::error::wheel contains version-specific _tychopy.cpython-*.so entries"
-        in result.stdout
-    )
+    assert "::error::wheel file name does not start with tycho_oc-" in result.stdout
+
+
+def test_platform_tag(tmp_path: Path) -> None:
+    wheel = _make_wheel(tmp_path, ["_tychopy.abi3.so"])
+    assert _run(wheel, "--platform-tag", "manylinux_2_28_x86_64").returncode == 0
+    result = _run(wheel, "--platform-tag", "macosx_14_0_arm64")
+    assert result.returncode == 1
+    assert "does not carry the platform tag macosx_14_0_arm64" in result.stdout
+
+
+def test_size_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    import inspect_wheel_layout
+
+    wheel = _make_wheel(tmp_path, ["_tychopy.abi3.so"])
+    size = wheel.stat().st_size
+    monkeypatch.setattr(inspect_wheel_layout, "MAX_BYTES", size)
+    assert inspect_wheel_layout.inspect(wheel) == 0
+    monkeypatch.setattr(inspect_wheel_layout, "MAX_BYTES", size - 1)
+    assert inspect_wheel_layout.inspect(wheel) == 1
+    assert "::error::wheel is larger than" in capsys.readouterr().out
 
 
 def test_wrong_wheel_tag_detected(tmp_path: Path) -> None:
     wheel = _make_wheel(
         tmp_path,
         ["_tychopy.abi3.so"],
-        filename="tychopy-0.2.1-cp313-cp313-manylinux_2_34_x86_64.whl",
+        filename="tycho_oc-0.2.1-cp313-cp313-manylinux_2_28_x86_64.whl",
     )
     result = _run(wheel)
     assert result.returncode == 1
