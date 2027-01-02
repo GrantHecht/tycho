@@ -257,6 +257,20 @@ jobs:
       - name: Import the wheel and check the loaded libraries
         run: uv run --no-project python scripts/check_installed_wheel.py
 
+      # The runners have newer processors than the wheel promises to run on. This
+      # emulated one stops at an instruction beyond AVX2.
+      - name: Import and solve on a processor with AVX2 only
+        if: matrix.os == 'ubuntu-24.04' && matrix.python == '3.12'
+        env:
+          MPLBACKEND: Agg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-user
+          haswell=(qemu-x86_64 -cpu Haswell-noTSX "${VIRTUAL_ENV}/bin/python")
+          "${haswell[@]}" scripts/check_installed_wheel.py
+          "${haswell[@]}" examples/python_examples/Brachistochrone.py | tee "${RUNNER_TEMP}/solve.txt"
+          grep "^exit  *Optimal" "${RUNNER_TEMP}/solve.txt"
+
       - name: Run pytest suite
         env:
           MPLBACKEND: Agg
