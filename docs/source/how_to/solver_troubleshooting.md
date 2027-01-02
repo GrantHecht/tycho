@@ -1,14 +1,12 @@
 # How to troubleshoot a solve that fails or is slow
 
-Look at the problem first and at the solver settings last. Tycho adds no limits by
-itself and does not warn about missing ones, so this page says what to check. Try the
-eight steps in this order. The second half, [Look up a status](#look-up-a-status), has
-the details for each way a solve can end.
+Tycho adds no limits by itself and does not warn about missing ones, so this page says
+what to check. Try the eight steps in this order: the problem first, the solver settings
+last. [Look up a status](#look-up-a-status) has the details for each way a solve can end.
 
 The samples assume a `phase` with constraints and an objective; an
 {py:class}`~tychopy.optimal_control.OptimalControlProblem` has the same `solve()` call.
-Ipopt has its own section in the {ref}`Solvers reference <solvers-python>`. The figures
-come from small test problems: they show what can happen, not what you will gain.
+The figures come from small test problems and show what can happen.
 
 ## 1. Look at the result
 
@@ -28,31 +26,32 @@ for stage in result.stages:
     print("  violations:", stage.eq_violation, stage.iq_violation)
 ```
 
+`result.status` is the status of the last stage; look for the first one that went wrong.
+A presolve stage at the iteration limit is no failure by itself: the main stage runs all
+the same.
+
 | Status | What it means for you |
 | --- | --- |
-| `kOptimal` | The first-order conditions hold on this mesh. The point need not be the best solution, or even a minimum. If it looks wrong, solve again from another guess. The error between the nodes is a [separate question](#the-mesh-refinement-stops). |
-| `kAcceptable` | The conditions hold only to looser tolerances (by default 1e-4, not 1e-6). `result.converged()` is true here too, so look at the violations before you use the answer. |
-| `kInfeasible` | The solver stopped at a point that violates the constraints and found no way to improve it from there. This does **not** say that the problem has no solution. |
+| `kOptimal` | The first-order conditions hold on this mesh. The point need not be the best solution, or even a minimum: if it looks wrong, try another guess. The [error between the nodes](#the-mesh-refinement-stops) is a separate question. |
+| `kAcceptable` | The same, but only to looser tolerances (by default 1e-4, not 1e-6). `result.converged()` is true here too. |
+| `kInfeasible` | The solver is stuck at a point that violates the constraints. This does **not** say that the problem has no solution. |
 | `kIterationLimit` | The iterations were used up. The trajectory is not a solution. |
 
 Then plot `phase.return_traj()`, which holds the last point also after a failure. Look
-for a negative final time, a variable with an extreme value, a control at its limit all
-the way, or an end point that was not reached.
+for a negative final time, an extreme value, or an end point that was not reached.
 
 Last, read the printed iterations ([all columns](#the-iteration-table)):
 
 - The residual that does not fall is the one to explain: `feas_scl` for the
   constraints, `stat_scl` for optimality.
-- `alpha_pr` near zero in row after row: a limit or the acceptance test blocks every
+- `alpha_pr` stays near zero: a limit is in the way, or the solver rejects every longer
   step.
-- An objective or a `step` that keeps growing: a variable is running away, and the
-  model lacks a limit.
+- The objective or `step` keeps growing: a variable is running away for want of a limit.
 
 ## 2. Limit the length of the phase
 
 Where the final time is free, always give the phase a shortest length, above zero and
-safely below the time you expect. Tycho never does this for you. Add a longest length if
-you know one:
+safely below the time you expect, and a longest one if you know it:
 
 ```python
 phase.add_lower_delta_time_bound(1.0)
@@ -60,18 +59,16 @@ phase.add_upper_delta_time_bound(50.0)
 ```
 
 Without the lower limit the solver can shrink the phase to nothing or make its length
-negative. In a phase without length the dynamics cannot change the state, so the
-defects no longer say how to reach the target.
+negative, and the defects then no longer say how to reach the target. Of 36 solves of a
+minimum-time phase, from different guesses and with different settings, 11 ended with a
+negative final time. With the limit all 36 converged.
 
-We solved a minimum-time phase (a point mass moved from rest to rest) 36 times, from
-nine guesses and with different settings. Without the limit, 11 solves ended at the
-iteration limit with a negative final time, most of them below $-10^6$. With it, all 36
-converged. Do not set the limit far too low: for an orbit transfer that takes 5.5 time
-units, one of 12 solves still failed with a limit of 0.1, and none with a limit of 1.
+The length can still fall below the limit during the solve (step 3 says why), so let the
+guess last longer than the limit.
 
 ## 3. Limit the states and controls
 
-Keep every variable where the model is valid. Tycho does not add these limits either:
+Keep every variable where the model is valid:
 
 ```python
 # Radius: above zero
@@ -84,24 +81,19 @@ phase.add_lower_var_bound("Path", 3, dry_mass)
 
 Limit what you divide by, angles that have a singularity, and the input of a data table,
 which has no value outside its range. Give the other variables the range that is
-physically possible, even a generous one. This matters most where the objective can
-improve without end while the constraints are violated.
-
-We solved a small ascent problem from three guesses that ended with a negative mass.
-Without a limit, one solve reported `kOptimal` for a trajectory whose mass falls to
-zero. With a lower limit of 0.1, all three found the same trajectory, whose mass never
-falls below 0.71.
+physically possible. Without a limit on the mass, a small ascent problem ended with
+`kOptimal` and no mass left; with one, 71 % was left.
 
 The interior-point engine keeps its iterates inside limits on *variables*. Limits on
-*functions*, such as `add_upper_norm_bound`, hold only at the solution. If you limit the
-norm of a thrust vector, limit its components too: without that, the thrust in two of our
-solves with `classic` grew beyond $10^7$ times the limit. And leave some room, because the
-dynamics are also evaluated between the nodes, where no limit applies.
+*functions*, such as `add_upper_squared_norm_bound` or the length of a phase, hold only at
+the solution. If you limit the norm of a thrust vector, limit its components too. And
+leave some room, because the dynamics are also evaluated between the nodes, where no limit
+applies.
 
 ## 4. Scale the problem
 
-Variables and constraints should have values near 1. Either write the model in units
-that do this, or give Tycho the units and turn on automatic scaling:
+Variables and constraints should have values near 1. Write the model in such units, or
+give Tycho the units and turn on automatic scaling:
 
 ```python
 # In the order of the phase's variables: states, time, controls
@@ -109,20 +101,20 @@ phase.set_units([length, speed, speed, time, 1.0, 1.0])
 phase.set_auto_scaling(True)
 ```
 
-Use the two together: `set_units` alone changes nothing in the solve. An orbit transfer
-in meters and seconds took 239 iterations without scaling, 213 with automatic scaling
-alone, and 31 with both.
+Use the two together. `set_units` alone changes nothing in the solve, and automatic
+scaling alone does not know the size of your variables. An orbit transfer in meters and
+seconds took 239 iterations without scaling and 31 with both. A problem whose values are
+already moderate may gain nothing.
 {doc}`How to scale variables and constraints </how_to/scaling>` has the details.
 
 ## 5. Improve the start guess
 
-The solver finds a solution near its start.
+**Start from something physical.** The solver finds a solution near its start. Let the
+guess end where the solution should end, and let it take about the right time. An orbit
+transfer whose best time is 56 took 88 iterations from a guess that lasts 50, and 489 from
+one that lasts 5.
 
-**Start from something physical.** Let the guess end where the solution should end, and
-let it take about the right time. An orbit transfer whose best time is 56 took 91
-iterations from a guess that lasts 50, and 502 from one that lasts 5.
-
-**Get a coarse mesh to converge first.** Each try is quick there. Turn on
+**Get a coarse mesh to converge first.** Turn on
 {doc}`adaptive refinement </how_to/mesh_refinement>` after that, because it can go on
 although the solves fail:
 
@@ -141,56 +133,56 @@ constraints, and the main stage starts from the point it found:
 result = phase.solve(ipm, presolve=True)
 ```
 
-On the transfer above the two stages took 35 and 15 iterations instead of 91. But the
-first stage ignores the objective, so its point can also be a worse start. For a longer
-transfer, all four solves without presolve found a time of 70; with it, two ended with
-`kOptimal` at 86 and 90, and one failed. Try both.
-`phase.solve(ipm, mode="feasible")` runs the first stage alone and shows whether the
-constraints can be met.
+This can rescue a rough guess, as in
+{doc}`Configuring the solver </tutorials/basics/solver_configuration>`. But the first
+stage ignores the objective, so its point can also be a worse start. We saw this where
+only the norm of the thrust was limited: two of four solves ended with `kOptimal` at a
+worse transfer, and one failed. With the components limited too, all four found the best
+one. `phase.solve(ipm, mode="feasible")` runs the first stage alone; if it converges, the
+constraints can be met, but a failure does not prove that they cannot.
 
-**Go there in steps.** If the problem does not solve directly, solve an easier one and
-change it step by step: a nearer target, more thrust, a smoother objective. The phase
-keeps its last trajectory, so each solve starts from the one before. Here the objective
-comes closer to the norm of the thrust in each step:
+**Go there in steps.** Solve an easier problem first: a nearer target, more thrust, a
+smoother objective. The phase keeps its last trajectory, so each solve starts from the one
+before. Here the objective comes closer to the norm of the thrust in each step:
 
 ```python
 import tychopy.vector_functions as vf
 
 u = vf.Arguments(2)
+controls = [4, 5]    # after three states and the time
 index = None
-for eps in (1.0, 0.1, 0.01):
+for eps in (1.0, 0.1, 0.01, 0.001):
     if index is not None:
         phase.remove_integral_objective(index)
     smooth_norm = vf.sqrt(u.squared_norm() + eps**2)
-    index = phase.add_integral_objective(smooth_norm, [4, 5])
+    index = phase.add_integral_objective(smooth_norm, controls)
     result = phase.solve(ipm)
     if not result.converged():
         break    # a smaller step is needed here
 ```
 
-With `classic` and 128 segments, the last of these objectives did not converge directly,
-but it did in these steps. It does not always help: with 32 segments it failed both ways.
+With 32 segments the last of these objectives converged in steps and not directly. This
+does not always help: with 64 segments it was the other way round.
 
 ## 6. Replace functions that are not smooth
 
-The solver uses first and second derivatives. At a kink they jump, and the solve can hop
-from one side to the other without end.
+The solver uses first and second derivatives. Where they jump, the solve can hop from one
+side to the other without end.
 
 | Instead of | Use |
 | --- | --- |
 | `vf.abs(u)` in an objective | Two controls `up` and `um`, both from 0 to the limit, with `up - um` in the dynamics and `up + um` in the objective |
 | `max(a, b) <= c` or `abs(a) <= c` | Two constraints: `a <= c` and `b <= c`, or `a <= c` and `-a <= c` |
-| `u.norm()` where `u` can be zero | `vf.sqrt(u.squared_norm() + eps**2)`; for a limit, `add_upper_squared_norm_bound` |
+| `u.norm()` where `u` can be zero | `vf.sqrt(u.squared_norm() + eps**2)`. `add_upper_norm_bound` has the same problem; use `add_upper_squared_norm_bound`. |
 | A table with `kind="linear"` | `kind="cubic"`, the default. Plot it: it can overshoot next to a jump in the data. |
 | `vf.ifelse` or `vf.sign` for an engine that switches | One phase for each setting of the engine, {doc}`linked </how_to/multi_phase_linkage>`, as in the {doc}`halo transfer </tutorials/examples/halo_transfer>` |
 
 In our trials a minimum-fuel phase with `vf.abs(u)` never converged; with two controls it
-took 8 to 19 iterations. Of 16 solves with `max` or `abs` in a path limit, 3 ended at the
-iteration limit; with two constraints all converged. The example `MinimumTimeToClimb.py`
-solves its first mesh in 42 iterations; with linear tables it did not converge in 1,000.
+took at most 19 iterations. With linear tables the example `MinimumTimeToClimb.py` did
+not converge in 1,000 iterations; with cubic ones its first mesh takes 42.
 
-The norm is easy to overlook. It has no derivative at zero, so a guess without thrust
-fails at once (`kNonFiniteStart`):
+The norm has no derivative at zero, so a guess without thrust fails at once
+(`kNonFiniteStart`):
 
 ```{doctest}
 >>> u = vf.Arguments(2)
@@ -200,23 +192,27 @@ fails at once (`kNonFiniteStart`):
 [[0.0, 0.0]]
 ```
 
-Start with an `eps` of about 1 % of the largest `u`. In our trials that converged with the
-default settings, while with 0.1 % three of four solves reached the iteration limit.
+Start with an `eps` of about 1 % of the largest `u`. Much smaller values are harder to
+solve.
+
+**A control that jumps from node to node**, although the status is `kOptimal`, can mean a
+singular arc: the control enters the problem only linearly. Hold it constant over each
+segment with `phase.set_control_mode("BlockConstant")`, or add a small integral of its
+square to the objective. On two small problems the control jumped in 43 of 80 solves, but
+in none with constant segments or with an integral of about 0.4 % of the objective.
 
 ## 7. Change the solver settings
 
 **Try another preset.** If the default settings fail or need many iterations, try
-`classic` next, and the other way round: they fail on different problems. `classic` often
-needs fewer iterations, but it has no way to recover where no step is accepted. There are
-[more presets and options](#presets-and-options).
+`classic` next, and the other way round: they fail on different problems. See also
+[Presets and options](#presets-and-options).
 
 ```python
 result = phase.solve(slv.IPM(preset="classic"))
 ```
 
 **Set the number of threads.** By default the linear solver uses as many threads as the
-machine has cores, at most 8. A small problem gains nothing from many threads, so try 1
-or 2:
+machine has cores, at most 8. For a small problem try 1 or 2:
 
 ```python
 from tychopy import utils
@@ -228,29 +224,28 @@ ipm = slv.IPM({"common.threads": 2})
 ```
 
 If your process may use only a few of the cores (a batch job, a container, `taskset`),
-always set both to that number. The defaults count the cores that are present, not those
-you may use. With 2 usable CPUs on a machine with 8 cores, the example `Delta3Launch.py`
-took 5.1 s with the default of 8 solver threads and 0.14 s with 2.
-
-**For repeatable results, set both numbers to 1.** With several threads the last digits
-can change from run to run, and on a sensitive problem the number of iterations too; see
-{ref}`Get identical results from run to run <identical-results-from-run-to-run>`.
+always set both to that number, because the defaults count all cores. With 2 usable CPUs
+of 8 cores, the example `Delta3Launch.py` took 5.1 s with the default and 0.14 s with 2
+solver threads.
 
 ## 8. Report a bug
 
-If the model is right and nothing here helps, open an issue on the
-[GitHub issue tracker](https://github.com/GrantHecht/tycho/issues) with:
+If the model is right and nothing here helps, open an
+[issue on GitHub](https://github.com/GrantHecht/tycho/issues) with:
 
-- a script that runs by itself, as small as you can make it. If the guess comes from
-  another program, save it before the solve with
-  `np.save("guess.npy", phase.return_traj())`;
+- a small script that runs by itself, with the guess in a file if another program made it
+  (`np.save("guess.npy", phase.return_traj())` before the solve);
 - the output of `tychopy.software_info()`, your operating system, and how you installed
   Tycho;
 - the whole printed output with `common.verbosity` at `"kIterations"`, the preset, and
   `ipm.options.changed()`;
-- what you expected, and whether it also happens with one thread in both places.
+- what you expected, and whether it also happens with both thread numbers at 1, for
+  {ref}`repeatable runs <identical-results-from-run-to-run>`.
 
 ## Look up a status
+
+This part is about Tycho's own two engines. Ipopt has its own section in the
+{ref}`Solvers reference <solvers-python>`.
 
 | Status | Go to |
 | --- | --- |
@@ -412,24 +407,34 @@ stuck at an infeasible point.
 
 ### Locally infeasible
 
-There is no feasible point *near this one*, as far as the solver can see. The SQP engine
-can add a proof about this one point: `engine_details["infeasibility_certified"]` is 1.0
-when the constraints, linearized there, have no solution within the variable limits. That
-proves something about the whole problem only if the equality constraints are linear and
-the inequality constraints convex.
+There is no feasible point *near this one*, as far as the solver can see.
 
 First find out which constraints are in the way. The trajectory often shows it. The
 constraint values show it exactly, but the interior-point engine does not measure them at
 such a point: `eq_violation` is `NaN`, and the methods that return constraint values raise
-`ValueError`. Run the SQP engine from the point where it ended:
+`ValueError`. Let the SQP engine measure them there, without a step:
 
 ```python
-check = phase.solve(slv.SQP())
-print(check.status, check.stages[-1].eq_violation)
-print(phase.return_equal_con_vals(0))   # values of the first equality constraint
+import numpy as np
+
+# With refinement on, this solve would change the mesh
+phase.set_adaptive_mesh(False)
+check = phase.solve(slv.SQP({"common.max_iterations": 0}))
+print(check.stages[-1].eq_violation)
+# The largest defect of each state; the last column is the time
+print(np.abs(phase.return_traj_error())[:, :-1].max(axis=0))
+# The values of the first equality constraint
+print(phase.return_equal_con_vals(0))
 ```
 
-`return_inequal_con_vals(i)` and `return_traj_error()` work in the same way.
+The status is then `kIterationLimit`; only the values matter, and the trajectory stays as
+it is. Look at the defects first: all boundary values can hold while the dynamics are
+violated. `return_inequal_con_vals(i)` gives the values of an inequality constraint.
+
+A full solve with the SQP engine can take much longer. It can add a proof about this one
+point: `engine_details["infeasibility_certified"]` is 1.0 when the constraints, linearized
+there, have no solution within the variable limits. That proves something about the whole
+problem only if the equality constraints are linear and the inequality constraints convex.
 
 Then check the model. Common causes are boundary values that contradict each other, a
 control too weak for the time or distance, a path limit that the boundary values do not
