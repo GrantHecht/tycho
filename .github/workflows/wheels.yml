@@ -1,0 +1,396 @@
+name: wheels
+
+# Build one wheel per platform, test the three files on clean machines, and, for
+# a v* tag, attach them to the GitHub release of that tag.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+  pull_request:
+    paths:
+      - '.github/workflows/wheels.yml'
+      - 'scripts/check_installed_wheel.py'
+      - 'scripts/check_wheel_module.sh'
+      - 'scripts/inspect_wheel_layout.py'
+
+concurrency:
+  group: wheels-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash  # with -eo pipefail, on Windows too
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Linux: the manylinux_2_28 container has glibc 2.28. Its GCC 14 links the parts
+  # of libstdc++ that are newer than the system's into the module, so the wheel
+  # runs on Ubuntu 20.04, Debian 11, RHEL 8 and newer.
+  # ---------------------------------------------------------------------------
+  linux:
+    runs-on: ubuntu-latest
+    container: quay.io/pypa/manylinux_2_28_x86_64:2027.01.01-2@sha256:8b07e7e2192a5b19e30453e93b3e7298989f8f8170a1b067a4c997d94a721851
+    timeout-minutes: 350
+    env:
+      CC: clang
+      CXX: clang++
+      MKLROOT: /opt/mkl
+      # Eigen includes omp.h, which the container's clang does not have.
+      CPATH: /opt/mkl/opt/compiler/include
+      CMAKE_BUILD_PARALLEL_LEVEL: '4'
+      SKBUILD_CMAKE_DEFINE: 'TYCHO_SIMD_ARCH=x86-64-v3'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      # software_info() prints the version in CMakeLists.txt, which cannot hold the
+      # suffix of a release candidate: v0.3.0rc1 is 0.3.0 there.
+      - name: Check that the tag names the version of tycho
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if ! grep -Fx "version = \"${version}\"" pyproject.toml ||
+             ! grep -F "project(Tycho VERSION ${version%%[!0-9.]*} " CMakeLists.txt; then
+            echo "::error::the tag is ${GITHUB_REF_NAME}, but pyproject.toml or CMakeLists.txt has another version"
+            exit 1
+          fi
+
+      # The same LLVM release as on Windows. This clang uses the headers and the
+      # libraries of the container's GCC.
+      - name: Install clang
+        run: |
+          manylinux-install-clang -v 22.1.7.0
+          clang --version
+
+      # This version belongs to notices/intel-mkl-*.txt; the build compares the list of
+      # third-party programs (the licence is only in Intel's own installations).
+      - name: Install Intel MKL and OpenMP
+        run: |
+          python3.13 -m venv "$MKLROOT"
+          "$MKLROOT/bin/python" -m pip install --no-deps \
+            mkl-static==2026.2.2 mkl-include==2026.2.2 intel-openmp==2026.2.2
+
+      # CMake looks for Python's library, although the module does not link it.
+      # The container keeps it packed.
+      - name: Unpack Python's static libraries
+        run: tar -xf static-libs-for-embedding-only.tar.xz
+        working-directory: /opt/_internal
+
+      - name: Build wheel
+        run: python3.13 -m pip wheel . --no-deps -w "${RUNNER_TEMP}/wheels"
+
+      # Intel's OpenMP library comes from the package intel-openmp. A second copy in
+      # the process would stop Python, so auditwheel must not add one.
+      - name: Give the wheel its manylinux tag
+        run: |
+          if ! auditwheel repair --plat manylinux_2_28_x86_64 --only-plat \
+            --exclude libiomp5.so -w dist "${RUNNER_TEMP}"/wheels/*.whl; then
+            auditwheel show "${RUNNER_TEMP}"/wheels/*.whl  # lists the library versions that the module needs
+            exit 1
+          fi
+
+      # Before the check: a wheel that fails it can then be looked at without another
+      # build. It cannot be released, because the release needs this job to succeed.
+      - name: Upload wheel artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wheel-linux
+          path: dist/*.whl
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+      - name: Check the wheel
+        run: |
+          python3.13 scripts/inspect_wheel_layout.py --platform-tag manylinux_2_28_x86_64 dist/*.whl
+          scripts/check_wheel_module.sh dist/*.whl
+          abi3audit --strict --summary dist/*.whl
+
+  # ---------------------------------------------------------------------------
+  # macOS: compiled with Homebrew's LLVM and its libc++ headers for macOS 14,
+  # linked with the system's libc++.
+  # ---------------------------------------------------------------------------
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 350
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+      CC: /opt/homebrew/opt/llvm@22/bin/clang
+      CXX: /opt/homebrew/opt/llvm@22/bin/clang++
+      CMAKE_BUILD_PARALLEL_LEVEL: '3'
+      SKBUILD_CMAKE_DEFINE: 'TYCHO_SIMD_ARCH=apple-m1;TYCHO_HEAVY_COMPILE_JOBS=1;CMAKE_C_COMPILER=/opt/homebrew/opt/llvm@22/bin/clang;CMAKE_CXX_COMPILER=/opt/homebrew/opt/llvm@22/bin/clang++'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install LLVM and Ninja
+        run: brew install llvm@22 ninja
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Build wheel
+        run: python -m pip wheel . --no-deps -w dist
+
+      - name: Upload wheel artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wheel-macos
+          path: dist/*.whl
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+      - name: Check the wheel
+        run: |
+          python scripts/inspect_wheel_layout.py --platform-tag macosx_14_0_arm64 dist/*.whl
+          scripts/check_wheel_module.sh dist/*.whl
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 350
+    env:
+      # The wheel build would pick the Visual Studio generator, which ignores CC and CXX.
+      CMAKE_GENERATOR: Ninja
+      CC: clang-cl
+      CXX: clang-cl
+      CMAKE_BUILD_PARALLEL_LEVEL: '3'
+      SKBUILD_CMAKE_DEFINE: 'TYCHO_SIMD_ARCH=x86-64-v3;TYCHO_HEAVY_COMPILE_JOBS=2;CMAKE_C_COMPILER=C:/Program Files/LLVM/bin/clang-cl.exe;CMAKE_CXX_COMPILER=C:/Program Files/LLVM/bin/clang-cl.exe;CMAKE_C_COMPILER_AR=C:/Program Files/LLVM/bin/llvm-ar.exe;CMAKE_C_COMPILER_RANLIB=C:/Program Files/LLVM/bin/llvm-ranlib.exe;CMAKE_CXX_COMPILER_AR=C:/Program Files/LLVM/bin/llvm-ar.exe;CMAKE_CXX_COMPILER_RANLIB=C:/Program Files/LLVM/bin/llvm-ranlib.exe;CMAKE_LINKER=C:/Program Files/LLVM/bin/lld-link.exe'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Ninja
+        run: choco install ninja --no-progress -y
+
+      # Pin clang-cl to an exact LLVM release matching the runner image's STL.
+      - name: Install LLVM (pinned clang-cl)
+        shell: pwsh
+        run: |
+          choco upgrade llvm --version=22.1.7 --allow-downgrade --no-progress -y
+          & 'C:\Program Files\LLVM\bin\clang-cl.exe' --version
+          if (-not ((& 'C:\Program Files\LLVM\bin\clang-cl.exe' --version | Out-String) -match 'version 22\.1\.7')) { throw 'clang-cl 22.1.7 not installed' }
+
+      - name: Set up MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756  # v1.13.0
+        with:
+          arch: x86_64
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      # This version belongs to notices/intel-mkl-*.txt; the build compares the list of
+      # third-party programs (the licence is only in Intel's own installations).
+      - name: Install Intel MKL and OpenMP
+        run: |
+          mkl="$(cygpath -m "${RUNNER_TEMP}")/mkl"
+          python -m venv "$mkl"
+          "$mkl/Scripts/python.exe" -m pip install --no-deps \
+            mkl-static==2026.2.2 mkl-include==2026.2.2 intel-openmp==2026.2.2
+          echo "MKLROOT=$mkl/Library" >> "$GITHUB_ENV"
+
+      - name: Build wheel
+        run: python -m pip wheel . --no-deps -w dist
+
+      - name: Upload wheel artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wheel-windows
+          path: dist/*.whl
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+      - name: Check the wheel
+        run: |
+          python scripts/inspect_wheel_layout.py --platform-tag win_amd64 dist/*.whl
+          PATH="/c/Program Files/LLVM/bin:$PATH" scripts/check_wheel_module.sh dist/*.whl
+
+  # ---------------------------------------------------------------------------
+  # Install the wheels as a user does, on runners that have built nothing. On each
+  # platform, every Python version runs the test suite once; the versions are
+  # spread over the older and the newer systems.
+  # ---------------------------------------------------------------------------
+  test:
+    needs: [linux, macos, windows]
+    # If one platform does not build, still test the others.
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {wheel: linux, os: ubuntu-22.04, python: '3.10'}
+          - {wheel: linux, os: ubuntu-24.04, python: '3.12'}
+          - {wheel: linux, os: ubuntu-24.04, python: '3.14'}
+          - {wheel: macos, os: macos-15, python: '3.10'}
+          - {wheel: macos, os: macos-15, python: '3.12'}
+          - {wheel: macos, os: macos-26, python: '3.14'}
+          - {wheel: windows, os: windows-2022, python: '3.10'}
+          - {wheel: windows, os: windows-2025, python: '3.12'}
+          - {wheel: windows, os: windows-2025, python: '3.14'}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      UV_PYTHON_PREFERENCE: only-managed
+    steps:
+      - uses: actions/checkout@v4  # for scripts, tests and tests/corpus
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel-${{ matrix.wheel }}
+          path: dist
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Install the wheel with its test extra
+        run: |
+          uv venv --python ${{ matrix.python }} "${RUNNER_TEMP}/venv"
+          echo "VIRTUAL_ENV=${RUNNER_TEMP}/venv" >> "$GITHUB_ENV"
+          uv pip install --python "${RUNNER_TEMP}/venv" "$(ls dist/tycho_oc-*.whl)[test]"
+
+      - name: Import the wheel and check the loaded libraries
+        run: uv run --no-project python scripts/check_installed_wheel.py
+
+      # The runners have newer processors than the wheel promises to run on. This
+      # emulated one stops at an instruction beyond AVX2.
+      - name: Import and solve on a processor with AVX2 only
+        if: matrix.os == 'ubuntu-24.04' && matrix.python == '3.12'
+        env:
+          MPLBACKEND: Agg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-user
+          haswell=(qemu-x86_64 -cpu Haswell-noTSX "${VIRTUAL_ENV}/bin/python")
+          "${haswell[@]}" scripts/check_installed_wheel.py
+          "${haswell[@]}" examples/python_examples/Brachistochrone.py | tee "${RUNNER_TEMP}/solve.txt"
+          grep "^exit  *Optimal" "${RUNNER_TEMP}/solve.txt"
+
+      - name: Run pytest suite
+        env:
+          MPLBACKEND: Agg
+          # test_corpus_smoke.py reads tests/corpus and scripts from the checkout.
+          TYCHO_REPO_ROOT: ${{ github.workspace }}
+        run: |
+          cp -R tychopy/test "${RUNNER_TEMP}/suite"
+          cd "${RUNNER_TEMP}"  # away from ./tychopy of the checkout
+          uv run --no-project python -m pytest --import-mode=importlib suite --durations=10
+
+  # ---------------------------------------------------------------------------
+  # RHEL 8 has the oldest glibc (2.28) and the oldest libstdc++ (of GCC 8) among
+  # the systems that the Linux wheel promises to run on.
+  # ---------------------------------------------------------------------------
+  test-oldest-linux:
+    needs: linux
+    runs-on: ubuntu-latest
+    container: rockylinux/rockylinux:8
+    timeout-minutes: 30
+    env:
+      UV_PYTHON_PREFERENCE: only-managed
+    steps:
+      - uses: actions/checkout@v4  # for scripts and examples
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel-linux
+          path: dist
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+      - name: Install the wheel
+        run: |
+          rpm -q glibc libstdc++
+          uv venv --python 3.12 "${RUNNER_TEMP}/venv"
+          echo "VIRTUAL_ENV=${RUNNER_TEMP}/venv" >> "$GITHUB_ENV"
+          uv pip install --python "${RUNNER_TEMP}/venv" dist/tycho_oc-*.whl
+      - name: Import the wheel and check the loaded libraries
+        run: uv run --no-project python scripts/check_installed_wheel.py
+      - name: Solve a small optimal control problem
+        # Fails if the script fails or its solve does.
+        run: uv run --no-project python scripts/run_examples.py --filter Brachistochrone
+
+  # ---------------------------------------------------------------------------
+  # Anaconda's NumPy brings its own MKL and its own libiomp5.so, and makes both
+  # visible to the whole process. pip must not overwrite conda's libiomp5.so,
+  # so the wheel is installed without its dependencies.
+  # ---------------------------------------------------------------------------
+  test-conda:
+    needs: linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash -elo pipefail {0}
+    steps:
+      - uses: actions/checkout@v4  # for scripts and examples
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel-linux
+          path: dist
+      - uses: conda-incubator/setup-miniconda@fc2d68f6413eb2d87b895e92f8584b5b94a10167  # v3.3.0
+        with:
+          python-version: '3.12'
+          activate-environment: mkl-numpy
+          channels: defaults
+      - name: Install the wheel beside Anaconda's NumPy
+        run: |
+          conda install -n mkl-numpy -y numpy matplotlib-base seaborn
+          python -m pip install --no-deps dist/tycho_oc-*.whl nanobind-backend spiceypy
+      - name: Import the wheel and check the loaded libraries
+        run: python scripts/check_installed_wheel.py --mkl-numpy
+      - name: Solve a small optimal control problem
+        run: python scripts/run_examples.py --filter Brachistochrone
+
+  # ---------------------------------------------------------------------------
+  # Only for a v* tag, and only if every job above has passed.
+  # ---------------------------------------------------------------------------
+  release:
+    needs: [linux, macos, windows, test, test-oldest-linux, test-conda]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheel-*
+          path: dist
+          merge-multiple: true
+      - name: Attach the wheels to the GitHub release
+        run: |
+          tag="$GITHUB_REF_NAME"
+          wheels=(dist/tycho_oc-"${tag#v}"-*.whl)
+          ls -l dist
+          [ "${#wheels[@]}" -eq 3 ] || { echo "::error::expected three wheels of version ${tag#v}"; exit 1; }
+          # If the tag has moved since this run began, these wheels are of the old commit.
+          commit=$(gh api "repos/${GH_REPO}/commits/refs/tags/${tag}" --jq .sha)
+          [ "$commit" = "$GITHUB_SHA" ] || { echo "::error::$tag is now $commit, the wheels are of $GITHUB_SHA"; exit 1; }
+          draft=$(gh api --paginate "repos/${GH_REPO}/releases" --jq ".[] | select(.tag_name == \"${tag}\") | .draft")
+          case "$draft" in
+            '')
+              gh release create "$tag" --verify-tag --draft --title "tycho $tag" --generate-notes "${wheels[@]}"
+              ;;
+            true)
+              gh release upload "$tag" --clobber "${wheels[@]}"
+              ;;
+            *)
+              # Published: without --clobber, gh refuses if a file of that name is there.
+              gh release upload "$tag" "${wheels[@]}"
+              ;;
+          esac

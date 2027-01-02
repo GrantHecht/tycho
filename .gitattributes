@@ -12,3 +12,6 @@ doc-legacy/** linguist-documentation
 doc-legacy/tutorials/_static/*.html linguist-generated
 tests/corpus/campaign/*.json -diff
 tests/corpus/campaign/*.csv -diff
+
+# bash cannot read scripts with the line endings that Git writes on Windows.
+*.sh text eol=lf

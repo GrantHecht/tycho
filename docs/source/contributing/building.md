@@ -165,6 +165,11 @@ conda activate tycho
 pip wheel . --no-deps -w dist/
 ```
 
+The file is called `tycho_oc-<version>-....whl`, because the package is named
+`tycho-oc` for `pip`; the module to import is `tychopy`. Wheels of version 0.2.1
+and older had the name `tychopy`: remove such a wheel with `pip uninstall tychopy`
+before you install a new one.
+
 The resulting wheel contains the C++ extension, its type stubs, and the
 `tychopy/` Python package. On Linux, the wheel is built with whichever
 compiler is on `$CC`/`$CXX` in the active env — the conda toolchain
@@ -203,6 +208,10 @@ machine. For a wheel that runs on other machines, choose a fixed level,
 ```bash
 pip wheel . --no-deps -w dist/ -C cmake.define.TYCHO_SIMD_ARCH=x86-64-v3
 ```
+
+A Linux wheel built like this still needs the glibc and libstdc++ of a recent
+system. The wheels for releases are built by `.github/workflows/wheels.yml`, on
+Linux in the manylinux container.
 
 On Linux and Windows, such a wheel builds only if the files
 `notices/intel-mkl-*.txt` belong to the MKL version that is linked; otherwise

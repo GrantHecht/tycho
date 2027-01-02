@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/source/_static/tycho_transfer_named_horizontal_dark.svg">
-    <img alt="Tycho" src="docs/source/_static/tycho_transfer_named_horizontal_light.svg" width="380">
+    <img alt="Tycho" src="https://raw.githubusercontent.com/GrantHecht/tycho/main/docs/source/_static/tycho_transfer_named_horizontal_light.svg" width="380">
   </picture>
 </p>
 

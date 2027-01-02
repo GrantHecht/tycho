@@ -10,6 +10,9 @@ on:
       - 'include/**'
       - 'src/**'
       - 'tychopy/**'
+      - 'scripts/check_installed_wheel.py'
+      - 'scripts/check_wheel_module.sh'
+      - 'scripts/inspect_wheel_layout.py'
       - '.github/workflows/wheel-layout.yml'
   push:
     branches: [main]
@@ -71,7 +74,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: tycho-wheel
-          path: /tmp/wheels/tychopy-*.whl
+          path: /tmp/wheels/tycho_oc-*.whl
           if-no-files-found: error
           retention-days: 1
 
@@ -89,7 +92,7 @@ jobs:
         # from the environment via its RPATH and the intel-openmp dependency.
         run: |
           set -euo pipefail
-          wheel=$(ls /tmp/wheels/tychopy-*.whl | head -1)
+          wheel=$(ls /tmp/wheels/tycho_oc-*.whl | head -1)
           python3.13 -m venv /tmp/wheel-venv
           /tmp/wheel-venv/bin/pip install --upgrade pip
           /tmp/wheel-venv/bin/pip install numpy
@@ -117,7 +120,7 @@ jobs:
           set -euo pipefail
           # Expect exactly one wheel; a zero/multi-wheel build is a bug.
           shopt -s nullglob
-          wheels=(/tmp/wheels/tychopy-*.whl)
+          wheels=(/tmp/wheels/tycho_oc-*.whl)
           [ "${#wheels[@]}" -eq 1 ] || { echo "::error::expected one wheel, found ${#wheels[@]}"; exit 1; }
           wheel="${wheels[0]}"
           python3.13 -m venv /tmp/test-venv
@@ -140,15 +143,20 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4   # for scripts/inspect_wheel_layout.py
+      - uses: actions/checkout@v4   # for scripts/
       - uses: actions/download-artifact@v4
         with:
           name: tycho-wheel
           path: /tmp/wheels
+      - name: Test the layout script
+        run: |
+          python3 -m venv /tmp/pytest-venv
+          /tmp/pytest-venv/bin/pip install pytest
+          /tmp/pytest-venv/bin/python -m pytest scripts/test_inspect_wheel_layout.py
       - name: Inspect wheel layout
         run: |
           set -euo pipefail
-          wheel=$(ls /tmp/wheels/tychopy-*.whl | head -1)
+          wheel=$(ls /tmp/wheels/tycho_oc-*.whl | head -1)
           if [ -z "$wheel" ]; then
             echo "::error::no wheel artifact found"
             exit 1
@@ -160,39 +168,8 @@ jobs:
           # emits only one header row, not two.
           python scripts/inspect_wheel_layout.py "$wheel"
 
-      - name: Check runtime RPATH and needed libraries
-        run: |
-          set -euo pipefail
-          wheel=$(ls /tmp/wheels/tychopy-*.whl | head -1)
-          rm -rf /tmp/wheel-unpacked
-          mkdir -p /tmp/wheel-unpacked
-          unzip -q "$wheel" -d /tmp/wheel-unpacked
-          shopt -s nullglob
-          sos=(/tmp/wheel-unpacked/_tychopy.abi3.so)
-          if [ "${#sos[@]}" -ne 1 ]; then
-            echo "::error::expected one _tychopy module in wheel, found ${#sos[@]}"
-            exit 1
-          fi
-          so="${sos[0]}"
-          rpath=$(readelf -d "$so" | sed -nE 's/.*\((RPATH|RUNPATH)\).*Library (r|run)path: \[(.*)\]/\3/p')
-          echo "RPATH/RUNPATH: ${rpath:-<none>}"
-          if [ "$rpath" != '$ORIGIN/../../../lib:$ORIGIN/lib' ]; then
-            echo "::error::_tychopy RPATH/RUNPATH is not exactly \$ORIGIN/../../../lib:\$ORIGIN/lib"
-            exit 1
-          fi
-          needed=$(readelf -d "$so" | sed -nE 's/.*\(NEEDED\).*Shared library: \[(.*)\]/\1/p')
-          echo "NEEDED:"
-          printf '  %s\n' $needed
-          allowed='libiomp5.so libm.so.6 libstdc++.so.6 libgcc_s.so.1 libc.so.6 ld-linux-x86-64.so.2 libdl.so.2 libpthread.so.0 librt.so.1'
-          for lib in $needed; do
-            case " $allowed " in
-              *" $lib "*) ;;
-              *)
-                echo "::error::_tychopy needs $lib, which is not in the allowed list"
-                exit 1
-                ;;
-            esac
-          done
+      - name: Check runtime RPATH, needed libraries and exported symbols
+        run: scripts/check_wheel_module.sh /tmp/wheels/tycho_oc-*.whl
 
   # ---------------------------------------------------------------------------
   # Install the same wheel into fresh environments with only its PyPI
@@ -221,36 +198,12 @@ jobs:
       - name: Install wheel into a fresh environment
         run: |
           set -euo pipefail
-          wheel=$(ls /tmp/wheels/tychopy-*.whl | head -1)
+          wheel=$(ls /tmp/wheels/tycho_oc-*.whl | head -1)
           python${{ matrix.python-version }} -m venv /tmp/clean-venv
           /tmp/clean-venv/bin/python -m pip install --upgrade pip
           /tmp/clean-venv/bin/python -m pip install "$wheel"
       - name: Import wheel and verify loaded libiomp5.so
-        run: |
-          set -euo pipefail
-          cd /tmp  # away from ./tychopy of the checkout
-          /tmp/clean-venv/bin/python - <<'PY'
-          import pathlib
-          import sys
-
-          import tychopy
-          import _tychopy
-
-          loaded = set()
-          maps = pathlib.Path("/proc/self/maps").read_text().splitlines()
-          for line in maps:
-              fields = line.split(maxsplit=5)
-              if len(fields) == 6 and pathlib.Path(fields[5]).name == "libiomp5.so":
-                  loaded.add(fields[5])
-          loaded = sorted(loaded)
-          print("Loaded libiomp5.so:", loaded)
-          if len(loaded) != 1:
-              raise SystemExit(f"expected exactly one libiomp5.so, found {len(loaded)}")
-          env = pathlib.Path(sys.prefix).resolve()
-          lib = pathlib.Path(loaded[0]).resolve()
-          if not lib.is_relative_to(env):
-              raise SystemExit(f"{lib} is not inside the environment {env}")
-          PY
+        run: /tmp/clean-venv/bin/python scripts/check_installed_wheel.py
       - name: Solve a small optimal control problem
         # Fails if the script fails or its solve does.
         run: /tmp/clean-venv/bin/python scripts/run_examples.py --filter Brachistochrone
@@ -265,7 +218,7 @@ jobs:
           set -euo pipefail
           # Expect exactly one wheel; a zero/multi-wheel build is a bug.
           shopt -s nullglob
-          wheels=(/tmp/wheels/tychopy-*.whl)
+          wheels=(/tmp/wheels/tycho_oc-*.whl)
           [ "${#wheels[@]}" -eq 1 ] || { echo "::error::expected one wheel, found ${#wheels[@]}"; exit 1; }
           wheel="${wheels[0]}"
           python${{ matrix.python-version }} -m venv /tmp/test-venv
