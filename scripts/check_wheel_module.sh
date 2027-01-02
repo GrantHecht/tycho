@@ -87,11 +87,12 @@ check_macos() {
     error "no library has the symbols above"
   fi
   # A function of the system that is newer than the deployment target is linked
-  # weakly and is missing on older systems. The code asks for the system's version
-  # before it calls BLASSetThreading, and the compiler's own code for that question
-  # handles a missing _availability_version_check. C++ symbols are weak for other
-  # reasons.
-  local guarded='_BLASSetThreading|__availability_version_check'
+  # weakly and is missing on older systems. Allowed are functions whose every call
+  # is guarded: the code asks for the system's version before BLASSetThreading, as
+  # does Apple's header before _SparseNumericFactorLU_Double (but not before
+  # _SparseSymbolicFactorLU), and the compiler's own code for that question handles
+  # a missing _availability_version_check. C++ symbols are weak for other reasons.
+  local guarded='_BLASSetThreading|__SparseNumericFactorLU_Double|__availability_version_check'
   if grep ' weak external ' "$tmp/undefined.txt" | grep -vE " weak external (__Z[^ ]*|$guarded) "; then
     error "the symbols above are newer than macOS $target; add them to the list if each call is guarded"
   fi
