@@ -40,7 +40,7 @@ inline bool rejected_sequence_payload(PyObject *obj) {
 // ---------------------------------------------------------------------------
 // Convert a Python int to int32, rejecting (instead of silently truncating)
 // values that do not fit — a wrapped index passes downstream bounds checks
-// while pointing at the wrong variable (CODEBASE_REVIEW 1.1b).
+// while pointing at the wrong variable.
 // ---------------------------------------------------------------------------
 inline bool py_long_to_int32(PyObject *obj, int &out) {
     long v = PyLong_AsLong(obj);
@@ -53,6 +53,30 @@ inline bool py_long_to_int32(PyObject *obj, int &out) {
         return false;
     }
     out = static_cast<int>(v);
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Convert a tuple of Python integers to VectorXi. Floats, strings and other
+// objects without the index protocol are rejected instead of coerced.
+// ---------------------------------------------------------------------------
+inline bool py_tuple_to_vectorxi(PyObject *seq, Eigen::VectorXi &out) {
+    Py_ssize_t n = PyTuple_Size(seq);
+    out.resize(n);
+    for (Py_ssize_t i = 0; i < n; ++i) {
+        PyObject *as_index = PyNumber_Index(PyTuple_GetItem(seq, i));
+        if (!as_index) {
+            PyErr_Clear();
+            return false;
+        }
+        int converted;
+        bool fits = py_long_to_int32(as_index, converted);
+        Py_DECREF(as_index);
+        if (!fits) {
+            return false;
+        }
+        out[i] = converted;
+    }
     return true;
 }
 
@@ -214,8 +238,9 @@ template <> struct type_caster<Eigen::VectorXi> {
         using Scalar = Eigen::VectorXi::Scalar;
         using Array = nb::ndarray<Scalar, nb::c_contig, nb::device::cpu>;
         auto caster = make_caster<Array>();
-        if (caster.from_python(src, flags & ~(uint32_t)nb::detail::cast_flags::accepts_none,
-                               cleanup)) {
+        const uint32_t fast_flags = flags & ~((uint32_t)nb::detail::cast_flags::accepts_none |
+                                              (uint32_t)nb::detail::cast_flags::convert);
+        if (caster.from_python(src, fast_flags, cleanup)) {
             const Array &arr = caster.value;
             if (arr.ndim() != 1)
                 return false;
@@ -233,25 +258,7 @@ template <> struct type_caster<Eigen::VectorXi> {
             PyErr_Clear();
             return false;
         }
-        Py_ssize_t n = PyTuple_Size(seq);
-        value.resize(n);
-        bool ok = true;
-        for (Py_ssize_t i = 0; i < n; ++i) {
-            PyObject *as_long = PyNumber_Long(PyTuple_GetItem(seq, i));
-            if (!as_long) {
-                PyErr_Clear();
-                ok = false;
-                break;
-            }
-            int converted;
-            bool fits = py_long_to_int32(as_long, converted);
-            Py_DECREF(as_long);
-            if (!fits) {
-                ok = false;
-                break;
-            }
-            value[i] = converted;
-        }
+        bool ok = py_tuple_to_vectorxi(seq, value);
         Py_DECREF(seq);
         return ok;
     }
@@ -355,25 +362,8 @@ template <> struct type_caster<tycho::oc::VarIndexType> {
         }
         // Sequence of ints -> VectorXi
         {
-            Eigen::VectorXi v(n);
-            bool ok = true;
-            for (Py_ssize_t i = 0; i < n; ++i) {
-                PyObject *item = PyTuple_GetItem(seq, i);
-                PyObject *as_long = PyNumber_Long(item);
-                if (!as_long) {
-                    PyErr_Clear();
-                    ok = false;
-                    break;
-                }
-                int converted;
-                bool fits = py_long_to_int32(as_long, converted);
-                Py_DECREF(as_long);
-                if (!fits) {
-                    ok = false;
-                    break;
-                }
-                v[i] = converted;
-            }
+            Eigen::VectorXi v;
+            bool ok = py_tuple_to_vectorxi(seq, v);
             Py_DECREF(seq);
             if (ok) {
                 value = std::move(v);

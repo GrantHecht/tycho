@@ -106,12 +106,10 @@ TEST_F(OptimalControlTest, ControlSwitchDetectionUsesNormalizedDiff) {
 // Fixed (OC §1.7) by short-circuiting to a zero local error estimate when
 // there is no neighbor segment to difference against.
 //
-// The num_blocks == 1 state cannot be constructed directly (the validated
-// set_traj overload throws for fewer than 2 segments,
-// ode_phase_base.cpp:499-501); it is reached in production only through the
-// adaptive-mesh loop: update_mesh() -> refine_traj_manual() has no
-// segment-count guard, and its clamp chain bottoms out at min_segments_,
-// which may be 1.
+// The num_blocks == 1 state cannot be constructed directly (set_traj throws
+// for fewer than 2 segments); it is reached in production only through the
+// adaptive-mesh loop: update_mesh() -> refine_traj_manual() accepts one
+// segment, and its clamp chain bottoms out at min_segments_, which may be 1.
 //
 // That zero error/density is itself the exactly-resolved (converged) case:
 // pre-fix, dividing by an all-zero distribution integral / zero max-error

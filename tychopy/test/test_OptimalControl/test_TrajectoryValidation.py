@@ -146,6 +146,156 @@ class TestTrajectoryValidation(unittest.TestCase):
             tab.load_uneven_data(4, nodes[:1])
         np.testing.assert_array_equal(tab.interpolate(0.37), before)
 
+    def test_set_traj_and_refine_traj_reject_bad_bins(self):
+        guess = _sho_guess()
+        phase = SHO_Ode().phase("LGL3", guess, 4)
+        before = phase.return_traj().copy()
+        border_order = r"Bin border \d+ is .*larger than the one before it"
+        bad_bins = (
+            (
+                "negative count",
+                [0.0, 0.5, 1.0],
+                [-1, 4],
+                r"Bin 0 must have at least 1 segment, got -1",
+            ),
+            (
+                "zero count",
+                [0.0, 0.5, 1.0],
+                [0, 2],
+                r"Bin 0 must have at least 1 segment, got 0",
+            ),
+            (
+                "falling borders",
+                [0.0, 0.6, 0.4, 1.0],
+                [1, 1, 1],
+                border_order,
+            ),
+            (
+                "equal borders",
+                [0.0, 0.5, 0.5, 1.0],
+                [1, 1, 1],
+                border_order,
+            ),
+            (
+                "equal borders after rounding",
+                [-1e-10, 0.0, 1.0],
+                [1, 1],
+                border_order,
+            ),
+            ("NaN border", [0.0, np.nan, 1.0], [1, 1], r"Bin border 1 must be finite"),
+            (
+                "starts off zero",
+                [0.1, 1.0],
+                [2],
+                r"The first bin border must be 0, got 0\.1",
+            ),
+            (
+                "ends off one",
+                [0.0, 0.9],
+                [2],
+                r"The last bin border must be 1, got 0\.9",
+            ),
+            ("no borders", [0.0], [], r"At least one bin is needed"),
+        )
+        for name, bins, counts, pattern in bad_bins:
+            for lerp in (False, True):
+                with self.subTest(case=name, lerp=lerp):
+                    with self.assertRaisesRegex(ValueError, pattern):
+                        phase.set_traj(guess, bins, counts, lerp)
+                    with self.assertRaisesRegex(ValueError, pattern):
+                        phase.refine_traj_manual(bins, counts)
+                    np.testing.assert_array_equal(phase.return_traj(), before)
+
+    def test_set_traj_equal_endpoint_times_raises(self):
+        phase = SHO_Ode().phase("LGL3", _sho_guess(), 4)
+        before = phase.return_traj().copy()
+        times = np.linspace(0.0, 1.0, 19)
+        bad = [np.array([np.cos(t), -np.sin(t), t]) for t in times]
+        bad[-1][2] = bad[0][2]
+        for name, call in (
+            ("mesh", lambda: phase.set_traj(bad)),
+            ("segments", lambda: phase.set_traj(bad, 4)),
+            ("lerp", lambda: phase.set_traj(bad, 4, True)),
+        ):
+            with self.subTest(call=name):
+                with self.assertRaisesRegex(
+                    ValueError, r"First and last trajectory times are equal"
+                ):
+                    call()
+                np.testing.assert_array_equal(phase.return_traj(), before)
+
+    def test_set_traj_running_back_in_time_reports_times(self):
+        phase = SHO_Ode().phase("LGL3", _sho_guess(), 4)
+        before = phase.return_traj().copy()
+        bad = [node.copy() for node in _sho_guess()]
+        bad[10][2] = bad[9][2] - 0.1
+        for name, call in (
+            ("mesh", lambda: phase.set_traj(bad)),
+            ("segments", lambda: phase.set_traj(bad, 4)),
+            ("lerp", lambda: phase.set_traj(bad, 4, True)),
+        ):
+            with self.subTest(call=name):
+                with self.assertRaisesRegex(
+                    ValueError, r"Non monotonic time coordinates"
+                ):
+                    call()
+                np.testing.assert_array_equal(phase.return_traj(), before)
+
+    def test_set_traj_single_node_raises_node_count(self):
+        phase = SHO_Ode().phase("LGL3", _sho_guess(), 4)
+        for call in (
+            lambda: phase.set_traj(_sho_guess()[:1]),
+            lambda: phase.set_traj(_sho_guess()[:1], 4),
+        ):
+            with self.assertRaisesRegex(ValueError, r"at least 2 nodes, got 1"):
+                call()
+
+    def test_set_traj_nonfinite_value_raises(self):
+        phase = SHO_Ode().phase("LGL3", _sho_guess(), 4)
+        for value in (np.nan, np.inf):
+            bad = [node.copy() for node in _sho_guess()]
+            bad[-1][2] = value
+            for call in (
+                lambda: phase.set_traj(bad),
+                lambda: phase.set_traj(bad, 4),
+            ):
+                with self.subTest(value=value):
+                    with self.assertRaisesRegex(
+                        ValueError, r"NaN or infinite value detected"
+                    ):
+                        call()
+
+    def test_set_traj_overflowing_counts_raise(self):
+        guess = _sho_guess()
+        phase = SHO_Ode().phase("LGL3", guess, 4)
+        before = phase.return_traj().copy()
+        bins = [0.0, 0.25, 0.5, 0.75, 1.0]
+        counts = [2**31 - 1, 2**31 - 1, 2, 4]
+        pattern = r"number of nodes.*too large"
+        with self.assertRaisesRegex(ValueError, pattern):
+            phase.set_traj(guess, bins, counts, True)
+        with self.assertRaisesRegex(ValueError, pattern):
+            phase.refine_traj_manual(bins, counts)
+        np.testing.assert_array_equal(phase.return_traj(), before)
+
+    def test_refine_traj_one_segment_works(self):
+        guess = _sho_guess()
+        phase = SHO_Ode().phase("LGL3", guess, 4)
+        phase.refine_traj_manual(1)
+        self.assertEqual(len(phase.return_traj()), 2)
+        phase = SHO_Ode().phase("LGL3", guess, 4)
+        traj = phase.refine_traj_equal(1)
+        self.assertEqual(len(traj), 2)
+
+    def test_refine_traj_equal_rejects_nonpositive_n(self):
+        phase = SHO_Ode().phase("LGL3", _sho_guess(), 4)
+        before = phase.return_traj().copy()
+        for n in (0, -3):
+            with self.subTest(n=n):
+                with self.assertRaisesRegex(ValueError, r"at least 1"):
+                    phase.refine_traj_equal(n)
+                np.testing.assert_array_equal(phase.return_traj(), before)
+
     def test_phase_solves_after_failed_set_traj(self):
         guess = _sho_guess()
         outside = [node + np.array([0.0, 0.0, 5.0]) for node in guess]

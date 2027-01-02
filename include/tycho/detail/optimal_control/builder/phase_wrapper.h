@@ -926,8 +926,8 @@ class Phase {
     /// @param ndef  Number of defect intervals in a single uniform mesh bin.
     void refine_traj_manual(int ndef) { phase_->refine_traj_manual(ndef); }
     /// @brief Re-mesh the current trajectory onto a manual distribution.
-    /// @param dbs  Normalized defect-bin boundary positions (size = num_bins + 1).
-    /// @param dpb  Number of defect intervals per bin (size = num_bins).
+    /// @param dbs  Defect-bin borders from 0 to 1 in strictly rising order (size = num_bins + 1).
+    /// @param dpb  Number of defect intervals per bin, each at least 1 (size = num_bins).
     void refine_traj_manual(const Eigen::VectorXd &dbs, const Eigen::VectorXi &dpb) {
         phase_->refine_traj_manual(dbs, dpb);
     }

@@ -309,8 +309,7 @@ class TestTypeCasters(unittest.TestCase):
 
     def test_vectorxi_rejects_huge_index(self):
         """VectorXi custom caster must reject an index that overflows int32
-        rather than silently truncating it to a small, wrong, in-bounds value
-        (CODEBASE_REVIEW 1.1b).
+        rather than silently truncating it to a small, wrong, in-bounds value.
 
         ``2**32`` is used here (not e.g. ``5_000_000_000``) because it is the
         smallest huge value that actually discriminates pre-fix from post-fix
@@ -329,6 +328,71 @@ class TestTypeCasters(unittest.TestCase):
             f.eval(
                 4, [2**32, 0]
             )  # pre-fix: wraps to 0 (valid, wrong); post-fix: rejected
+
+    def test_index_sequences_reject_non_integers(self):
+        """VectorXi and VarIndexType accept only real integers element-wise."""
+        bad = ([1.7], [1.0], np.array([1.0]), [1, 2.5])
+        f = vf.stack(Args(2), [1.0, 2.0])
+        rows = [[1.0, 2.0, t] for t in np.linspace(0.0, 1.0, 20)]
+        phase = _make_decay_ode().phase("LGL3", rows, 4)
+        for idx in bad:
+            with self.subTest(value=repr(idx)):
+                with self.assertRaises(TypeError):
+                    f.eval(4, idx)
+                with self.assertRaises(TypeError):
+                    phase.add_boundary_value("Front", idx, [1.0, 2.0][: len(idx)])
+        with self.assertRaises(TypeError):
+            f.eval(4, ["1"])
+        with self.assertRaisesRegex(ValueError, r"No variable index group"):
+            phase.add_boundary_value("Front", ["1"], [1.0])
+
+        good = (
+            [0, 1],
+            (0, 1),
+            range(2),
+            np.array([0, 1]),
+            np.array([0, 1], dtype=np.int32),
+        )
+        x = [1.0, 2.0, 3.0, 4.0]
+        expected = None
+        for idx in good:
+            with self.subTest(value=repr(idx)):
+                out = f.eval(4, idx).compute(x)
+                if expected is None:
+                    expected = out
+                np.testing.assert_array_equal(out, expected)
+                fresh = _make_decay_ode().phase("LGL3", rows, 4)
+                self.assertEqual(fresh.add_boundary_value("Front", idx, [1.0, 2.0]), 0)
+
+    def test_set_idxs_rejects_wrong_value_type(self):
+        """set_idxs names the group and expected type on a bad index list."""
+        ode = _make_decay_ode()
+        with self.assertRaisesRegex(
+            TypeError, r"group 'R' expected a sequence of integers"
+        ):
+            ode.set_idxs({"R": [0.0, 1.0]})
+
+    def test_table_call_wrong_argument_raises(self):
+        """Calling a table with None or a string raises TypeError."""
+        oc = ast.optimal_control
+        x = np.linspace(0.0, 1.0, 5)
+        tables = {
+            "InterpTable1D": vf.InterpTable1D(x, np.ones(5), kind="linear"),
+            "InterpTable2D": vf.InterpTable2D(x, x, np.zeros((5, 5)), kind="linear"),
+            "InterpTable3D": vf.InterpTable3D(
+                x, x, x, np.zeros((5, 5, 5)), kind="linear"
+            ),
+            "InterpTable4D": vf.InterpTable4D(
+                x, x, x, x, np.zeros((5, 5, 5, 5)), kind="linear"
+            ),
+            "ChebTable": vf.ChebTable.from_values(np.ones((3, 1)), 0.0, 1.0, 2),
+            "LGLInterpTable": oc.LGLInterpTable(1, 0, oc.TranscriptionModes.LGL3),
+        }
+        for name, table in tables.items():
+            for arg in (None, "x"):
+                with self.subTest(table=name, arg=repr(arg)):
+                    with self.assertRaises(TypeError):
+                        table(arg)
 
     def test_scaletype_huge_int_raises_not_crashes(self):
         """Fix: ScaleType's noexcept ``from_python`` must not let a Python
