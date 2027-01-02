@@ -11,9 +11,12 @@ Assertions:
   CMake C++ distribution prefixes (for ``find_package(tycho)`` consumers
   via ``cmake --install``) that must not leak into the Python wheel.
 * Positive: ``_tychopy.abi3.so`` (Windows: ``_tychopy.pyd``) at the wheel root.
-* Negative: no other compiled library. That is either a module for one Python
-  version only, or a bundled library. A copy of Intel's OpenMP library, for
-  example, would be the second one in the user's process, and Python aborts.
+* Positive, Windows only: two files of Microsoft's Visual C++ runtime in
+  ``tychopy/.libs/``. Neither Windows nor the Python of python.org or uv
+  brings them.
+* Negative: no other compiled library, be it a module for one Python version
+  only or a bundled library. A copy of Intel's OpenMP library, for example,
+  would be the second one in the user's process, and Python aborts.
 * Positive: all type stubs, next to the module (PEP 561 layout).
 * Positive: tycho's licence, every file of ``notices/``, and the licence of
   Eigen's Pardiso interface.
@@ -49,6 +52,12 @@ def _load_bad_prefixes() -> tuple[str, ...]:
 
 BAD_PREFIXES = _load_bad_prefixes()
 LIBRARY_PATTERN = re.compile(r"\.(?:so(?:\.\d+)*|dylib|dll|pyd)$", re.IGNORECASE)
+LIBRARIES = ("_tychopy.abi3.so",)
+WINDOWS_LIBRARIES = (
+    "_tychopy.pyd",
+    "tychopy/.libs/msvcp140.dll",
+    "tychopy/.libs/msvcp140_atomic_wait.dll",
+)
 STUBS = tuple(p.relative_to(_STUBS).as_posix() for p in sorted(_STUBS.rglob("*.pyi")))
 LICENSES = (
     "LICENSE.txt",
@@ -61,7 +70,7 @@ MAX_BYTES = 95_000_000
 
 
 def inspect(wheel_path: Path, platform_tag: str | None = None) -> int:
-    module = "_tychopy.pyd" if "-win_" in wheel_path.name else "_tychopy.abi3.so"
+    libraries = WINDOWS_LIBRARIES if "-win_" in wheel_path.name else LIBRARIES
     with zipfile.ZipFile(wheel_path) as zf:
         names = zf.namelist()
 
@@ -80,13 +89,13 @@ def inspect(wheel_path: Path, platform_tag: str | None = None) -> int:
                 print(f"  {n}")
             fail = True
 
-    others = [n for n in names if LIBRARY_PATTERN.search(n) and n != module]
+    others = [n for n in names if LIBRARY_PATTERN.search(n) and n not in libraries]
     if others:
         print(f"::error::wheel contains other compiled libraries: {others}")
         fail = True
 
     licenses = "-".join(wheel_path.name.split("-")[:2]) + ".dist-info/licenses/"
-    for required in (module, *STUBS, *(licenses + n for n in LICENSES)):
+    for required in (*libraries, *STUBS, *(licenses + n for n in LICENSES)):
         if required not in names:
             print(f"::error::wheel is missing {required}")
             fail = True

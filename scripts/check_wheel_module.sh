@@ -131,8 +131,8 @@ check_libcxx() {
 check_windows() {
   # Windows has KERNEL32.dll and the api-ms-win-crt files. Python brings python3.dll
   # and the vcruntime files, the package intel-openmp brings libiomp5md.dll.
-  # None of them brings the two msvcp140 files: they belong to Microsoft's Visual
-  # C++ runtime, which the user's machine must have.
+  # The wheel itself brings the two msvcp140 files of Microsoft's Visual C++ runtime,
+  # in tychopy/.libs.
   local allowed='python3.dll kernel32.dll vcruntime140.dll vcruntime140_1.dll libiomp5md.dll msvcp140.dll msvcp140_atomic_wait.dll'
   local needed lib
 

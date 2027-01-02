@@ -1,0 +1,23 @@
+THIRD-PARTY NOTICE: Microsoft Visual C++ Runtime Files
+======================================================
+
+Tycho's wheel for Windows contains two files of the Microsoft Visual C++
+Redistributable, unmodified:
+
+  tychopy/.libs/msvcp140.dll
+  tychopy/.libs/msvcp140_atomic_wait.dll
+
+  Copyright: Microsoft Corporation
+  License:   Microsoft Software License Terms for Visual Studio,
+             section "Distributable Code"
+             https://visualstudio.microsoft.com/license-terms/
+  List of the files that may be distributed:
+             https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution
+
+Microsoft's list says about the folder of Visual Studio that the two files come
+from: "Subject to the License Terms for the software, you may copy and
+distribute with your program any of the files within the following folder and
+its subfolders except as noted below. You may not modify these files."
+
+Tycho's own license, Apache 2.0, does not apply to these two files. Microsoft's
+terms apply to them, for those who use them and for those who pass them on.

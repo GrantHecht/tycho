@@ -18,17 +18,23 @@ import os
 import sys
 
 if sys.platform == "win32":
+    _package = os.path.dirname(os.path.abspath(__file__))
+    # A wheel has two files of Microsoft's Visual C++ runtime in this folder; not
+    # every Windows has them.
+    _folder = os.path.join(_package, ".libs")
+    if os.path.isdir(_folder):
+        os.add_dll_directory(_folder)
     # The package intel-openmp puts libiomp5md.dll into <environment>\Library\bin,
     # where Python does not look. Seen from site-packages (not resolved: uv may
     # link the files) that is two folders up, or beside the package with pip's
     # --target; sys.prefix is for a tychopy that runs from the source tree.
-    _site = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _site = os.path.dirname(_package)
     for _base in (os.path.join(_site, "..", ".."), _site, sys.prefix):
         _folder = os.path.abspath(os.path.join(_base, "Library", "bin"))
         if os.path.isfile(os.path.join(_folder, "libiomp5md.dll")):
             os.add_dll_directory(_folder)
             break
-    del _site, _base, _folder
+    del _package, _site, _base, _folder
 
 if sys.platform.startswith("linux") or sys.platform == "win32":
     # Intel's OpenMP library spins idle threads for 200 ms by default; 1 ms
