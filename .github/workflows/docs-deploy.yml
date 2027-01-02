@@ -1,0 +1,98 @@
+name: docs-deploy
+
+# Puts the site together and deploys it: the docs file of each release, and the
+# docs of the latest build of main. It runs after a docs build of main and after
+# the docs of a release have been attached, and can be run by hand.
+
+on:
+  workflow_run:
+    workflows: [docs-build, docs-release]
+    types: [completed]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    # Runs for pull requests change nothing on the site.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event != 'pull_request' &&
+       (github.event.workflow_run.name == 'docs-release' ||
+        github.event.workflow_run.head_branch == 'main'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    # One at a time. A run that waits reads the releases when it starts, so the
+    # last deployment is always the newest. The group is on the job so that
+    # skipped runs do not take a place in it.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get the docs of main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REPO_ID: ${{ github.repository_id }}
+        run: |
+          set -euo pipefail
+          # The highest run id is the latest push; a re-run of an older build keeps
+          # its id. A fork's branch may also be called main.
+          run_id=$(gh api "repos/$GH_REPO/actions/artifacts?name=docs-html-dev&per_page=100" \
+            --jq "[.artifacts[]
+                   | select(.expired | not)
+                   | select(.workflow_run.head_branch == \"main\")
+                   | select(.workflow_run.head_repository_id == $REPO_ID)
+                   | .workflow_run.id] | max // empty")
+          if [ -z "$run_id" ]; then
+            echo "::error::No docs-html-dev artifact of main is left, so the site is not deployed. Run docs-build on main (gh workflow run docs-build.yml --ref main), which builds it again and then deploys."
+            exit 1
+          fi
+          gh run download "$run_id" -n docs-html-dev -D "$RUNNER_TEMP/dev"
+
+      - name: Get the docs of the releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GH_REPO/releases" \
+            --jq '.[] | {tag_name, draft, prerelease, assets: [.assets[] | {name}]}' \
+            > "$RUNNER_TEMP/releases.json"
+          python3 scripts/assemble_docs_site.py list --releases "$RUNNER_TEMP/releases.json" > tags.txt
+          mkdir -p "$RUNNER_TEMP/releases"
+          while read -r tag; do
+            file="tycho-docs-${tag#v}.tar.gz"
+            gh release download "$tag" -p "$file" -D "$RUNNER_TEMP/download"
+            mkdir "$RUNNER_TEMP/releases/$tag"
+            tar -C "$RUNNER_TEMP/releases/$tag" -xzf "$RUNNER_TEMP/download/$file"
+          done < tags.txt
+
+      - name: Put the site together
+        run: |
+          python3 scripts/assemble_docs_site.py build \
+            --releases "$RUNNER_TEMP/releases.json" \
+            --docs "$RUNNER_TEMP/releases" \
+            --dev "$RUNNER_TEMP/dev" \
+            --output "$RUNNER_TEMP/site"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          # A re-run of this job must not find the artifact of the first try.
+          name: github-pages-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/site
+
+      - uses: actions/configure-pages@v5
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}

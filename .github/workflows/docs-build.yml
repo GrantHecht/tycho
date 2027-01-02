@@ -9,15 +9,35 @@ on:
       - 'tychopy/**'
       - 'scripts/fix_stubs.py'
       - 'scripts/check_stubs_size.py'
+      - 'scripts/assemble_docs_site.py'
+      - 'scripts/test_assemble_docs_site.py'
       - 'CMakeLists.txt'
       - 'CMakePresets.json'
       - 'cmake/**'
       - '.github/workflows/docs-build.yml'
+      - '.github/workflows/docs-release.yml'
+      - '.github/workflows/docs-deploy.yml'
   push:
     branches: [main]
+  # On main: builds the dev docs again, for when the kept artifact has expired.
+  workflow_dispatch:
+  # Used by docs-release.yml to build the docs of a release.
+  workflow_call:
+    inputs:
+      ref:
+        description: Tag or branch to build
+        type: string
+        required: true
+      version:
+        description: Release version, X.Y.Z
+        type: string
+        required: true
 
+# inputs.ref and inputs.version are empty except in a call from docs-release.yml.
+# Such a call builds one release: it skips the checks of the working tree and
+# uploads the pages as the docs-html-release artifact.
 concurrency:
-  group: docs-build-${{ github.ref }}
+  group: docs-build-${{ github.ref }}-${{ inputs.version }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -28,6 +48,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.ref }}
           submodules: recursive
 
       - uses: conda-incubator/setup-miniconda@v3
@@ -69,7 +90,15 @@ jobs:
           pip install nanobind
           pip install -r docs/requirements-docs.txt
 
+      - name: Test the site assembly script
+        if: inputs.version == ''
+        shell: bash -elo pipefail {0}
+        run: |
+          pip install pytest
+          python -m pytest scripts/test_assemble_docs_site.py
+
       - name: Cache sphinx doctrees
+        if: inputs.version == ''
         uses: actions/cache@v4
         with:
           path: build/docs/.doctrees
@@ -90,10 +119,12 @@ jobs:
         shell: bash -elo pipefail {0}
         run: |
           source /opt/intel/oneapi/setvars.sh
-          cmake --preset linux-clang-conda -DBUILD_SPHINX_DOCS=ON
+          cmake --preset linux-clang-conda -DBUILD_SPHINX_DOCS=ON \
+            -DTYCHO_DOCS_VERSION=${{ inputs.version || 'dev' }}
           cmake --build build -j$(nproc) --target _tychopy
 
       - name: Regenerate stubs and assert no drift
+        if: inputs.version == ''
         # Runs BEFORE the slow docs build so drift failures surface fast.
         # tychopy_stubs_snapshot includes check_stubs_size.py + fix_stubs.py
         # as post-process steps.
@@ -114,10 +145,12 @@ jobs:
         run: cmake --build build -j2 --target tycho_docs
 
       - name: Run doctests
+        if: inputs.version == ''
         shell: bash -elo pipefail {0}
         run: cmake --build build --target tycho_docs_doctest
 
       - name: VectorFunction Doxygen strict gate (full docstring coverage)
+        if: inputs.version == ''
         shell: bash -elo pipefail {0}
         # Enforces that EVERY public symbol in the VectorFunction subsystem
         # carries a Doxygen docstring. Uses the committed, CMake-configured
@@ -139,6 +172,7 @@ jobs:
           echo "VF subsystem Doxygen strict gate clean (100% public-symbol coverage)."
 
       - name: OptimalControl Doxygen strict gate (full docstring coverage)
+        if: inputs.version == ''
         shell: bash -elo pipefail {0}
         # Enforces that EVERY public symbol in the OptimalControl subsystem
         # carries a Doxygen docstring. Uses the committed, CMake-configured
@@ -160,6 +194,7 @@ jobs:
           echo "OC subsystem Doxygen strict gate clean (100% public-symbol coverage)."
 
       - name: Astrodynamics Doxygen strict gate (full docstring coverage)
+        if: inputs.version == ''
         shell: bash -elo pipefail {0}
         # Enforces that EVERY public symbol in the Astrodynamics subsystem
         # carries a Doxygen docstring. Uses the committed, CMake-configured
@@ -181,6 +216,7 @@ jobs:
           echo "Astro subsystem Doxygen strict gate clean (100% public-symbol coverage)."
 
       - name: Integrators Doxygen strict gate (full docstring coverage)
+        if: inputs.version == ''
         shell: bash -elo pipefail {0}
         # Enforces that EVERY public symbol in the Integrators subsystem
         # carries a Doxygen docstring. Uses the committed, CMake-configured
@@ -203,6 +239,7 @@ jobs:
           echo "Integrators subsystem Doxygen strict gate clean (100% public-symbol coverage)."
 
       - name: Utilities Doxygen strict gate (full docstring coverage)
+        if: inputs.version == ''
         shell: bash -elo pipefail {0}
         # Enforces that EVERY public symbol in the Utilities subsystem
         # carries a Doxygen docstring. Uses the committed, CMake-configured
@@ -224,11 +261,28 @@ jobs:
           test -s build/docs/doxygen-utils-strict/xml/index.xml
           echo "Utils subsystem Doxygen strict gate clean (100% public-symbol coverage)."
 
-      - name: Upload Pages artifact
-        if: github.ref == 'refs/heads/main'
-        uses: actions/upload-pages-artifact@v3
+      # docs-deploy.yml takes /dev/ of the site from the newest of these. It
+      # publishes releases too, which can be long after the last push to main.
+      - name: Upload the dev docs
+        if: >-
+          inputs.version == '' && github.event_name != 'pull_request' &&
+          github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
         with:
+          name: docs-html-dev
           path: build/docs/html
+          retention-days: 90
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Upload the release docs
+        if: inputs.version != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: docs-html-release
+          path: build/docs/html
+          if-no-files-found: error
+          overwrite: true
 
       - name: Upload PR-preview artifact
         if: github.event_name == 'pull_request'
@@ -236,21 +290,3 @@ jobs:
         with:
           name: docs-html-${{ github.event.pull_request.number }}
           path: build/docs/html
-
-  deploy:
-    needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    concurrency:
-      group: pages
-      cancel-in-progress: false
-    steps:
-      - uses: actions/configure-pages@v5
-      - id: deployment
-        uses: actions/deploy-pages@v4

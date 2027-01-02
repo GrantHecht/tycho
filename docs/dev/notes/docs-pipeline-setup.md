@@ -1,15 +1,72 @@
 # Documentation pipeline — one-time GitHub setup
 
-This note documents the manual GitHub configuration required for the
-docs CI pipeline to work end-to-end. The pipeline itself
-(`docs-build.yml`, `docs-linkcheck.yml`, and `stubs-drift.yml`) lives in
-`.github/workflows/`. The deploy step is the second job of
-`docs-build.yml` (gated on `push: main`); there is no separate
-`docs-deploy.yml`.
+This note documents the manual GitHub configuration of the docs pipeline and
+how the published site is put together. The workflows are in
+`.github/workflows/`: `docs-build.yml`, `docs-release.yml`, `docs-deploy.yml`
+and `docs-linkcheck.yml`.
+
+## The published site
+
+| Address | Content |
+|---|---|
+| `https://granthecht.github.io/tycho/` | the latest release |
+| `.../tycho/vX.Y.Z/` | each release |
+| `.../tycho/dev/` | the current `main` |
+| `.../tycho/switcher.json` | the list the version menu reads |
+
+Until a release has a docs file, the root shows `main`.
+
+The finished pages of a release are a file on its GitHub release,
+`tycho-docs-X.Y.Z.tar.gz`. A release takes part if it has that file and is
+neither a draft nor a prerelease. The pages are not built again later, so a
+fix to them means replacing that file (see below).
+
+`scripts/assemble_docs_site.py` puts the site together. It compares versions
+as numbers; the highest one is the latest release.
+
+The version of a build is the CMake cache variable `TYCHO_DOCS_VERSION`:
+`dev`, `X.Y.Z`, or empty (the default, for local builds), which leaves out the
+version menu. The menu and the banner on old and dev pages are those of
+`pydata_sphinx_theme`. The addresses contain `/tycho/`; `conf.py`, the
+assembly script (`BASE_URL`) and this table have to change together if the
+site moves.
+
+## Publishing the docs of a release
+
+Publishing a release (not a prerelease) starts `docs-release.yml`, which builds
+the tag, attaches the file and lets `docs-deploy.yml` put the site together.
+
+To build a file again, or to build one from a branch:
+
+```bash
+gh workflow run docs-release.yml --ref main -f ref=<tag or branch> -f version=X.Y.Z
+```
+
+This replaces only the docs file of the release `vX.Y.Z`, which must exist.
+The build takes the workflow steps from `main` and the sources, including
+`docs/source/conf.py`, from `ref`. A `ref` from before the version menu needs
+the current `conf.py`.
+
+To take a release off the site, delete its docs file from the release and run
+`gh workflow run docs-deploy.yml --ref main`.
+
+## Things to know when running the site
+
+- Merge a change to how the site is deployed only when no `docs-build` of `main`
+  is queued or running. Re-running a run from before the version menu (GitHub
+  allows this for 30 days) deploys the one-version site over this one;
+  `gh workflow run docs-deploy.yml --ref main` repairs that.
+- Replacing a docs file deletes the old one before the upload. If the upload
+  fails, the next deployment leaves that release out without an error; re-run
+  the failed `attach` job.
+- A prerelease that is later marked as a full release sends no new `published`
+  event. Run `docs-release.yml` by hand.
+- Immutable releases must stay off: they do not allow attaching a file after
+  publication.
 
 ## GitHub Pages: source = "GitHub Actions"
 
-The `deploy` job in `docs-build.yml` uses
+The job in `docs-deploy.yml` uses
 [`actions/deploy-pages@v4`](https://github.com/actions/deploy-pages),
 which requires the repository's Pages source to be set to **GitHub
 Actions** (NOT "Deploy from a branch").
@@ -24,31 +81,29 @@ Actions** (NOT "Deploy from a branch").
 If the first deploy run fails with a "Pages site not found" error, this
 setting is the most likely cause.
 
-## Deploy permissions
+## Permissions and the `github-pages` environment
 
-The `deploy` job in `docs-build.yml` requests `pages: write` and
-`id-token: write`. These are job-scoped permissions — they're claimed
-only by the deploy job on `push: main` events, not by PR runs (the
-`deploy` job's `if:` guard skips it entirely on PRs).
+Only the job of `docs-deploy.yml` has `pages: write` and `id-token: write`.
+Only the `attach` job of `docs-release.yml` has `contents: write`.
+
+The `github-pages` environment accepts deployments from `main` only. This is
+why a release, which runs for its tag, does not deploy itself: `docs-deploy.yml`
+is started by `workflow_run` and runs on `main`.
 
 ## CI matrix
 
-- **`docs-build.yml`** — single heavy binding-CI lane. Runs on every PR
-  + push to main. Two jobs:
-  - `build` — builds `_tychopy`, regenerates the stub snapshot and
-    asserts no drift, builds the docs site, runs doctests, runs the
-    VF Doxygen subsystem-scoped sanity check, uploads artifacts.
-    Folding stub-drift detection into this job avoids duplicating the
-    `_tychopy` build across multiple workflows.
-  - `deploy` — depends on `build`, gated on `push:main`. Uses
-    `configure-pages` + `deploy-pages` to publish the artifact from
-    the same workflow run.
-- **`stubs-drift.yml`** — fast PR gates (~30 s / job) that do NOT
-  require a binding build. Two jobs:
-  - `stub-sanity` — asserts committed stubs parse + `fix_stubs.py`
-    idempotency.
-  - `default-config-no-docs` — configure-only smoke that proves
-    `BUILD_SPHINX_DOCS=OFF` works on a runner without Doxygen.
+- **`docs-build.yml`** — single heavy binding-CI lane. Runs on PRs that touch
+  the docs or what they are built from, on every push to `main`, and by hand.
+  It builds `_tychopy`, asserts that the stub snapshot has not drifted, tests
+  the assembly script, builds the site, runs the doctests and the Doxygen
+  strict gate of each subsystem, and uploads the pages. A push to `main` keeps
+  them for 90 days as the `docs-html-dev` artifact. `docs-release.yml` calls
+  this workflow to build a release, which skips the checks.
+- **`docs-release.yml`** — runs when a release is published, and by hand.
+- **`docs-deploy.yml`** — runs after `docs-build` on `main` and after
+  `docs-release`, and by hand. One deployment at a time. If no `docs-html-dev`
+  artifact is left (no push to `main` for 90 days), it fails and leaves the
+  site as it is; run `gh workflow run docs-build.yml --ref main`.
 - **`wheel-layout.yml`** — Linux wheel build via `pip wheel .`,
   asserts the `wheel.exclude` rules. Independent of `docs-build`
   because it tests the scikit-build-core path specifically.
@@ -72,17 +127,7 @@ git status tychopy/_stubs/        # commit any changes
 ## Nitpicky mode + content authoring
 
 `docs/source/conf.py` sets `nitpicky = True` and CI invokes Sphinx with
-`-W --keep-going -n`, so every undocumented cross-reference becomes a
-build failure. The current `nitpick_ignore` list is intentionally narrow
-(only `tycho` and `tycho::integrators` are exempted). As public-API
-docstring coverage expands, expect to either:
-
-- extend `nitpick_ignore` with each new namespace component that is
-  referenced before it's fully documented, or
-- relax to `nitpicky = False` once cross-reference coverage is broad
-  enough that nitpicky's signal-to-noise is no longer worth the
-  maintenance burden.
-
-This is a content-authoring concern, not an infrastructure concern —
-revisit when the first PR adding substantive C++ docstrings runs into
-the strict mode wall.
+`-W --keep-going -n`, so every unresolved cross-reference is a build failure.
+Signature references that cannot resolve (external libraries, internal names
+outside the curated reference pages) are listed, with their reasons, in
+`nitpick_ignore_regex`.

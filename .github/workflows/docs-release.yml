@@ -1,0 +1,94 @@
+name: docs-release
+
+# Builds the docs of a release and attaches them to its GitHub release as
+# tycho-docs-X.Y.Z.tar.gz. docs-deploy.yml runs after this and puts the site
+# together from those files. It cannot be done here: the github-pages
+# environment accepts deployments from main only, and a release event runs for
+# the tag.
+
+on:
+  release:
+    types: [published]
+  # Build a tag or branch as the docs of version X and attach them to the
+  # existing release vX, in place of the docs file it may already have.
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Tag or branch to build
+        type: string
+        required: true
+      version:
+        description: Version, X.Y.Z (the release vX.Y.Z must exist)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    if: github.event_name != 'release' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    outputs:
+      ref: ${{ steps.pick.outputs.ref }}
+      version: ${{ steps.pick.outputs.version }}
+    steps:
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+          REF: ${{ inputs.ref }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -n "$TAG" ]; then
+            REF="refs/tags/$TAG"
+            VERSION="${TAG#v}"
+          fi
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$VERSION' is not a version of the form X.Y.Z"
+            exit 1
+          fi
+          # Fail now rather than after the build if there is nothing to attach to.
+          gh release view "v$VERSION" --json tagName > /dev/null
+          {
+            echo "ref=$REF"
+            echo "version=$VERSION"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: resolve
+    uses: ./.github/workflows/docs-build.yml
+    with:
+      ref: ${{ needs.resolve.outputs.ref }}
+      version: ${{ needs.resolve.outputs.version }}
+
+  attach:
+    needs: [resolve, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: docs-html-release
+          path: html
+
+      - name: Attach the docs to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          test -s html/index.html
+          # A ref from before the version menu builds without it and still succeeds.
+          grep -qF "theme_switcher_version_match = '$VERSION'" html/index.html || {
+            echo "::error::the pages were not built as version $VERSION (is conf.py of the ref older than the version menu?)"
+            exit 1
+          }
+          file="tycho-docs-$VERSION.tar.gz"
+          tar -C html -czf "$file" .
+          # --clobber replaces the file of this name only.
+          gh release upload "v$VERSION" "$file" --clobber
