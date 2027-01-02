@@ -1,5 +1,6 @@
 # Configured by CMake; usable directly by sphinx-build with fallback defaults
 # when CMake variables are not yet substituted.
+import re
 import sys
 from pathlib import Path
 
@@ -14,6 +15,19 @@ project = _resolve("@PROJECT_NAME@", "Tycho")
 copyright = "2026, Grant Hecht"
 author = "Grant Hecht"
 release = _resolve("@PROJECT_VERSION@", "0.1.dev")
+
+# The version of the published site that this build belongs to: "dev" for main,
+# "X.Y.Z" for a release, or empty for a build that is not published (no version
+# menu). CMake sets it from the TYCHO_DOCS_VERSION cache variable.
+docs_version = _resolve("@TYCHO_DOCS_VERSION@", "")
+if docs_version:
+    if docs_version != "dev" and not re.fullmatch(r"\d+\.\d+\.\d+", docs_version):
+        raise ValueError(
+            f'TYCHO_DOCS_VERSION must be "dev" or "X.Y.Z", not "{docs_version}"'
+        )
+    # The theme compares this with the preferred entry of the version list to
+    # decide whether a page shows the "not the latest release" banner.
+    release = docs_version
 
 # -- General configuration ---------------------------------------------------
 extensions = [
@@ -243,7 +257,9 @@ html_theme_options = {
         "alt_text": "Tycho documentation — home",
     },
     "github_url": "https://github.com/GrantHecht/tycho",
-    "use_edit_page_button": True,
+    # The button edits the file on main. The pages of a release stay as they
+    # were built, so they do not offer it.
+    "use_edit_page_button": docs_version in ("", "dev"),
     "show_toc_level": 2,
     "navigation_depth": 3,
     "header_links_before_dropdown": 6,
@@ -253,6 +269,26 @@ html_theme_options = {
     "navbar_align": "left",
     "show_prev_next": True,
 }
+
+if docs_version:
+    html_theme_options.update(
+        {
+            # Written by scripts/assemble_docs_site.py. The path starts at the
+            # host so that every version of the site reads the same list.
+            "switcher": {
+                "json_url": "/tycho/switcher.json",
+                "version_match": docs_version,
+            },
+            "navbar_end": [
+                "version-switcher",
+                "theme-switcher",
+                "navbar-icon-links",
+            ],
+            "show_version_warning_banner": True,
+            # Do not fetch the version list while building.
+            "check_switcher": False,
+        }
+    )
 
 html_context = {
     "github_user": "GrantHecht",

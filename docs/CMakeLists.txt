@@ -6,6 +6,9 @@
 # Utils-subsystem strict gate (Doxyfile.utils-strict.in) covers tycho's own
 # headers only: how completely hven documents its internals is hven's to gate.
 
+set(TYCHO_DOCS_VERSION "" CACHE STRING
+    "Version of the published site this build belongs to: dev, X.Y.Z, or empty for no version menu")
+
 set(DOCS_SOURCE_DIR  "${CMAKE_CURRENT_SOURCE_DIR}/source")
 set(DOCS_BUILD_DIR   "${CMAKE_CURRENT_BINARY_DIR}")
 set(DOCS_HTML_DIR    "${DOCS_BUILD_DIR}/html")
