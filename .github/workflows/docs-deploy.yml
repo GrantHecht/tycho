@@ -1,7 +1,7 @@
 name: docs-deploy
 
 # Puts the site together and deploys it: the docs file of each release, and the
-# docs of the newest build of main. It runs after a docs build of main and after
+# docs of the latest build of main. It runs after a docs build of main and after
 # the docs of a release have been attached, and can be run by hand.
 
 on:
@@ -44,14 +44,14 @@ jobs:
           REPO_ID: ${{ github.repository_id }}
         run: |
           set -euo pipefail
-          # Newest first. A fork's branch may also be called main.
-          gh api "repos/$GH_REPO/actions/artifacts?name=docs-html-dev&per_page=100" \
-            --jq ".artifacts[]
-                  | select(.expired | not)
-                  | select(.workflow_run.head_branch == \"main\")
-                  | select(.workflow_run.head_repository_id == $REPO_ID)
-                  | .workflow_run.id" > runs.txt
-          run_id=$(sed -n 1p runs.txt)
+          # The highest run id is the latest push; a re-run of an older build keeps
+          # its id. A fork's branch may also be called main.
+          run_id=$(gh api "repos/$GH_REPO/actions/artifacts?name=docs-html-dev&per_page=100" \
+            --jq "[.artifacts[]
+                   | select(.expired | not)
+                   | select(.workflow_run.head_branch == \"main\")
+                   | select(.workflow_run.head_repository_id == $REPO_ID)
+                   | .workflow_run.id] | max // empty")
           if [ -z "$run_id" ]; then
             echo "::error::No docs-html-dev artifact of main is left, so the site is not deployed. Run docs-build on main (gh workflow run docs-build.yml --ref main), which builds it again and then deploys."
             exit 1
