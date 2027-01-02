@@ -238,6 +238,9 @@ nitpick_ignore_regex = [
 # -- HTML output -------------------------------------------------------------
 html_theme = "pydata_sphinx_theme"
 html_title = "Tycho"
+# Every version names the page at the root of the site as its canonical address,
+# so that search engines prefer the latest release to old and dev copies.
+html_baseurl = "https://granthecht.github.io/tycho/"
 html_static_path = [str(Path(_DOCS_SOURCE_DIR) / "_static")]
 html_css_files = ["custom.css"]
 # Icon-only mark for the browser tab. The wordmark logo (which embeds "Tycho")
