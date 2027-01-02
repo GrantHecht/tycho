@@ -49,11 +49,14 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Check that the tag names the version in pyproject.toml
+      # software_info() prints the version in CMakeLists.txt.
+      - name: Check that the tag names the version of tycho
         if: startsWith(github.ref, 'refs/tags/')
         run: |
-          if ! grep -Fx "version = \"${GITHUB_REF_NAME#v}\"" pyproject.toml; then
-            echo "::error::the tag is ${GITHUB_REF_NAME}, but pyproject.toml has $(grep -m1 '^version' pyproject.toml)"
+          version="${GITHUB_REF_NAME#v}"
+          if ! grep -Fx "version = \"${version}\"" pyproject.toml ||
+             ! grep -F "project(Tycho VERSION ${version} " CMakeLists.txt; then
+            echo "::error::the tag is ${GITHUB_REF_NAME}, but pyproject.toml or CMakeLists.txt has another version"
             exit 1
           fi
 
@@ -353,6 +356,9 @@ jobs:
           wheels=(dist/tycho_oc-"${tag#v}"-*.whl)
           ls -l dist
           [ "${#wheels[@]}" -eq 3 ] || { echo "::error::expected three wheels of version ${tag#v}"; exit 1; }
+          # If the tag has moved since this run began, these wheels are of the old commit.
+          commit=$(gh api "repos/${GH_REPO}/commits/refs/tags/${tag}" --jq .sha)
+          [ "$commit" = "$GITHUB_SHA" ] || { echo "::error::$tag is now $commit, the wheels are of $GITHUB_SHA"; exit 1; }
           draft=$(gh api --paginate "repos/${GH_REPO}/releases" --jq ".[] | select(.tag_name == \"${tag}\") | .draft")
           case "$draft" in
             '')
