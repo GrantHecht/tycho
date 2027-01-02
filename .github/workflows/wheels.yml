@@ -85,9 +85,11 @@ jobs:
       # the process would stop Python, so auditwheel must not add one.
       - name: Give the wheel its manylinux tag
         run: |
-          auditwheel show "${RUNNER_TEMP}"/wheels/*.whl
-          auditwheel repair --plat manylinux_2_28_x86_64 --only-plat \
-            --exclude libiomp5.so -w dist "${RUNNER_TEMP}"/wheels/*.whl
+          if ! auditwheel repair --plat manylinux_2_28_x86_64 --only-plat \
+            --exclude libiomp5.so -w dist "${RUNNER_TEMP}"/wheels/*.whl; then
+            auditwheel show "${RUNNER_TEMP}"/wheels/*.whl  # lists the library versions that the module needs
+            exit 1
+          fi
 
       - name: Check the wheel
         run: |
