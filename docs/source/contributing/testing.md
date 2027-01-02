@@ -50,7 +50,7 @@ Useful invocations:
 To test a wheel as its users install it, take a new environment, for example with
 [uv](https://docs.astral.sh/uv/). Take the tests of the commit that the wheel was
 built from, and run them from a copy outside the source checkout, because Python
-would otherwise import `tychopy` from there:
+would otherwise import `tychopy` from there. On Linux and macOS:
 
 ```bash
 uv venv --python 3.13 ../wheel-test/venv
@@ -115,10 +115,13 @@ Google Benchmark.
 cmake --preset <preset> -DBUILD_CPP_BENCHMARKS=ON
 cd build && ninja -j6 bench_all
 
-bench/bench_track.sh baseline    # record a baseline (one-time)
-bench/bench_track.sh record      # record current numbers
-bench/bench_track.sh compare     # diff against the baseline
+bench/bench_track.sh baseline
+bench/bench_track.sh record
+bench/bench_track.sh compare
 ```
+
+`baseline` records the numbers to compare with, once. `record` records the current
+ones, and `compare` shows the difference.
 
 Hardware-specific guidance for reproducible runs lives in
 `bench/MACBENCH.md` (macOS) and `bench/WINBENCH.md` (Windows).
