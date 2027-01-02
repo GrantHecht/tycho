@@ -417,7 +417,7 @@ This ordering is enforced in `pch_nb.h`:
 
 ### Integer Arguments
 
-nanobind converts integer arguments (`int`, `size_t`, ...) itself. It accepts Python integers (also `bool`) and everything that implements `__index__`, such as NumPy integers and integer arrays without dimensions. Floating-point numbers (including `np.float32`), strings, `Decimal`, `np.bool_` and arrays with one element raise `TypeError`. Our own casters for index lists (`VectorXi`, `VarIndexType`) still convert each element with `int()`, so `[1.7]` becomes index 1.
+nanobind converts integer arguments (`int`, `size_t`, ...) itself. It accepts Python integers (also `bool`) and everything that implements `__index__`, such as NumPy integers and integer arrays without dimensions. Floating-point numbers (including `np.float32`), strings, `Decimal` and arrays with one element raise `TypeError`. So does `np.bool_` from NumPy 2.3 on; older versions still give it `__index__` (deprecated), so it is accepted as 0 or 1. Our own casters for index lists (`VectorXi`, `VarIndexType`) still convert each element with `int()`, so `[1.7]` becomes index 1.
 
 ### Caster Reference
 
