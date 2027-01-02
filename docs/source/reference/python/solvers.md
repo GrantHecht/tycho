@@ -143,7 +143,7 @@ Options people set most (defaults from hven's table; Tycho sets
 | `termination.complementarity_tol` | Barrier complementarity tolerance; `None` uses `common.optimality_tol` (IPM). Finite, > 0, or `None`. | `None` |
 | `common.max_iterations` | Iteration cap: per phase on the IPM, subproblems on SQP. IPM >= 1; SQP >= 0. | `1000` |
 | `common.time_limit_seconds` | Wall-clock limit (`kTimeLimit`) for each stage (presolve, main, polish) and each mesh iteration, not for the whole `solve()` call; a main stage that reaches it ends the mesh loop, and a `polish=` stage after it still runs. `None` is no limit. > 0, or `None`. Not reproducible. | `None` |
-| `common.threads` | Backend factorization threads. A count you set is never changed, also above 8; on macOS it has no effect. SQP `0` leaves the process default; IPM must be >= 1. | IPM: number of physical cores, at most `8`; SQP `0` |
+| `common.threads` | Threads of the linear solver. You can set any count, also above 8. With MKL, a sparse factorization uses at most 6 of them, see [the linear solver's threads](#linear-solver-threads); on macOS the option has no effect. SQP `0` leaves the process default; IPM must be >= 1. | IPM: number of physical cores, at most `8`; SQP `0` |
 | `common.verbosity` | Console output: `kSilent`, `kWarnings`, `kSummary`, `kIterations`, `kDetail`. | hven `kSilent`; Tycho `kIterations` |
 | `termination.acceptable_iterations` | Consecutive iterates inside the acceptable tolerances before `kAcceptable`. >= 1 (IPM). | `15` |
 | `termination.acceptable_stationarity_tol` | Acceptable-tier stationarity tolerance. Finite, > 0. | `1e-4` |
@@ -153,7 +153,8 @@ Options people set most (defaults from hven's table; Tycho sets
 | `fraction_to_boundary` | Fraction-to-the-boundary factor. In (0, 1) (IPM). | `0.99` |
 | `barrier_initial` | Initial barrier parameter, within [`barrier_min`, `barrier_max`]. Finite, > 0 (IPM). | `0.1` |
 | `linear.ordering` | Fill-reducing ordering of the KKT factorization: `kMinimumDegree`, `kNestedDissection`, `kParallelNestedDissection` (IPM). | `kNestedDissection` |
-| `linear.conditional_reproducibility` | Bit-reproducible factorization across thread counts; Pardiso only; requires `linear.dense_policy = "kNever"` (IPM). | `False` |
+| `linear.solve_parallelism` | Forward and backward solve with the sparse factors: `kSequential`, `kAdaptivePartitioning` (parallel); Pardiso only (IPM). See [the linear solver's threads](#linear-solver-threads). | `kSequential` |
+| `linear.conditional_reproducibility` | MKL's mode for reproducible factorizations at a fixed `common.threads`, not across thread counts; Pardiso only; requires `linear.dense_policy = "kNever"` and `linear.ordering = "kNestedDissection"` (IPM). | `False` |
 | `advanced.acceptance_mode` | Step-acceptance test: `kClassicMerit`, `kMerit`, `kFunnel`, `kFilter` (IPM, advanced tier). | `kFilter` |
 | `advanced.solve_line_search_mode` | Line search in the feasibility (`kSolve`) phase: `kAugmentedLagrangian`, `kLagrangian`, `kL1`, `kNone`. Read only in a feasibility stage: `mode="feasible"` or a presolve stage (IPM, advanced tier). | `kNone` |
 

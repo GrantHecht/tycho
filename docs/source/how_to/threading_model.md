@@ -217,6 +217,26 @@ phase.solve(ipm);
 The partition count is also available as the read-write attribute
 `phase.num_partitions`.
 
+(linear-solver-threads)=
+### What the linear solver does with its threads
+
+With MKL, a sparse factorization uses at most 6 threads, even if you set
+`common.threads` to a higher count. The forward and backward solves with the
+factors run on one thread. Both limits come from hven, because MKL's Pardiso was
+observed to return wrong results on some matrices without reporting an error:
+factorizations on 8 threads, and parallel solves on 4 threads or more. On 4 to 7
+threads, a wrong factorization was seen on one matrix only, an exactly singular
+one (a dependent constraint).
+
+A small KKT matrix is factorized as a dense one, on one thread (see
+`linear.dense_policy`). The dense factorizations of the SQP engine's active-set
+kernel use the count you set.
+
+On large problems the serial solves cost some time. On the interior-point engine
+you can set `linear.solve_parallelism` to `"kAdaptivePartitioning"` to run them in
+parallel again; the SQP engine has no such option. With 4 threads or more, a solve
+can then return a wrong result without an error.
+
 (identical-results-from-run-to-run)=
 ## Get identical results from run to run
 
