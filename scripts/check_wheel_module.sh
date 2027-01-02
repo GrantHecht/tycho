@@ -19,9 +19,14 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 fail=0
 
-# unpack <file>: take the compiled module out of the wheel.
+# unpack <file>: take the compiled module out of the wheel. The bash of Git for
+# Windows has no unzip, so Python unpacks the wheel there.
 unpack() {
-  unzip -q "$wheel" "$1" -d "$tmp"
+  if command -v unzip > /dev/null; then
+    unzip -q "$wheel" "$1" -d "$tmp"
+  else
+    python -m zipfile -e "$wheel" "$tmp"
+  fi
   module="$tmp/$1"
 }
 
