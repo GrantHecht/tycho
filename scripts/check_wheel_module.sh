@@ -107,8 +107,11 @@ check_libcxx() {
   curl -fsSL --retry 5 -o "$tmp/abilist.txt" "$url"
   echo "$sha256  $tmp/abilist.txt" | shasum -a 256 -c - > /dev/null
   sed -nE "s/^\{'is_defined': True, 'name': '([^']*)'.*/\1/p" "$tmp/abilist.txt" | sort -u > "$tmp/available.txt"
-  sed -nE 's/.* (__Z[^ ]*NSt3__1[^ ]*) \(.*/\1/p' "$tmp/undefined.txt" | sort -u > "$tmp/used.txt"
+  sed -nE 's/.* external ([^ ]+) \(from libc\+\+(abi)?\).*/\1/p' "$tmp/undefined.txt" | sort -u > "$tmp/used.txt"
   echo "Symbols of libc++: $(wc -l < "$tmp/used.txt") used, $(wc -l < "$tmp/available.txt") available"
+  if [ ! -s "$tmp/used.txt" ]; then
+    error "nm shows no symbol of libc++, so this check has seen nothing"
+  fi
   if comm -23 "$tmp/used.txt" "$tmp/available.txt" | grep .; then
     error "the libc++ of macOS $1 does not have the symbols above"
   fi
