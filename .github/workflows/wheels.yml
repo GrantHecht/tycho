@@ -315,8 +315,8 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # Not every Windows has Microsoft's Visual C++ runtime, but GitHub's runners do.
-  # Without it, tychopy must load the two files that the wheel brings; Python brings
-  # the vcruntime files.
+  # Without it, tychopy must work with the two files that the wheel brings. uv's
+  # Python has the vcruntime files, but not these two.
   # ---------------------------------------------------------------------------
   test-windows-without-runtime:
     needs: windows

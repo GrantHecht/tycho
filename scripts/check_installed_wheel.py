@@ -8,13 +8,13 @@ Run it with the Python of the environment that the wheel is installed in:
 * Linux and Windows: the process contains exactly one OpenMP library, the
   ``libiomp5`` of this environment. A second one makes Python abort or hang.
   On macOS the module needs none, see scripts/check_wheel_module.sh.
-* Windows: the loaded files of Microsoft's Visual C++ runtime are listed.
+* Windows: the two files of Microsoft's Visual C++ runtime that the wheel brings
+  are loaded from ``tychopy/.libs``, also if Windows has them. This does not hold
+  for conda's Python, which has its own ``msvcp140.dll``.
 * With ``--mkl-numpy``, NumPy is imported first and must have brought its own
   MKL (Anaconda's NumPy), so that two MKLs are in the process.
 * With ``--no-msvc-runtime`` (for a Windows without Microsoft's Visual C++
-  runtime), Python must not find the two files of it that the wheel brings
-  before tychopy is imported, and then must have loaded them from
-  ``tychopy/.libs``.
+  runtime), Python must not find these two files before tychopy is imported.
 """
 
 from __future__ import annotations
@@ -81,9 +81,9 @@ def main() -> int:
             try:
                 ctypes.WinDLL(name)
             except FileNotFoundError:
-                print(f"{name} is not on this machine")
+                print(f"Python does not find {name}")
             else:
-                print(f"::error::{name} is on this machine, so this shows nothing")
+                print(f"::error::Python finds {name}, so this shows nothing")
                 return 1
 
     if args.mkl_numpy:
@@ -118,7 +118,7 @@ def main() -> int:
         print("Loaded files of the Visual C++ runtime:", *runtime, sep="\n  ")
         folder = Path(tychopy.__file__).resolve().parent / ".libs"
         found = {p.resolve() for p in runtime if p.name.lower() in MSVC_RUNTIME}
-        if args.no_msvc_runtime and found != {folder / n for n in MSVC_RUNTIME}:
+        if found != {folder / n for n in MSVC_RUNTIME}:
             errors.append(f"expected {' and '.join(MSVC_RUNTIME)} from {folder}")
 
     for error in errors:
