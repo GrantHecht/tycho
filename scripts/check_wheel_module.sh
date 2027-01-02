@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Check the compiled module in a tycho wheel for Linux or macOS: where it looks
-# for libraries, which ones it needs, and which symbols it uses or exports.
+# Check the compiled module in a tycho wheel: which libraries it needs, and for
+# Linux and macOS where it looks for them and which symbols it uses or exports.
 #
 # Usage: scripts/check_wheel_module.sh <wheel>
 #
-# The tools decide what is checked: readelf and nm for a Linux wheel, otool and
-# nm for a macOS wheel (run it on a Mac). On macOS, MACOSX_DEPLOYMENT_TARGET
-# must name the oldest macOS that the wheel promises to support.
+# Needs readelf and nm for a Linux wheel, otool and nm for a macOS wheel (run it
+# on a Mac), and llvm-readobj for a Windows wheel. On macOS,
+# MACOSX_DEPLOYMENT_TARGET must name the oldest macOS that the wheel promises to
+# support.
 set -euo pipefail
 
 if [ "$#" -ne 1 ]; then
@@ -16,9 +17,13 @@ fi
 wheel="$1"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-unzip -q "$wheel" _tychopy.abi3.so -d "$tmp"
-module="$tmp/_tychopy.abi3.so"
 fail=0
+
+# unpack <file>: take the compiled module out of the wheel.
+unpack() {
+  unzip -q "$wheel" "$1" -d "$tmp"
+  module="$tmp/$1"
+}
 
 error() {
   echo "::error::$1"
@@ -117,10 +122,36 @@ check_libcxx() {
   fi
 }
 
+check_windows() {
+  # Windows has KERNEL32.dll and the api-ms-win-crt files. Python brings python3.dll
+  # and the vcruntime files, the package intel-openmp brings libiomp5md.dll.
+  # None of them brings the two msvcp140 files: they belong to Microsoft's Visual
+  # C++ runtime, which the user's machine must have.
+  local allowed='python3.dll kernel32.dll vcruntime140.dll vcruntime140_1.dll libiomp5md.dll msvcp140.dll msvcp140_atomic_wait.dll'
+  local needed lib
+
+  needed=$(llvm-readobj --coff-imports "$module" | tr -d '\r' | awk '$1 == "Name:" {print tolower($2)}')
+  echo "Needed libraries:"
+  printf '  %s\n' $needed
+  if [ -z "$needed" ]; then
+    error "llvm-readobj shows no needed library, so this check has seen nothing"
+  fi
+  for lib in $needed; do
+    case " $allowed " in
+      *" $lib "*) continue ;;
+    esac
+    case "$lib" in
+      api-ms-win-crt-*.dll) ;;
+      *) error "_tychopy needs $lib, which is not in the allowed list" ;;
+    esac
+  done
+}
+
 case "$(basename "$wheel")" in
-  *linux*) check_linux ;;
-  *macosx*) check_macos ;;
-  *) error "not a wheel for Linux or macOS: $wheel" ;;
+  *linux*) unpack _tychopy.abi3.so; check_linux ;;
+  *macosx*) unpack _tychopy.abi3.so; check_macos ;;
+  *win_amd64*) unpack _tychopy.pyd; check_windows ;;
+  *) error "the name has no known platform tag: $wheel" ;;
 esac
 
 if [ "$fail" -eq 0 ]; then

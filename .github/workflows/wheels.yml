@@ -202,7 +202,9 @@ jobs:
         run: python -m pip wheel . --no-deps -w dist
 
       - name: Check the wheel
-        run: python scripts/inspect_wheel_layout.py --platform-tag win_amd64 dist/*.whl
+        run: |
+          python scripts/inspect_wheel_layout.py --platform-tag win_amd64 dist/*.whl
+          PATH="/c/Program Files/LLVM/bin:$PATH" scripts/check_wheel_module.sh dist/*.whl
 
       - name: Upload wheel artifact
         uses: actions/upload-artifact@v4
