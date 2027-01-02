@@ -83,6 +83,11 @@ jobs:
         run: |
           set -euo pipefail
           test -s html/index.html
+          # A ref from before the version menu builds without it and still succeeds.
+          grep -qF "theme_switcher_version_match = '$VERSION'" html/index.html || {
+            echo "::error::the pages were not built as version $VERSION (is conf.py of the ref older than the version menu?)"
+            exit 1
+          }
           file="tycho-docs-$VERSION.tar.gz"
           tar -C html -czf "$file" .
           # --clobber replaces the file of this name only.
