@@ -94,12 +94,8 @@ jobs:
             exit 1
           fi
 
-      - name: Check the wheel
-        run: |
-          python3.13 scripts/inspect_wheel_layout.py --platform-tag manylinux_2_28_x86_64 dist/*.whl
-          scripts/check_wheel_module.sh dist/*.whl
-          abi3audit --strict --summary dist/*.whl
-
+      # Before the check: a wheel that fails it can then be looked at without another
+      # build. It cannot be released, because the release needs this job to succeed.
       - name: Upload wheel artifact
         uses: actions/upload-artifact@v4
         with:
@@ -107,6 +103,13 @@ jobs:
           path: dist/*.whl
           if-no-files-found: error
           retention-days: 14
+          overwrite: true
+
+      - name: Check the wheel
+        run: |
+          python3.13 scripts/inspect_wheel_layout.py --platform-tag manylinux_2_28_x86_64 dist/*.whl
+          scripts/check_wheel_module.sh dist/*.whl
+          abi3audit --strict --summary dist/*.whl
 
   # ---------------------------------------------------------------------------
   # macOS: compiled with Homebrew's LLVM and its libc++ headers for macOS 14,
@@ -138,11 +141,6 @@ jobs:
       - name: Build wheel
         run: python -m pip wheel . --no-deps -w dist
 
-      - name: Check the wheel
-        run: |
-          python scripts/inspect_wheel_layout.py --platform-tag macosx_14_0_arm64 dist/*.whl
-          scripts/check_wheel_module.sh dist/*.whl
-
       - name: Upload wheel artifact
         uses: actions/upload-artifact@v4
         with:
@@ -150,6 +148,12 @@ jobs:
           path: dist/*.whl
           if-no-files-found: error
           retention-days: 14
+          overwrite: true
+
+      - name: Check the wheel
+        run: |
+          python scripts/inspect_wheel_layout.py --platform-tag macosx_14_0_arm64 dist/*.whl
+          scripts/check_wheel_module.sh dist/*.whl
 
   windows:
     runs-on: windows-latest
@@ -201,11 +205,6 @@ jobs:
       - name: Build wheel
         run: python -m pip wheel . --no-deps -w dist
 
-      - name: Check the wheel
-        run: |
-          python scripts/inspect_wheel_layout.py --platform-tag win_amd64 dist/*.whl
-          PATH="/c/Program Files/LLVM/bin:$PATH" scripts/check_wheel_module.sh dist/*.whl
-
       - name: Upload wheel artifact
         uses: actions/upload-artifact@v4
         with:
@@ -213,6 +212,12 @@ jobs:
           path: dist/*.whl
           if-no-files-found: error
           retention-days: 14
+          overwrite: true
+
+      - name: Check the wheel
+        run: |
+          python scripts/inspect_wheel_layout.py --platform-tag win_amd64 dist/*.whl
+          PATH="/c/Program Files/LLVM/bin:$PATH" scripts/check_wheel_module.sh dist/*.whl
 
   # ---------------------------------------------------------------------------
   # Install the wheels as a user does, on runners that have built nothing. On each
