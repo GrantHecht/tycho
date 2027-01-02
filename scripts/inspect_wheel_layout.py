@@ -12,7 +12,8 @@ Assertions:
   via ``cmake --install``) that must not leak into the Python wheel.
 * Positive: ``_tychopy.abi3.so`` (Windows: ``_tychopy.pyd``) at the wheel root.
 * Positive, Windows only: two files of Microsoft's Visual C++ runtime in
-  ``tychopy/.libs/``. Neither Windows nor Python brings them.
+  ``tychopy/.libs/``. Neither Windows nor the Python of python.org or uv
+  brings them.
 * Negative: no other compiled library, be it a module for one Python version
   only or a bundled library. A copy of Intel's OpenMP library, for example,
   would be the second one in the user's process, and Python aborts.

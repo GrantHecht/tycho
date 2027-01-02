@@ -46,21 +46,44 @@ interface, from which hven's is derived; it must go with every binary.
 ## Microsoft's Visual C++ runtime
 
 On Windows, the module needs `msvcp140.dll` and `msvcp140_atomic_wait.dll`. Neither
-Windows nor Python brings them (Python brings the `vcruntime140` files), so the
-wheel has both in `tychopy/.libs`, as scikit-learn does.
+Windows nor the Python of python.org or uv brings them (Python brings the
+`vcruntime140` files), so the wheel has both in `tychopy/.libs`. scikit-learn ships
+its `msvcp140.dll` in the same kind of folder.
 
 - **Source:** the folder of Visual Studio with the files that programs may pass on,
   `x64\Microsoft.VC*.CRT` below `VCToolsRedistDir`. `wheels.yml` finds it and gives
   it to CMake as `TYCHO_MSVC_RUNTIME_DIR`. Without this variable, a wheel has
   neither file, and a build that is not for a wheel ignores it.
-- **Unmodified:** Microsoft's terms demand it, and `wheels.yml` compares the files
-  in the wheel with the originals. So no tool such as `delvewheel` may rename or
-  change them. `notices/microsoft-vc-runtime.txt` names the terms.
 - **Import:** `tychopy/__init__.py` registers the folder. Code that imports
   `_tychopy` directly must import `tychopy` first.
-- **Test:** GitHub's runners have Microsoft's runtime. The job
-  `test-windows-without-runtime` renames its files in `System32` and then checks that
-  both files are loaded from `tychopy\.libs`.
+- **No delvewheel:** its renaming rewrites `msvcp140_atomic_wait.dll`, so it must not
+  be used. `wheels.yml` compares the files in the wheel with the originals.
+- **One copy per process:** after `import tychopy`, every later package that asks for
+  `msvcp140.dll` by name gets ours, even if Windows has a newer one. An old tycho can
+  therefore make a package fail that was built with a newer Visual C++. The other way
+  round, if another package loaded a copy first, tychopy uses that one. Tried with
+  version 14.26 (PyQt5) and 14.32 (scikit-learn 1.2.2): the test suite passes.
+- **conda:** conda's Python has its own `msvcp140.dll` beside `python.exe`. By Windows'
+  search order, tychopy uses that one (not tried). Versions 14.16, 14.27 and 14.29
+  from Anaconda have all symbols that the module needs. The first two come without
+  `msvcp140_atomic_wait.dll`, which the wheel then brings.
+- **Test:** every Windows test requires that both files are loaded from
+  `tychopy\.libs`. GitHub's runners also have them in `System32`; the job
+  `test-windows-without-runtime` renames those first.
+
+What Microsoft demands (read on 2027-01-02):
+
+- The [list of files](https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution)
+  allows those with "a validly licensed copy" of Visual Studio to pass them on, only
+  unmodified, and no files marked as "pre-release" or "preview".
+- The [licence](https://visualstudio.microsoft.com/license-terms/) of Visual Studio
+  2026, section "Distributable Code", says that we must "add significant primary
+  functionality" to the files, "require distributors and external end users to agree
+  to terms that protect the Distributable Code at least as much as these license
+  terms", and "indemnify, defend, and hold harmless Microsoft from any claims" about
+  the distribution or use of tycho, unless a claim is only about Microsoft's files.
+
+`notices/microsoft-vc-runtime.txt`, which is in every wheel, names both addresses.
 
 ## Intel MKL
 

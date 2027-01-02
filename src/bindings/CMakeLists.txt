@@ -194,9 +194,10 @@ endif()
 install(TARGETS _tychopy LIBRARY DESTINATION .)
 
 # Windows: the module needs two files of Microsoft's Visual C++ runtime that neither
-# Windows nor Python brings. wheels.yml names the folder of Visual Studio that has
-# them, and tychopy/__init__.py lets Python look into tychopy/.libs. Microsoft allows
-# passing them on only unmodified (notices/microsoft-vc-runtime.txt).
+# Windows nor the Python of python.org or uv brings. wheels.yml names the folder of
+# Visual Studio that has them, and tychopy/__init__.py lets Python look into
+# tychopy/.libs. Microsoft allows passing them on only unmodified
+# (notices/microsoft-vc-runtime.txt).
 if(WIN32 AND SKBUILD)
     set(TYCHO_MSVC_RUNTIME_DIR "" CACHE PATH
         "Folder with the msvcp140.dll and msvcp140_atomic_wait.dll to put into the wheel (empty: none)")

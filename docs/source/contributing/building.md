@@ -226,8 +226,13 @@ on PyPI, and the other dependencies with `conda`.
 
 On Windows, the module needs `msvcp140.dll` and `msvcp140_atomic_wait.dll` of
 Microsoft's Visual C++ runtime, which not every machine has. For a wheel that
-brings them, name the folder of Visual Studio that contains them, `x64\Microsoft.VC*.CRT`
-below `%VCToolsRedistDir%`, with `-C cmake.define.TYCHO_MSVC_RUNTIME_DIR=<folder>`.
+brings them, name the folder of Visual Studio that contains them. It is
+`x64\Microsoft.VC*.CRT` below `%VCToolsRedistDir%`, a variable that only a developer
+prompt of Visual Studio has. The path has spaces, so put the whole option in quotes:
+
+```bat
+pip wheel . --no-deps -w dist -C "cmake.define.TYCHO_MSVC_RUNTIME_DIR=C:\Program Files\...\x64\Microsoft.VC145.CRT"
+```
 
 ## Building the documentation
 

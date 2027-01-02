@@ -19,5 +19,5 @@ from: "Subject to the License Terms for the software, you may copy and
 distribute with your program any of the files within the following folder and
 its subfolders except as noted below. You may not modify these files."
 
-Tycho's own license, Apache 2.0, does not apply to these two files. Whoever
-passes them on needs to follow Microsoft's terms.
+Tycho's own license, Apache 2.0, does not apply to these two files. Microsoft's
+terms apply to them, for those who use them and for those who pass them on.
