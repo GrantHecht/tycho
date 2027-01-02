@@ -13,7 +13,8 @@ A release takes part if it is neither a draft nor a prerelease, its tag is
 folder holding the unpacked file of each of them under ``vX.Y.Z/``.
 
 Both read the releases from a file with one JSON object per line, as written by
-``gh api --paginate repos/OWNER/REPO/releases --jq '.[]'``.
+``gh api --paginate repos/OWNER/REPO/releases --jq '.[]'``. Only ``tag_name``,
+``draft``, ``prerelease`` and the ``name`` of each of the ``assets`` are used.
 """
 
 from __future__ import annotations
@@ -50,7 +51,8 @@ def documented_tags(releases: list[dict]) -> list[str]:
 
 
 def read_releases(path: Path) -> list[dict]:
-    lines = path.read_text(encoding="utf-8").splitlines()
+    # Not splitlines(): JSON strings may hold other line separators as they are.
+    lines = path.read_text(encoding="utf-8").split("\n")
     return [json.loads(line) for line in lines if line.strip()]
 
 

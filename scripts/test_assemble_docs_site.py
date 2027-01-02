@@ -32,7 +32,8 @@ def _pages(folder: Path, marker: str) -> None:
 
 def _run(tmp_path: Path, command: str, releases: list[dict]):
     listing = tmp_path / "releases.json"
-    listing.write_text("".join(json.dumps(r) + "\n" for r in releases))
+    lines = (json.dumps(r, ensure_ascii=False) + "\n" for r in releases)
+    listing.write_text("".join(lines), encoding="utf-8")
     args = [sys.executable, str(SCRIPT), command, "--releases", str(listing)]
     if command == "build":
         args += ["--docs", str(tmp_path / "docs"), "--dev", str(tmp_path / "dev")]
@@ -57,6 +58,13 @@ def test_list_compares_numbers_and_skips_what_does_not_belong(tmp_path):
     result = _run(tmp_path, "list", releases)
     assert result.returncode == 0, result.stderr
     assert result.stdout.split() == ["v0.10.0", "v0.9.0", "v0.2.1"]
+
+
+def test_list_reads_one_release_per_newline_only(tmp_path):
+    release = _release("v0.2.1") | {"body": "next\u0085line\u2028separator"}
+    result = _run(tmp_path, "list", [release])
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == ["v0.2.1"]
 
 
 def test_build_puts_the_latest_release_at_the_root(tmp_path):

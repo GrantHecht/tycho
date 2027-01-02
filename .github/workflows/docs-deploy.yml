@@ -64,7 +64,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          gh api --paginate "repos/$GH_REPO/releases" --jq '.[]' > "$RUNNER_TEMP/releases.json"
+          gh api --paginate "repos/$GH_REPO/releases" \
+            --jq '.[] | {tag_name, draft, prerelease, assets: [.assets[] | {name}]}' \
+            > "$RUNNER_TEMP/releases.json"
           python3 scripts/assemble_docs_site.py list --releases "$RUNNER_TEMP/releases.json" > tags.txt
           mkdir -p "$RUNNER_TEMP/releases"
           while read -r tag; do
