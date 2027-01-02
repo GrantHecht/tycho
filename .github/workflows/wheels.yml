@@ -112,10 +112,10 @@ jobs:
     timeout-minutes: 350
     env:
       MACOSX_DEPLOYMENT_TARGET: '14.0'
-      CC: /opt/homebrew/opt/llvm/bin/clang
-      CXX: /opt/homebrew/opt/llvm/bin/clang++
+      CC: /opt/homebrew/opt/llvm@22/bin/clang
+      CXX: /opt/homebrew/opt/llvm@22/bin/clang++
       CMAKE_BUILD_PARALLEL_LEVEL: '3'
-      SKBUILD_CMAKE_DEFINE: 'TYCHO_SIMD_ARCH=apple-m1;TYCHO_HEAVY_COMPILE_JOBS=1;CMAKE_C_COMPILER=/opt/homebrew/opt/llvm/bin/clang;CMAKE_CXX_COMPILER=/opt/homebrew/opt/llvm/bin/clang++'
+      SKBUILD_CMAKE_DEFINE: 'TYCHO_SIMD_ARCH=apple-m1;TYCHO_HEAVY_COMPILE_JOBS=1;CMAKE_C_COMPILER=/opt/homebrew/opt/llvm@22/bin/clang;CMAKE_CXX_COMPILER=/opt/homebrew/opt/llvm@22/bin/clang++'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -123,7 +123,7 @@ jobs:
           submodules: recursive
 
       - name: Install LLVM and Ninja
-        run: brew install llvm ninja
+        run: brew install llvm@22 ninja
 
       - name: Set up Python 3.13
         uses: actions/setup-python@v5
