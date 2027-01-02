@@ -48,7 +48,7 @@ jobs:
       - name: Check that the module needs only system libraries
         run: |
           set -euo pipefail
-          wheel=$(ls "${RUNNER_TEMP}"/wheels/tychopy-*.whl | head -1)
+          wheel=$(ls "${RUNNER_TEMP}"/wheels/tycho_oc-*.whl | head -1)
           mkdir -p "${RUNNER_TEMP}/wheel-unpack"
           unzip -q "$wheel" -d "${RUNNER_TEMP}/wheel-unpack"
           so=$(ls "${RUNNER_TEMP}"/wheel-unpack/_tychopy*.so | head -1)
@@ -62,7 +62,7 @@ jobs:
       - name: Smoke-test wheel import
         run: |
           set -euo pipefail
-          wheel=$(ls "${RUNNER_TEMP}"/wheels/tychopy-*.whl | head -1)
+          wheel=$(ls "${RUNNER_TEMP}"/wheels/tycho_oc-*.whl | head -1)
           python -m venv "${RUNNER_TEMP}/import-venv"
           py="${RUNNER_TEMP}/import-venv/bin/python"
           "${py}" -m pip install --upgrade pip
@@ -78,7 +78,7 @@ jobs:
           TYCHO_REPO_ROOT: ${{ github.workspace }}
         run: |
           set -euo pipefail
-          wheel=$(ls "${RUNNER_TEMP}"/wheels/tychopy-*.whl | head -1)
+          wheel=$(ls "${RUNNER_TEMP}"/wheels/tycho_oc-*.whl | head -1)
           python -m venv "${RUNNER_TEMP}/test-venv"
           py="${RUNNER_TEMP}/test-venv/bin/python"
           "${py}" -m pip install --upgrade pip
@@ -96,7 +96,7 @@ jobs:
       - name: Smoke-test wheel import on Python 3.10
         run: |
           set -euo pipefail
-          wheel=$(ls "${RUNNER_TEMP}"/wheels/tychopy-*.whl | head -1)
+          wheel=$(ls "${RUNNER_TEMP}"/wheels/tycho_oc-*.whl | head -1)
           python -m venv "${RUNNER_TEMP}/import-venv-310"
           py="${RUNNER_TEMP}/import-venv-310/bin/python"
           "${py}" -m pip install --upgrade pip
@@ -167,7 +167,7 @@ jobs:
         run: |
           set -euo pipefail
           work="$(cygpath -u "${RUNNER_TEMP}")"
-          wheel=$(ls "${work}"/wheels/tychopy-*.whl | head -1)
+          wheel=$(ls "${work}"/wheels/tycho_oc-*.whl | head -1)
           wheel_win="$(cygpath -m "$wheel")"
           python -m venv "$(cygpath -m "${work}/import-venv")"
           py="${work}/import-venv/Scripts/python.exe"
@@ -202,7 +202,7 @@ jobs:
         run: |
           set -euo pipefail
           work="$(cygpath -u "${RUNNER_TEMP}")"
-          wheel=$(ls "${work}"/wheels/tychopy-*.whl | head -1)
+          wheel=$(ls "${work}"/wheels/tycho_oc-*.whl | head -1)
           wheel_win="$(cygpath -m "$wheel")"
           python -m venv "$(cygpath -m "${work}/test-venv")"
           py="${work}/test-venv/Scripts/python.exe"
@@ -224,7 +224,7 @@ jobs:
         run: |
           set -euo pipefail
           work="$(cygpath -u "${RUNNER_TEMP}")"
-          wheel=$(ls "${work}"/wheels/tychopy-*.whl | head -1)
+          wheel=$(ls "${work}"/wheels/tycho_oc-*.whl | head -1)
           wheel_win="$(cygpath -m "$wheel")"
           python -m venv "$(cygpath -m "${work}/import-venv-310")"
           py="${work}/import-venv-310/Scripts/python.exe"

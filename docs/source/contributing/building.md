@@ -165,6 +165,11 @@ conda activate tycho
 pip wheel . --no-deps -w dist/
 ```
 
+The file is called `tycho_oc-<version>-....whl`, because the package is named
+`tycho-oc` for `pip`; the module to import is `tychopy`. Wheels of version 0.2.1
+and older had the name `tychopy`: remove such a wheel with `pip uninstall tychopy`
+before you install a new one.
+
 The resulting wheel contains the C++ extension, its type stubs, and the
 `tychopy/` Python package. On Linux, the wheel is built with whichever
 compiler is on `$CC`/`$CXX` in the active env — the conda toolchain

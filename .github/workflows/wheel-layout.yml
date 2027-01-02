@@ -71,7 +71,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: tycho-wheel
-          path: /tmp/wheels/tychopy-*.whl
+          path: /tmp/wheels/tycho_oc-*.whl
           if-no-files-found: error
           retention-days: 1
 
@@ -89,7 +89,7 @@ jobs:
         # from the environment via its RPATH and the intel-openmp dependency.
         run: |
           set -euo pipefail
-          wheel=$(ls /tmp/wheels/tychopy-*.whl | head -1)
+          wheel=$(ls /tmp/wheels/tycho_oc-*.whl | head -1)
           python3.13 -m venv /tmp/wheel-venv
           /tmp/wheel-venv/bin/pip install --upgrade pip
           /tmp/wheel-venv/bin/pip install numpy
@@ -117,7 +117,7 @@ jobs:
           set -euo pipefail
           # Expect exactly one wheel; a zero/multi-wheel build is a bug.
           shopt -s nullglob
-          wheels=(/tmp/wheels/tychopy-*.whl)
+          wheels=(/tmp/wheels/tycho_oc-*.whl)
           [ "${#wheels[@]}" -eq 1 ] || { echo "::error::expected one wheel, found ${#wheels[@]}"; exit 1; }
           wheel="${wheels[0]}"
           python3.13 -m venv /tmp/test-venv
@@ -148,7 +148,7 @@ jobs:
       - name: Inspect wheel layout
         run: |
           set -euo pipefail
-          wheel=$(ls /tmp/wheels/tychopy-*.whl | head -1)
+          wheel=$(ls /tmp/wheels/tycho_oc-*.whl | head -1)
           if [ -z "$wheel" ]; then
             echo "::error::no wheel artifact found"
             exit 1
@@ -163,7 +163,7 @@ jobs:
       - name: Check runtime RPATH and needed libraries
         run: |
           set -euo pipefail
-          wheel=$(ls /tmp/wheels/tychopy-*.whl | head -1)
+          wheel=$(ls /tmp/wheels/tycho_oc-*.whl | head -1)
           rm -rf /tmp/wheel-unpacked
           mkdir -p /tmp/wheel-unpacked
           unzip -q "$wheel" -d /tmp/wheel-unpacked
@@ -221,7 +221,7 @@ jobs:
       - name: Install wheel into a fresh environment
         run: |
           set -euo pipefail
-          wheel=$(ls /tmp/wheels/tychopy-*.whl | head -1)
+          wheel=$(ls /tmp/wheels/tycho_oc-*.whl | head -1)
           python${{ matrix.python-version }} -m venv /tmp/clean-venv
           /tmp/clean-venv/bin/python -m pip install --upgrade pip
           /tmp/clean-venv/bin/python -m pip install "$wheel"
@@ -265,7 +265,7 @@ jobs:
           set -euo pipefail
           # Expect exactly one wheel; a zero/multi-wheel build is a bug.
           shopt -s nullglob
-          wheels=(/tmp/wheels/tychopy-*.whl)
+          wheels=(/tmp/wheels/tycho_oc-*.whl)
           [ "${#wheels[@]}" -eq 1 ] || { echo "::error::expected one wheel, found ${#wheels[@]}"; exit 1; }
           wheel="${wheels[0]}"
           python${{ matrix.python-version }} -m venv /tmp/test-venv

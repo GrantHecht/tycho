@@ -3,12 +3,32 @@ requires = ["scikit-build-core>=0.11", "nanobind>=2.0"]
 build-backend = "scikit_build_core.build"
 
 [project]
-name = "tychopy"
+# The name on PyPI. The package to import is tychopy.
+name = "tycho-oc"
 version = "0.2.1"
 description = "High-speed, extensible, object-oriented trajectory design and optimization"
+readme = "README.md"
 authors = [{ name = "Grant Hecht" }]
 license = { text = "Apache-2.0" }
 requires-python = ">=3.10"
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: C++",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Topic :: Scientific/Engineering :: Astronomy",
+    "Topic :: Scientific/Engineering :: Mathematics",
+]
 dependencies = [
     "numpy",
     "matplotlib",
@@ -40,6 +60,7 @@ test = [
 
 [project.urls]
 Homepage = "https://github.com/GrantHecht/tycho"
+Documentation = "https://granthecht.github.io/tycho/"
 
 [tool.pytest.ini_options]
 junit_family = "legacy"
