@@ -10,7 +10,7 @@
   &nbsp;·&nbsp;
   <a href="https://granthecht.github.io/tycho/getting_started/">Getting Started</a>
   &nbsp;·&nbsp;
-  <a href="https://granthecht.github.io/tycho/getting_started/install.html">Install &amp; Build</a>
+  <a href="https://granthecht.github.io/tycho/getting_started/install.html">Install</a>
 </p>
 
 Tycho is a modular, extensible library for trajectory design and optimal control.
@@ -31,17 +31,25 @@ for building the foundation this project is built upon.
 
 Original ASSET development was funded by NASA under Grant No. 80NSSC19K1643.
 
-## Installation & Building
+## Installation
 
-Tycho is a C++20 / Python library built with CMake and nanobind. The build
-produces a native extension module (`_tychopy`) and installs it alongside the
-pure-Python `tychopy` package where your active Python finds it.
+Releases after v0.2.1 have compiled packages for Linux (x86-64), macOS (Apple Silicon),
+and Windows (x86-64). If v0.2.1 is still the newest
+[release](https://github.com/GrantHecht/tycho/releases),
+[build Tycho from source](https://granthecht.github.io/tycho/contributing/building.html).
+Otherwise, install the package with [uv](https://docs.astral.sh/uv/) in a new folder,
+with the version of the release in place of `X.Y.Z`:
 
-Full, per-platform install and build instructions (macOS, Linux/WSL2, Windows),
-prerequisites, CMake options, and build verification live in the documentation:
+```bash
+uv venv --python 3.13
+uv pip install tycho-oc==X.Y.Z --find-links https://github.com/GrantHecht/tycho/releases/expanded_assets/vX.Y.Z
+```
 
-- **[Installing Tycho](https://granthecht.github.io/tycho/getting_started/install.html)** — step-by-step setup and build for each platform
-- **[Getting Started](https://granthecht.github.io/tycho/getting_started/)** — first steps once it's built
+The package is called `tycho-oc`; in Python you `import tychopy`.
+
+- **[Installing Tycho](https://granthecht.github.io/tycho/getting_started/install.html)** — the full guide for the newest release
+- **[Building from Source](https://granthecht.github.io/tycho/contributing/building.html)** — for developers and other systems
+- **[Getting Started](https://granthecht.github.io/tycho/getting_started/)** — first steps after the installation
 
 ## Documentation
 

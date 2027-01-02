@@ -1,13 +1,15 @@
 # Getting Started
 
-Get Tycho built into a conda environment, confirm `import tychopy` works, then
-write a real program: a self-differentiating dynamics model in a handful of
-lines.
+Install Tycho, check that `import tychopy` works, and then write a real program: a
+self-differentiating dynamics model in a handful of lines.
 
-- {doc}`Installing Tycho <install>` — build the `_tychopy` extension into a
-  conda environment and verify your setup.
+- {doc}`Installing Tycho <install>` — install the compiled package with uv, pip, or
+  conda, and run a first example.
 - {doc}`Your first Tycho program <first_program>` — the five-minute path from a
   working import to a runnable VectorFunction with an automatic Jacobian.
+
+To change Tycho itself, or for a system without a compiled package, see
+{doc}`Building from Source </contributing/building>`.
 
 From there, head to the
 {doc}`first-VectorFunction tutorial </tutorials/basics/your_first_vectorfunction>`

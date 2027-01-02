@@ -45,6 +45,26 @@ Useful invocations:
 - `python -m pytest -k Reentry` — run only tests matching an expression.
 - `python -m pytest -q` — quieter, dot-style output.
 
+### Testing a wheel
+
+To test a wheel as its users install it, take a new environment, for example with
+[uv](https://docs.astral.sh/uv/). Take the tests of the commit that the wheel was
+built from, and run them from a copy outside the source checkout, because Python
+would otherwise import `tychopy` from there:
+
+```bash
+uv venv --python 3.13 ../wheel-test/venv
+uv pip install --python ../wheel-test/venv "$(ls dist/tycho_oc-*.whl)[test]"
+cp -R tychopy/test ../wheel-test/suite
+export TYCHO_REPO_ROOT=$PWD
+cd ../wheel-test
+venv/bin/python $TYCHO_REPO_ROOT/scripts/check_installed_wheel.py
+venv/bin/python -m pytest --import-mode=importlib suite
+```
+
+`scripts/check_installed_wheel.py` checks that the wheel loads the libraries it
+should. `.github/workflows/wheels.yml` runs the same tests on all platforms.
+
 ## Python examples (integration suite)
 
 The 35 example scripts enumerated by `scripts/run_examples.py` (under

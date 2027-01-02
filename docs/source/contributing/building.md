@@ -1,5 +1,11 @@
 # Building from Source
 
+To use Tycho, you do not have to build it:
+{doc}`install the compiled package </getting_started/install>`. Build it from source
+to change Tycho itself, for a system without a compiled package, or for an option
+that the package leaves out, such as the Ipopt solver. The first build takes between
+half an hour and two hours, depending on the machine.
+
 Tycho is a CMake + nanobind project. A successful build produces:
 
 - `_tychopy.cpython-<ver>-<platform>.so` — the C++ extension
@@ -153,6 +159,15 @@ see `CMakePresets.json` for the exact files used.
 cmake --preset x64-Clang-Release
 cmake --build --preset x64-Clang-Release
 ```
+
+## Check the build
+
+```bash
+python -c "from tychopy import vector_functions as vf; print(vf.Arguments(3).compute([1.0, 2.0, 3.0]))"
+```
+
+You should see `[1. 2. 3.]` — the identity VectorFunction evaluated at
+$(1, 2, 3)$.
 
 ## Building a wheel
 

@@ -178,8 +178,7 @@ Python; deploy the identical models in compiled C++.
 :::{grid-item-card} {octicon}`milestone;1.2em;sd-mr-1` Getting Started
 :link: getting_started/index
 :link-type: doc
-Install Tycho into a conda environment, then write your first program in a few
-lines.
+Install Tycho, then write your first program in a few lines.
 :::
 
 :::{grid-item-card} {octicon}`mortar-board;1.2em;sd-mr-1` Tutorials
