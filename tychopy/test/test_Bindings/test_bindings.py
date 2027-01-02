@@ -934,11 +934,13 @@ class TestIntegerArguments(unittest.TestCase):
             "3",
             b"3",
             Decimal(3),
-            np.bool_(True),
             np.array([3]),
             np.array(3.0),
             None,
         )
+        if not hasattr(np.bool_, "__index__"):
+            # NumPy before 2.3 lets its bool act as an integer.
+            bad += (np.bool_(True),)
         for n in bad:
             with self.subTest(value=repr(n)):
                 with self.assertRaises(TypeError):
