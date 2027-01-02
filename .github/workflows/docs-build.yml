@@ -12,6 +12,7 @@ on:
       - 'scripts/assemble_docs_site.py'
       - 'scripts/test_assemble_docs_site.py'
       - 'CMakeLists.txt'
+      - 'pyproject.toml'  # conf.py takes the version in the install commands from it
       - 'CMakePresets.json'
       - 'cmake/**'
       - '.github/workflows/docs-build.yml'

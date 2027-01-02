@@ -27,19 +27,22 @@ in place of `X.Y.Z` in the commands below.
 | --------- | ------------------------------------------------------ | --------------------------- | ---------------------------------------------- |
 | System    | Ubuntu 20.04, Debian 11, RHEL 8, or newer (glibc 2.28) | macOS 14 or newer           | 64-bit; tested on Windows Server 2022 and 2025 |
 | Processor | x86-64 with AVX2                                       | Apple Silicon (M1 or newer) | x86-64 with AVX2                               |
-| Python    | 3.10 or newer                                          | 3.10 or newer               | 3.10 or newer                                  |
+| Python    | 3.10 to 3.14                                           | 3.10 to 3.14                | 3.10 to 3.14                                   |
 
 Most Intel processors since 2013 and AMD processors since 2015 have AVX2. WSL2
-counts as Linux.
+counts as Linux. Newer versions of Python work as soon as the packages that Tycho
+needs support them.
 
 ## Install with uv
 
 We recommend [uv](https://docs.astral.sh/uv/) to manage the environment that you
 use Tycho in. Its documentation shows
 [how to install it](https://docs.astral.sh/uv/getting-started/installation/).
+Afterwards, open a new terminal, so that it finds `uv`.
 
 Then make a folder with an environment and install Tycho into it. The commands
-are the same on Linux, macOS, and Windows:
+are the same on Linux, macOS, and Windows. If a conda environment is active, run
+`conda deactivate` first, because uv would install into that one.
 
 ```bash
 mkdir my-project
@@ -49,9 +52,9 @@ uv pip install tycho-oc==X.Y.Z --find-links https://github.com/GrantHecht/tycho/
 ```
 
 uv downloads Python 3.13 if you do not have it, picks the wheel for your system,
-and takes the other packages, such as NumPy, from PyPI. Always give the version:
-without it, uv could take a package of this name from PyPI, which would not be
-ours.
+and takes the other packages, such as NumPy, from PyPI. On Linux, this downloads
+about 200 MB and takes 620 MB on disk. Always give the version: without it, uv could
+take a package of this name from PyPI, which would not be ours.
 
 To check the installation, start Python with `uv run python` and enter two lines:
 
@@ -60,7 +63,11 @@ import tychopy
 tychopy.software_info()
 ```
 
-This prints the version of Tycho and how it was compiled.
+This prints the version of Tycho and how it was compiled. If Python does not find
+`tychopy`, see [below](#no-module-named-tychopy).
+
+Add other packages in the same way, for example `uv pip install scipy`. In your editor,
+choose the Python in `.venv`.
 
 ## Run a first example
 
@@ -87,7 +94,8 @@ objective   1.80129548e+00
 ```
 
 So the fastest path takes 1.80 s. A window then shows the path; close it to see
-the second plot, the angle of the path over time.
+the second plot, the angle of the path over time. If no window appears, see
+[below](#no-plot-window-appears).
 
 ## Keep Tycho in a project
 
@@ -118,23 +126,34 @@ uv sync
 ```
 
 uv makes the environment and writes the version of every package into `uv.lock`.
-Share both files: with them, `uv sync` gives a colleague the same packages, also
-on another of the three systems.
+Share both files: with them and the same Python version, `uv sync` gives a colleague
+the same packages, also on another of the three systems. Add other packages with
+`uv add scipy`, for example.
 
 ## Install with pip
 
-In a virtual environment:
+You need Python 3.10 to 3.14; `python3 --version` shows yours (Windows:
+`py --version`). In a virtual environment on Linux or macOS:
 
 ```bash
-python3 -m venv .venv            # Windows: py -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-python -m pip install tycho-oc==X.Y.Z --find-links https://github.com/GrantHecht/tycho/releases/expanded_assets/vX.Y.Z
+python3 -m venv .venv
+.venv/bin/python -m pip install tycho-oc==X.Y.Z --find-links https://github.com/GrantHecht/tycho/releases/expanded_assets/vX.Y.Z
 ```
+
+On Windows:
+
+```bat
+py -m venv .venv
+.venv\Scripts\python -m pip install tycho-oc==X.Y.Z --find-links https://github.com/GrantHecht/tycho/releases/expanded_assets/vX.Y.Z
+```
+
+Start your programs with the same Python, for example
+`.venv/bin/python brachistochrone.py`.
 
 In a new conda environment:
 
 ```bash
-conda create -n my-project python=3.13
+conda create -y -n my-project python=3.13
 conda activate my-project
 python -m pip install tycho-oc==X.Y.Z --find-links https://github.com/GrantHecht/tycho/releases/expanded_assets/vX.Y.Z
 ```
@@ -152,19 +171,22 @@ To remove Tycho, delete the folder of the environment, `.venv`, or remove only t
 package:
 
 ```bash
-uv pip uninstall tycho-oc        # in a project: uv remove tycho-oc
+uv pip uninstall tycho-oc
 ```
 
-With pip, it is `python -m pip uninstall tycho-oc`.
+In a project, it is `uv remove tycho-oc`. With pip, it is
+`python -m pip uninstall tycho-oc`, with the Python of the environment.
 
 ## If something goes wrong
 
 ### No matching version is found
 
 uv says `No solution found` and names the reason, for example
-`no wheels with a matching platform tag`. pip says
-`No matching distribution found for tycho-oc`.
+`no wheels with a matching platform tag`, or `404 Not Found` if there is no such
+release. pip says `No matching distribution found for tycho-oc`.
 
+- The version appears twice, in the command as well as in `pyproject.toml`. Both must
+  be the same, and the release must exist.
 - Compare your system, processor, and Python with the [table](#what-you-need).
   There are no wheels for Macs with an Intel processor, for Linux and Windows on
   ARM, and for free-threaded Python.
@@ -173,12 +195,29 @@ uv says `No solution found` and names the reason, for example
 - Look at the [releases page](https://github.com/GrantHecht/tycho/releases) to see
   whether the version has wheels (files ending in `.whl`).
 
+### No module named `tychopy`
+
+`uv run` may use another environment than yours:
+
+- If there is a `pyproject.toml` in a folder above yours, uv uses the environment of
+  that project. Move your folder somewhere else, or write `uv run --no-project python`.
+  Do the latter for the examples in a checkout of Tycho as well, because uv would
+  otherwise compile Tycho.
+- If a conda environment is active, uv uses that one. Run `conda deactivate`.
+
+### No plot window appears
+
+Without a screen, for example over SSH, or with a Python that has no Tk, Matplotlib
+cannot open a window. To get the path as a picture, write `plt.savefig("path.png")` in
+place of the first `plt.show()`. On Ubuntu and Debian,
+`sudo apt install python3-tk` can also help.
+
 ### Python stops with "Illegal instruction"
 
 Your processor does not have AVX2. Python ends at `import tychopy` without a Python
-error. Linux prints `Illegal instruction (core dumped)`; on Windows there may be no
-message at all. In a virtual machine, the processor may have AVX2 while the machine
-is set up not to show it.
+error. Linux prints `Illegal instruction (core dumped)`, but nothing with `uv run`; on
+Windows there may be no message either. In a virtual machine, the processor may have
+AVX2 while the machine is set up not to show it.
 
 On Linux, you can build Tycho from source on that computer instead. On Windows,
 Tycho always needs AVX2.
@@ -202,6 +241,9 @@ conda environment. This shows which file it loads:
 python -c "import tychopy; print(tychopy._tychopy.__file__)"
 ```
 
+If this path is not inside your environment, delete the file and the folder `tychopy`
+beside it.
+
 ### A second OpenMP library
 
 On Linux and Windows, Tycho uses Intel's OpenMP library, from the package
@@ -209,17 +251,19 @@ On Linux and Windows, Tycho uses Intel's OpenMP library, from the package
 `OMP: Error #15`, or hangs when it ends.
 
 This mostly happens in conda environments whose NumPy uses Intel MKL, because they
-have their own copy, `lib/libiomp5.so`. The simplest way out is a new environment for
-Tycho. To add Tycho to such an environment, take the other packages from conda and
-install Tycho without its dependencies:
+have their own copy, `lib/libiomp5.so` (Windows: `Library\bin\libiomp5md.dll`). The
+simplest way out is a new environment for Tycho. To add Tycho to such an environment,
+activate it, take the other packages from conda, and install Tycho without its
+dependencies:
 
 ```bash
-conda install numpy matplotlib seaborn
+conda install -y numpy matplotlib seaborn
 python -m pip install --no-deps tycho-oc==X.Y.Z nanobind-backend spiceypy --find-links https://github.com/GrantHecht/tycho/releases/expanded_assets/vX.Y.Z
 ```
 
-If Python then says `libiomp5.so: cannot open shared object file`, the environment
-has no copy of its own. Run the last command again without `--no-deps`.
+If Python then says `libiomp5.so: cannot open shared object file` (Windows:
+`DLL load failed`), the environment has no copy of its own. Run the last command again
+without `--no-deps`.
 
 ## Build from source
 

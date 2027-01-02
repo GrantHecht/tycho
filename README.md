@@ -33,10 +33,12 @@ Original ASSET development was funded by NASA under Grant No. 80NSSC19K1643.
 
 ## Installation
 
-Each [release](https://github.com/GrantHecht/tycho/releases) after v0.2.1 has compiled
-packages for Linux (x86-64), macOS (Apple Silicon), and Windows (x86-64). Install one
-with [uv](https://docs.astral.sh/uv/), with the version of the release in place of
-`X.Y.Z`:
+Releases after v0.2.1 have compiled packages for Linux (x86-64), macOS (Apple Silicon),
+and Windows (x86-64). If v0.2.1 is still the newest
+[release](https://github.com/GrantHecht/tycho/releases),
+[build Tycho from source](https://granthecht.github.io/tycho/contributing/building.html).
+Otherwise, install the package with [uv](https://docs.astral.sh/uv/) in a new folder,
+with the version of the release in place of `X.Y.Z`:
 
 ```bash
 uv venv --python 3.13
@@ -45,7 +47,7 @@ uv pip install tycho-oc==X.Y.Z --find-links https://github.com/GrantHecht/tycho/
 
 The package is called `tycho-oc`; in Python you `import tychopy`.
 
-- **[Installing Tycho](https://granthecht.github.io/tycho/getting_started/install.html)** — requirements, other ways to install, and help
+- **[Installing Tycho](https://granthecht.github.io/tycho/getting_started/install.html)** — the full guide for the newest release
 - **[Building from Source](https://granthecht.github.io/tycho/contributing/building.html)** — for developers and other systems
 - **[Getting Started](https://granthecht.github.io/tycho/getting_started/)** — first steps after the installation
 

@@ -42,7 +42,8 @@ replaces. Nothing has to be changed by hand at a release:
   Between that commit and the release, the commands on `/dev/` do not work yet.
 - For v0.2.1 and older, which have no wheels, `X.Y.Z` stays and the page says that
   wheels begin with the next release. After that release, the two `{only}` blocks of
-  the page and the comparison with 0.2.1 in `conf.py` can go.
+  the page, the comparison with 0.2.1 in `conf.py`, and the sentence about v0.2.1 in
+  the README can go.
 
 ## Publishing the docs of a release
 
