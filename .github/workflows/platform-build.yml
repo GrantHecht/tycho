@@ -88,6 +88,23 @@ jobs:
           cd "${RUNNER_TEMP}"
           "${py}" -m pytest --import-mode=importlib "${RUNNER_TEMP}/suite" --durations=10
 
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Smoke-test wheel import on Python 3.10
+        run: |
+          set -euo pipefail
+          wheel=$(ls "${RUNNER_TEMP}"/wheels/tychopy-*.whl | head -1)
+          python -m venv "${RUNNER_TEMP}/import-venv-310"
+          py="${RUNNER_TEMP}/import-venv-310/bin/python"
+          "${py}" -m pip install --upgrade pip
+          "${py}" -m pip install numpy
+          "${py}" -m pip install "$wheel"
+          cd "${RUNNER_TEMP}"  # away from ./tychopy of the checkout
+          "${py}" -c "import tychopy, _tychopy; print(_tychopy.__file__)"
+
   windows:
     runs-on: windows-latest
     timeout-minutes: 350
@@ -196,3 +213,23 @@ jobs:
           suite_win="$(cygpath -m "${work}/suite")"
           cd "${work}"
           "${py}" -m pytest --import-mode=importlib "$suite_win" --durations=10
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Smoke-test wheel import on Python 3.10
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(cygpath -u "${RUNNER_TEMP}")"
+          wheel=$(ls "${work}"/wheels/tychopy-*.whl | head -1)
+          wheel_win="$(cygpath -m "$wheel")"
+          python -m venv "$(cygpath -m "${work}/import-venv-310")"
+          py="${work}/import-venv-310/Scripts/python.exe"
+          "${py}" -m pip install --upgrade pip
+          "${py}" -m pip install numpy
+          "${py}" -m pip install "$wheel_win"
+          cd "${work}"  # away from ./tychopy of the checkout
+          "${py}" -c "import tychopy, _tychopy; print(_tychopy.__file__)"

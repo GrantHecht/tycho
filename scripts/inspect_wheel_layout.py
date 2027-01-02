@@ -9,8 +9,10 @@ Assertions:
   ``[tool.scikit-build].wheel.exclude`` in ``pyproject.toml``. These are
   CMake C++ distribution prefixes (for ``find_package(tycho)`` consumers
   via ``cmake --install``) that must not leak into the Python wheel.
-* Positive: exactly one ``_tychopy.cpython-*.so`` at the wheel root
+* Positive: exactly one ``_tychopy.abi3.so`` at the wheel root
   (PEP 561 layout next to the stubs).
+* Positive: no version-specific ``_tychopy.cpython-*.so`` entries.
+* Positive: the wheel file name carries the ``cp310-abi3`` tag.
 
 Exit 0 on success, 1 on any assertion failure. ``::error::`` lines are
 emitted in GitHub Actions workflow-command format for surfacing in PR
@@ -37,7 +39,9 @@ def _load_bad_prefixes() -> tuple[str, ...]:
 
 
 BAD_PREFIXES = _load_bad_prefixes()
-SO_PATTERN = re.compile(r"^_tychopy\.cpython-[^/]+\.so$")
+ABI3_SO_PATTERN = re.compile(r"^_tychopy\.abi3\.so$")
+VERSIONED_SO_PATTERN = re.compile(r"(?:.*/)?_tychopy\.cpython-[^/]+\.so$")
+WHEEL_TAG = "cp310-abi3"
 
 
 def inspect(wheel_path: Path) -> int:
@@ -59,13 +63,26 @@ def inspect(wheel_path: Path) -> int:
                 print(f"  {n}")
             fail = True
 
-    so_matches = [n for n in names if SO_PATTERN.match(n)]
+    versioned = [n for n in names if VERSIONED_SO_PATTERN.match(n)]
+    if versioned:
+        print(
+            "::error::wheel contains version-specific _tychopy.cpython-*.so entries:"
+            f" {versioned}"
+        )
+        fail = True
+
+    so_matches = [n for n in names if ABI3_SO_PATTERN.match(n)]
     if not so_matches:
-        print("::error::wheel missing _tychopy.cpython-*.so at root")
+        print("::error::wheel missing _tychopy.abi3.so at root")
         fail = True
     elif len(so_matches) > 1:
+        print(f"::error::wheel has multiple _tychopy.abi3.so entries: {so_matches}")
+        fail = True
+
+    if f"-{WHEEL_TAG}-" not in wheel_path.name:
         print(
-            f"::error::wheel has multiple _tychopy.cpython-*.so entries: {so_matches}"
+            f"::error::wheel file name does not carry the tag {WHEEL_TAG}: "
+            f"{wheel_path.name}"
         )
         fail = True
 

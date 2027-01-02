@@ -17,10 +17,15 @@ import tomllib
 
 SCRIPT = Path(__file__).parent / "inspect_wheel_layout.py"
 PYPROJECT = Path(__file__).resolve().parent.parent / "pyproject.toml"
+WHEEL_NAME = "tychopy-0.2.1-cp310-abi3-manylinux_2_34_x86_64.whl"
 
 
-def _make_wheel(tmp_path: Path, names: list[str]) -> Path:
-    wheel = tmp_path / "test.whl"
+def _make_wheel(
+    tmp_path: Path,
+    names: list[str],
+    filename: str = WHEEL_NAME,
+) -> Path:
+    wheel = tmp_path / filename
     with zipfile.ZipFile(wheel, "w") as zf:
         for name in names:
             zf.writestr(name, b"")
@@ -39,7 +44,7 @@ def test_clean_wheel_passes(tmp_path: Path) -> None:
     wheel = _make_wheel(
         tmp_path,
         [
-            "_tychopy.cpython-313-x86_64-linux-gnu.so",
+            "_tychopy.abi3.so",
             "_tychopy.pyi",
             "_tychopy/astro.pyi",
             "_tychopy/optimal_control.pyi",
@@ -66,7 +71,7 @@ def test_leak_detected(tmp_path: Path, leak_entry: str, prefix: str) -> None:
     wheel = _make_wheel(
         tmp_path,
         [
-            "_tychopy.cpython-313-x86_64-linux-gnu.so",
+            "_tychopy.abi3.so",
             leak_entry,
         ],
     )
@@ -81,20 +86,42 @@ def test_missing_so_detected(tmp_path: Path) -> None:
     wheel = _make_wheel(tmp_path, ["_tychopy.pyi", "tychopy/__init__.py"])
     result = _run(wheel)
     assert result.returncode == 1
-    assert "::error::wheel missing _tychopy.cpython-*.so at root" in result.stdout
+    assert "::error::wheel missing _tychopy.abi3.so at root" in result.stdout
 
 
 def test_multiple_so_detected(tmp_path: Path) -> None:
+    wheel = _make_wheel(tmp_path, ["_tychopy.abi3.so", "_tychopy.abi3.so"])
+    result = _run(wheel)
+    assert result.returncode == 1
+    assert "::error::wheel has multiple _tychopy.abi3.so entries" in result.stdout
+
+
+def test_versioned_so_rejected(tmp_path: Path) -> None:
     wheel = _make_wheel(
         tmp_path,
         [
+            "_tychopy.abi3.so",
             "_tychopy.cpython-313-x86_64-linux-gnu.so",
-            "_tychopy.cpython-314-x86_64-linux-gnu.so",
+            "tychopy/_tychopy.cpython-314-x86_64-linux-gnu.so",
         ],
     )
     result = _run(wheel)
     assert result.returncode == 1
-    assert "::error::wheel has multiple _tychopy.cpython-*.so entries" in result.stdout
+    assert (
+        "::error::wheel contains version-specific _tychopy.cpython-*.so entries"
+        in result.stdout
+    )
+
+
+def test_wrong_wheel_tag_detected(tmp_path: Path) -> None:
+    wheel = _make_wheel(
+        tmp_path,
+        ["_tychopy.abi3.so"],
+        filename="tychopy-0.2.1-cp313-cp313-manylinux_2_34_x86_64.whl",
+    )
+    result = _run(wheel)
+    assert result.returncode == 1
+    assert "::error::wheel file name does not carry the tag cp310-abi3" in result.stdout
 
 
 def test_combined_failures_reported(tmp_path: Path) -> None:
@@ -105,15 +132,15 @@ def test_combined_failures_reported(tmp_path: Path) -> None:
         "::error::wheel.exclude leak — entries start with 'include/'" in result.stdout
     )
     assert "::error::wheel.exclude leak — entries start with 'lib/'" in result.stdout
-    assert "::error::wheel missing _tychopy.cpython-*.so at root" in result.stdout
+    assert "::error::wheel missing _tychopy.abi3.so at root" in result.stdout
 
 
 def test_so_not_at_root_is_missing(tmp_path: Path) -> None:
     # Extension nested under a subdir does NOT satisfy the PEP-561 root layout.
-    wheel = _make_wheel(tmp_path, ["tychopy/_tychopy.cpython-313-x86_64-linux-gnu.so"])
+    wheel = _make_wheel(tmp_path, ["tychopy/_tychopy.abi3.so"])
     result = _run(wheel)
     assert result.returncode == 1
-    assert "::error::wheel missing _tychopy.cpython-*.so at root" in result.stdout
+    assert "::error::wheel missing _tychopy.abi3.so at root" in result.stdout
 
 
 def test_usage_error_no_args() -> None:
