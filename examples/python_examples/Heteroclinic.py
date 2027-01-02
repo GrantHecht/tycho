@@ -194,8 +194,8 @@ def MakeHeteroclinic(ode, Man1, Man2, L1Orbit, L2Orbit):
     phase2.add_equal_con("Last", PosCon(OrbitTab2), [0, 1, 2, 6])
     phase2.add_state_objective("Last", DVObj(OrbitTab2), [3, 4, 5, 6])
 
-    phase1.add_lower_var_bound("Last", 6, -L2Orbit[-1][6])
-    phase1.add_upper_var_bound("Last", 6, 2 * L2Orbit[-1][6])
+    phase2.add_lower_var_bound("Last", 6, -L2Orbit[-1][6])
+    phase2.add_upper_var_bound("Last", 6, 2 * L2Orbit[-1][6])
 
     ocp = oc.OptimalControlProblem()
     ocp.add_phase(phase1)
