@@ -33,7 +33,7 @@ jobs:
   # ---------------------------------------------------------------------------
   linux:
     runs-on: ubuntu-latest
-    container: quay.io/pypa/manylinux_2_28_x86_64:2027.01.01-2
+    container: quay.io/pypa/manylinux_2_28_x86_64:2027.01.01-2@sha256:8b07e7e2192a5b19e30453e93b3e7298989f8f8170a1b067a4c997d94a721851
     timeout-minutes: 350
     env:
       CC: clang
@@ -174,7 +174,7 @@ jobs:
           if (-not ((& 'C:\Program Files\LLVM\bin\clang-cl.exe' --version | Out-String) -match 'version 22\.1\.7')) { throw 'clang-cl 22.1.7 not installed' }
 
       - name: Set up MSVC developer environment
-        uses: ilammy/msvc-dev-cmd@v1
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756  # v1.13.0
         with:
           arch: x86_64
 
@@ -312,7 +312,7 @@ jobs:
         with:
           name: wheel-linux
           path: dist
-      - uses: conda-incubator/setup-miniconda@v3
+      - uses: conda-incubator/setup-miniconda@fc2d68f6413eb2d87b895e92f8584b5b94a10167  # v3.3.0
         with:
           python-version: '3.12'
           activate-environment: mkl-numpy
