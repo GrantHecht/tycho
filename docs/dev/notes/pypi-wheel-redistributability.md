@@ -32,9 +32,8 @@ a file of a published release.
   of a newer one. GitHub has no runner with macOS 14, so
   `scripts/check_wheel_module.sh` compares the symbols with LLVM's list for the
   libc++ of macOS 14.
-- **Windows:** the module needs `msvcp140.dll` and `msvcp140_atomic_wait.dll` of
-  Microsoft's Visual C++ runtime. Neither Windows nor Python brings them. GitHub's
-  runners have them, so the tests pass there in any case.
+- **Windows:** the wheel brings two files of Microsoft's Visual C++ runtime, see
+  below.
 - **Size:** at most 95 MB per wheel; PyPI takes 100 MB.
 
 ## Licences
@@ -43,6 +42,25 @@ Every wheel contains tycho's licence, all files of `notices/`, and
 `dep/eigen/COPYING.BSD`. The last one is Intel's licence for Eigen's Pardiso
 interface, from which hven's is derived; it must go with every binary.
 `scripts/inspect_wheel_layout.py` checks that they are all there.
+
+## Microsoft's Visual C++ runtime
+
+On Windows, the module needs `msvcp140.dll` and `msvcp140_atomic_wait.dll`. Neither
+Windows nor Python brings them (Python brings the `vcruntime140` files), so the
+wheel has both in `tychopy/.libs`, as scikit-learn does.
+
+- **Source:** the folder of Visual Studio with the files that programs may pass on,
+  `x64\Microsoft.VC*.CRT` below `VCToolsRedistDir`. `wheels.yml` finds it and gives
+  it to CMake as `TYCHO_MSVC_RUNTIME_DIR`. Without this variable, a wheel has
+  neither file, and a build that is not for a wheel ignores it.
+- **Unmodified:** Microsoft's terms demand it, and `wheels.yml` compares the files
+  in the wheel with the originals. So no tool such as `delvewheel` may rename or
+  change them. `notices/microsoft-vc-runtime.txt` names the terms.
+- **Import:** `tychopy/__init__.py` registers the folder. Code that imports
+  `_tychopy` directly must import `tychopy` first.
+- **Test:** GitHub's runners have Microsoft's runtime. The job
+  `test-windows-without-runtime` renames its files in `System32` and then checks that
+  both files are loaded from `tychopy\.libs`.
 
 ## Intel MKL
 

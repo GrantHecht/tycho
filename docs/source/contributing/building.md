@@ -224,6 +224,11 @@ overwrite the file. In such an environment, install the wheel with
 `pip install --no-deps`, `nanobind-backend` in the same way, because it is only
 on PyPI, and the other dependencies with `conda`.
 
+On Windows, the module needs `msvcp140.dll` and `msvcp140_atomic_wait.dll` of
+Microsoft's Visual C++ runtime, which not every machine has. For a wheel that
+brings them, name the folder of Visual Studio that contains them, `x64\Microsoft.VC*.CRT`
+below `%VCToolsRedistDir%`, with `-C cmake.define.TYCHO_MSVC_RUNTIME_DIR=<folder>`.
+
 ## Building the documentation
 
 The docs build is opt-in via the `BUILD_SPHINX_DOCS` CMake option.
