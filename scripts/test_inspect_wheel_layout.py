@@ -24,10 +24,22 @@ def _make_wheel(
     tmp_path: Path,
     names: list[str],
     filename: str = WHEEL_NAME,
+    without: str = "",
 ) -> Path:
+    """A wheel of ``names`` and the stubs and licences of the repository."""
+    root = SCRIPT.parent.parent
+    stubs = root / "tychopy" / "_stubs"
+    licenses = "-".join(filename.split("-")[:2]) + ".dist-info/licenses/"
+    required = [
+        *(p.relative_to(stubs).as_posix() for p in stubs.rglob("*.pyi")),
+        licenses + "LICENSE.txt",
+        licenses + "dep/eigen/COPYING.BSD",
+        *(f"{licenses}notices/{p.name}" for p in (root / "notices").iterdir()),
+    ]
+    assert not without or without in required
     wheel = tmp_path / filename
     with zipfile.ZipFile(wheel, "w") as zf:
-        for name in names:
+        for name in [*names, *(n for n in required if n != without)]:
             zf.writestr(name, b"")
     return wheel
 
@@ -41,16 +53,7 @@ def _run(*args: Path | str) -> subprocess.CompletedProcess[str]:
 
 
 def test_clean_wheel_passes(tmp_path: Path) -> None:
-    wheel = _make_wheel(
-        tmp_path,
-        [
-            "_tychopy.abi3.so",
-            "_tychopy.pyi",
-            "_tychopy/astro.pyi",
-            "_tychopy/optimal_control.pyi",
-            "tychopy/__init__.py",
-        ],
-    )
+    wheel = _make_wheel(tmp_path, ["_tychopy.abi3.so", "tychopy/__init__.py"])
     result = _run(wheel)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "::error::" not in result.stdout
@@ -83,23 +86,32 @@ def test_leak_detected(tmp_path: Path, leak_entry: str, prefix: str) -> None:
 
 
 def test_missing_so_detected(tmp_path: Path) -> None:
-    wheel = _make_wheel(tmp_path, ["_tychopy.pyi", "tychopy/__init__.py"])
+    wheel = _make_wheel(tmp_path, ["tychopy/__init__.py"])
     result = _run(wheel)
     assert result.returncode == 1
-    assert "::error::wheel missing _tychopy.abi3.so at root" in result.stdout
+    assert "::error::wheel is missing _tychopy.abi3.so" in result.stdout
 
 
-def test_multiple_so_detected(tmp_path: Path) -> None:
-    wheel = _make_wheel(tmp_path, ["_tychopy.abi3.so", "_tychopy.abi3.so"])
-    result = _run(wheel)
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "_tychopy.pyi",
+        "_tychopy/solvers.pyi",
+        "tycho_oc-0.2.1.dist-info/licenses/LICENSE.txt",
+        "tycho_oc-0.2.1.dist-info/licenses/dep/eigen/COPYING.BSD",
+        "tycho_oc-0.2.1.dist-info/licenses/notices/intel-mkl-license.txt",
+    ],
+)
+def test_missing_stub_or_license_detected(tmp_path: Path, missing: str) -> None:
+    result = _run(_make_wheel(tmp_path, ["_tychopy.abi3.so"], without=missing))
     assert result.returncode == 1
-    assert "::error::wheel has multiple _tychopy.abi3.so entries" in result.stdout
+    assert f"::error::wheel is missing {missing}\n" in result.stdout
 
 
 def test_windows_module_passes(tmp_path: Path) -> None:
     wheel = _make_wheel(
         tmp_path,
-        ["_tychopy.pyd", "_tychopy.pyi", "tychopy/__init__.py"],
+        ["_tychopy.pyd", "tychopy/__init__.py"],
         filename="tycho_oc-0.2.1-cp310-abi3-win_amd64.whl",
     )
     result = _run(wheel, "--platform-tag", "win_amd64")
@@ -113,30 +125,16 @@ def test_windows_module_passes(tmp_path: Path) -> None:
         "tychopy/.dylibs/libomp.dylib",
         "tychopy/libfoo.so.1.2",
         "tycho_oc.libs/libiomp5md-1a2b3c4d.dll",
-    ],
-)
-def test_bundled_library_detected(tmp_path: Path, library: str) -> None:
-    result = _run(_make_wheel(tmp_path, ["_tychopy.abi3.so", library]))
-    assert result.returncode == 1
-    assert f"::error::wheel contains other compiled libraries: ['{library}']" in (
-        result.stdout
-    )
-
-
-@pytest.mark.parametrize(
-    "module",
-    [
         "_tychopy.cpython-313-x86_64-linux-gnu.so",
         "_tychopy.cp313-win_amd64.pyd",
         "tychopy/_tychopy.cpython-314-x86_64-linux-gnu.so",
     ],
 )
-def test_versioned_module_rejected(tmp_path: Path, module: str) -> None:
-    result = _run(_make_wheel(tmp_path, ["_tychopy.abi3.so", module]))
+def test_other_library_detected(tmp_path: Path, library: str) -> None:
+    result = _run(_make_wheel(tmp_path, ["_tychopy.abi3.so", library]))
     assert result.returncode == 1
-    assert (
-        f"::error::wheel contains version-specific _tychopy entries: ['{module}']"
-        in result.stdout
+    assert f"::error::wheel contains other compiled libraries: ['{library}']" in (
+        result.stdout
     )
 
 
@@ -193,7 +191,7 @@ def test_combined_failures_reported(tmp_path: Path) -> None:
         "::error::wheel.exclude leak — entries start with 'include/'" in result.stdout
     )
     assert "::error::wheel.exclude leak — entries start with 'lib/'" in result.stdout
-    assert "::error::wheel missing _tychopy.abi3.so at root" in result.stdout
+    assert "::error::wheel is missing _tychopy.abi3.so" in result.stdout
 
 
 def test_so_not_at_root_is_missing(tmp_path: Path) -> None:
@@ -201,7 +199,7 @@ def test_so_not_at_root_is_missing(tmp_path: Path) -> None:
     wheel = _make_wheel(tmp_path, ["tychopy/_tychopy.abi3.so"])
     result = _run(wheel)
     assert result.returncode == 1
-    assert "::error::wheel missing _tychopy.abi3.so at root" in result.stdout
+    assert "::error::wheel is missing _tychopy.abi3.so" in result.stdout
 
 
 def test_usage_error_no_args() -> None:
