@@ -406,6 +406,8 @@ if __name__ == "__main__":
     ## auto_scale = "auto" if not specified
     phase4.add_boundary_value("Front", "mass", m0_phase4)
     phase4.add_upper_var_bound("Back", "time", tf_phase4)
+    # Without a lower bound the last stage could gain mass by flying backwards in time.
+    phase4.add_lower_delta_time_bound(100.0)
     # auto_scale=None, will turn it off for this constraint
     phase4.add_lu_norm_bound("Path", "U", 0.5, 1.5, auto_scale=None)
 

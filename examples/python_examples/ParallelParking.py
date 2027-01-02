@@ -616,6 +616,8 @@ def Main():
 
     phase.add_value_lock("StaticParams", [0])  # k is locked to its initial guess
 
+    # The final time is free: keep the solver away from zero and negative times.
+    phase.add_lower_delta_time_bound(5.0)
     phase.add_delta_time_objective(1)
     ipm = solvs.IPM(
         {

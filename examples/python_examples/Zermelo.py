@@ -128,6 +128,10 @@ def navigate(A, B, vM=1, wF=uniformWind):
 
     phase.add_lu_var_bound("Path", 3, -np.pi, np.pi)
 
+    # The final time is free: keep it above zero, but far below the time in still air,
+    # because a tail wind makes the trip shorter.
+    phase.add_lower_delta_time_bound(0.1 * t0)
+
     # 4. Add objective function
     phase.add_delta_time_objective(1.0)
 

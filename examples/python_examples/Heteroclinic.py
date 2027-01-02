@@ -58,6 +58,8 @@ def MakeOrbit(ode, OrbitIG, Jconst, nsegs=100):
     # Enforce planar perpendicular crossing
     phase.add_boundary_value("First", [1, 2, 3, 5, 6], [0, 0, 0, 0, 0])
     phase.add_boundary_value("Last", [1, 3], [0, 0])
+    # The period is free, and an orbit of length zero also meets these conditions.
+    phase.add_lower_delta_time_bound(1.0)
 
     # Specifying Jacobi constant, not amplitude of orbit
     phase.add_equal_con("First", JacobiFunc(ode.mu) - Jconst, range(0, 6))

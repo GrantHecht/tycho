@@ -198,8 +198,12 @@ adds the phase's total time, scaled by `1.0`, to the cost.
 >>> _ = phase.add_boundary_value("Front", range(0, 4), [0.0, 10.0, 0.0, 0.0])
 >>> _ = phase.add_lu_var_bound("Path", 4, -0.1, 2.0)
 >>> _ = phase.add_boundary_value("Back", [0, 1], [10.0, 5.0])
+>>> _ = phase.add_lower_delta_time_bound(0.5)
 >>> _ = phase.add_delta_time_objective(1.0)
 ```
+
+The arrival time is free, so `add_lower_delta_time_bound(0.5)` keeps the solver away
+from zero and negative times. The value only has to be well below the time you expect.
 :::
 :::{tab-item} C++
 ```cpp
@@ -328,6 +332,7 @@ plt.show()
    phase.add_boundary_value("Front", range(0, 4), [0.0, 10.0, 0.0, 0.0])
    phase.add_lu_var_bound("Path", 4, -0.1, 2.0)
    phase.add_boundary_value("Back", [0, 1], [10.0, 5.0])
+   phase.add_lower_delta_time_bound(0.5)
    phase.add_delta_time_objective(1.0)
    ipm = slv.IPM({"common.verbosity": "kSilent"})
    phase.solve(ipm)

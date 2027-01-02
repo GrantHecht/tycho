@@ -125,12 +125,15 @@ integrating to apogee and then to ground contact.
    aphase.add_boundary_value("Front", ["h", "r", "t"], [h0, r0, 0])
    aphase.add_inequal_con("Front", EFunc(), ["v"], ["rad"], [])
    aphase.add_boundary_value("Back", "gamma", 0.0)
+   # A level shot would give an ascent of length zero.
+   aphase.add_lower_delta_time_bound(1.0)
 
    # Descent phase: fall back to the ground, maximizing down range.
    dphase = ode.phase(tmode, DescentIG, nsegs)
    dphase.set_auto_scaling(True)
    dphase.set_units(units)
    dphase.add_boundary_value("Back", "h", 0.0)
+   dphase.add_lower_delta_time_bound(1.0)
    dphase.add_value_objective("Back", "r", -1.0)
 
    ocp = oc.OptimalControlProblem()

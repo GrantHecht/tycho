@@ -63,6 +63,8 @@ values.
    phase.add_boundary_value("Front", range(0, 4), [x0, y0, v0, 0.0])
    phase.add_lu_var_bound("Path", 4, -0.1, 2.00)
    phase.add_boundary_value("Back", [0, 1], [xf, yf])
+   # The final time is free: keep the solver away from zero and negative times.
+   phase.add_lower_delta_time_bound(0.5)
    phase.add_delta_time_objective(1.0)
    ipm = typy.solvers.IPM({"common.verbosity": "kSilent"})
    phase.solve(ipm)
