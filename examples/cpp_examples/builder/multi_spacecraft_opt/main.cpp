@@ -170,6 +170,9 @@ static bool run_multi_spacecraft(const std::vector<std::vector<Eigen::VectorXd>>
 
         phase.add_lu_norm_bound(PhaseRegionFlags::Path, {"u"}, 0.01, 1.0, 1.0);
 
+        // The time of flight is free: keep the solver away from zero and negative times.
+        phase.add_lower_delta_time_bound(1.0);
+
         phase.add_delta_time_objective(1.0);
 
         phases.push_back(std::move(phase));

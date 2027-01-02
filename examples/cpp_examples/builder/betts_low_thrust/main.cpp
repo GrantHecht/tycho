@@ -202,6 +202,9 @@ int main() {
 
     phase.add_lower_var_bound(PhaseRegionFlags::Back, "w", 0.05);
 
+    // The final time is free, and a flight backwards in time would gain weight.
+    phase.add_lower_delta_time_bound(0.1 * tfig);
+
     phase.add_value_objective(PhaseRegionFlags::Back, "w", -1.0);
 
     phase.set_num_partitions(8);

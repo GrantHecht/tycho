@@ -73,6 +73,10 @@ std::vector<Eigen::VectorXd> navigate(tycho::vf::GenericFunction<-1, -1> erased_
     // Control bounds
     phase.add_lu_var_bound(PhaseRegionFlags::Path, 3, -M_PI, M_PI);
 
+    // The final time is free: keep it above zero, but far below the time in still air,
+    // because a tail wind makes the trip shorter.
+    phase.add_lower_delta_time_bound(0.1 * t0, 1.0, ScaleModes::AUTO);
+
     // Minimise travel time
     phase.add_delta_time_objective(1.0, ScaleModes::AUTO);
 

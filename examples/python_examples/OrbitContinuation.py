@@ -111,11 +111,11 @@ def contin(ig, tf, cIdx, dx, lim, fixInit=[0, 1, 2]):
         # Pass to solvePeriodic
         sol = solvePeriodic(g, last, ode, fixInit)
 
-        # Neighbors in a family are close to each other, a jump means we lost the family.
-        # The limit grows with dx, because a larger step moves the orbit further.
+        # Neighbors in these families differ by about 20 dx at most, so a larger jump
+        # means that we lost the family. With a large dx, a loss can go unnoticed.
         jump = max(np.abs(sol[0][0:6] - last[0][0:6]))
         jump = max(jump, abs(sol[-1][6] - last[-1][6]))
-        if jump > 50 * abs(dx):
+        if jump > 25 * abs(dx):
             raise RuntimeError(f"Lost the family at {g[0:6]}: jump of {jump:.3f}")
 
         # Save result

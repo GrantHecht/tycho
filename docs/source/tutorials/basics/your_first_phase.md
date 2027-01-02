@@ -180,7 +180,7 @@ and there is no objective.
 
 ## 4. Boundary values, bounds, and the objective
 
-We pin the problem with three kinds of condition:
+We pin the problem with four kinds of condition:
 
 - **Front boundary** — the bead starts at $x = 0$, $y = 10$, $v = 0$ at time $0$.
   `range(0, 4)` selects the first four input slots $[x, y, v, t]$.
@@ -188,6 +188,7 @@ We pin the problem with three kinds of condition:
   $x$ and $y$; the arrival time is free (that is what we minimize).
 - **Path bound** — keep the control angle $\theta$ (slot 4) in a sane range over
   the whole trajectory.
+- **Shortest time** — the phase must last at least 0.5 seconds.
 
 Finally, the objective: minimize elapsed time. `add_delta_time_objective(1.0)`
 adds the phase's total time, scaled by `1.0`, to the cost.
@@ -201,9 +202,6 @@ adds the phase's total time, scaled by `1.0`, to the cost.
 >>> _ = phase.add_lower_delta_time_bound(0.5)
 >>> _ = phase.add_delta_time_objective(1.0)
 ```
-
-The arrival time is free, so `add_lower_delta_time_bound(0.5)` keeps the solver away
-from zero and negative times. The value only has to be well below the time you expect.
 :::
 :::{tab-item} C++
 ```cpp
@@ -212,10 +210,14 @@ phase.add_boundary_value(PhaseRegionFlags::Front, {"x", "y", "v", "t"},
 phase.add_lu_var_bound(PhaseRegionFlags::Path, "theta", -0.1, 2.0);
 phase.add_boundary_value(PhaseRegionFlags::Back, {"x", "y"},
                          Eigen::Vector2d(10.0, 5.0));
+phase.add_lower_delta_time_bound(0.5);
 phase.add_delta_time_objective(1.0);
 ```
 :::
 ::::
+
+The arrival time is free, so `add_lower_delta_time_bound(0.5)` keeps the solver away
+from zero and negative times. The value only has to be well below the time you expect.
 
 The problem is now fully posed: a fixed start, a fixed end position, a bounded
 control angle, and a minimum-arrival-time objective.
@@ -364,8 +366,9 @@ cleanly converged collocation solution.
   `super().__init__(ode, n_state, n_control)`.
 - `ode.phase(scheme, guess, segments)` transcribes the dynamics onto a
   collocation mesh seeded from an initial guess.
-- `add_boundary_value`, `add_lu_var_bound`, and `add_delta_time_objective` pin
-  the start and end, bound the control, and set the cost.
+- `add_boundary_value`, `add_lu_var_bound`, `add_lower_delta_time_bound`, and
+  `add_delta_time_objective` pin the start and end, bound the control and the
+  arrival time, and set the cost.
 - `phase.solve(ipm)` solves with the `IpmSolver` engine you pass in and returns a
   `SolveResult` (`result.status` is the convergence status); `return_traj()`
   returns the optimized trajectory as a list of state-and-control rows.

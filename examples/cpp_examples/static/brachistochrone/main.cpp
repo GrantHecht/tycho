@@ -71,6 +71,9 @@ int main() {
     back_val << xf, yf;
     phase.add_boundary_value(PhaseRegionFlags::Back, back_idx, back_val, ScaleModes::AUTO);
 
+    // The final time is free: keep the solver away from zero and negative times.
+    phase.add_lower_delta_time_bound(0.5, 1.0, ScaleModes::AUTO);
+
     // Control bounds: theta in [-0.1, 2.0]
     phase.add_lu_var_bound(PhaseRegionFlags::Path, 4, -0.1, 2.0);
 

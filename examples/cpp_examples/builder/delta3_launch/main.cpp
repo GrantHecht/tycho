@@ -257,6 +257,9 @@ int main() {
 
     phase4.add_upper_var_bound(PhaseRegionFlags::Back, "t", tf_phase4);
 
+    // Without a lower bound the last stage could gain mass by flying backwards in time.
+    phase4.add_lower_delta_time_bound(100.0 / Tstar);
+
     auto target_orbit_fn = MakeTargetOrbit(at, et, istart, Ot, Wt);
     phase4.add_equal_con(PhaseRegionFlags::Back, GenericFunction<-1, -1>(target_orbit_fn),
                          {"R", "V"});

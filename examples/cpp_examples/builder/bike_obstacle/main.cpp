@@ -83,6 +83,9 @@ int main() {
                              Eigen::Matrix<double, 5, 1>(x0, y0, psi0, v0, 0.0));
     phase.add_boundary_value(PhaseRegionFlags::Back, {"x", "y"}, Eigen::Vector2d(xf, yf));
 
+    // The final time is free: keep the solver away from zero and negative times.
+    phase.add_lower_delta_time_bound(1.0);
+
     phase.add_lu_var_bound(PhaseRegionFlags::Path, "v", vlbound, vubound);
     phase.add_lu_var_bound(PhaseRegionFlags::Path, "acc", -accbound, accbound);
     phase.add_lu_var_bound(PhaseRegionFlags::Path, "alpha", -alpha_max, alpha_max);

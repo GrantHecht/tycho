@@ -228,6 +228,9 @@ int main() {
 
     phase.add_value_lock(PhaseRegionFlags::StaticParams, Eigen::VectorXi::Constant(1, 0));
 
+    // The final time is free: keep the solver away from zero and negative times.
+    phase.add_lower_delta_time_bound(5.0);
+
     phase.add_delta_time_objective(1.0);
 
     phase.set_num_partitions(8);
@@ -265,7 +268,7 @@ int main() {
 
     // Sensitive to initial guess and solver settings; accept any plausible
     // maneuver time rather than insisting on the paper's 18.426 s value.
-    if (final_time < 5.0 || final_time > 200.0) {
+    if (final_time < 10.0 || final_time > 200.0) {
         std::cerr << "ParallelParking (builder): FAILED — time out of plausible range\n";
         return EXIT_FAILURE;
     }

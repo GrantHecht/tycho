@@ -142,6 +142,9 @@ std::vector<Eigen::VectorXd> make_orbit(const ODE &ode,
     phase.add_boundary_value(PhaseRegionFlags::Back, 1, 0.0);  // y=0
     phase.add_boundary_value(PhaseRegionFlags::Back, 3, 0.0);  // vx=0
 
+    // The period is free, and an orbit of length zero also meets these conditions.
+    phase.add_lower_delta_time_bound(1.0);
+
     // Jacobi constant constraint
     auto jfunc = make_jacobi_func() - Jconst;
     phase.add_equal_con(PhaseRegionFlags::Front, GenericFunction<-1, -1>(jfunc), {"R", "V"});
@@ -322,8 +325,8 @@ std::pair<Trajectory, Trajectory> make_heteroclinic(const ODE &ode, const Trajec
     phase2.add_equal_con(PhaseRegionFlags::Back, make_pos_con(orbit_tab2), pos_t_idx);
     phase2.add_state_objective(PhaseRegionFlags::Back, make_dv_obj(orbit_tab2), vel_t_idx);
 
-    phase1.add_lower_var_bound(PhaseRegionFlags::Back, 6, -l2_period);
-    phase1.add_upper_var_bound(PhaseRegionFlags::Back, 6, 2.0 * l2_period);
+    phase2.add_lower_var_bound(PhaseRegionFlags::Back, 6, -l2_period);
+    phase2.add_upper_var_bound(PhaseRegionFlags::Back, 6, 2.0 * l2_period);
 
     auto ocp = OptimalControlProblem();
     ocp.add_phase(phase1);
@@ -427,6 +430,10 @@ int main() {
 
     std::cout << "\nOptimizing heteroclinic connection...\n";
     auto [traj1, traj2] = make_heteroclinic(ode, traj1_ig, traj2_ig, L1Orbit, L2Orbit);
+    if (traj1.empty() || traj2.empty()) {
+        std::cerr << "  Failed to converge the transfer\n";
+        return 1;
+    }
 
     // ── Verification ───────────────────────────────────────────────────
 
