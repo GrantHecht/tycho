@@ -103,6 +103,9 @@ def MultSpaceCraft(Trajs, IStates, SetPointIG, LTacc=0.01, NSegs=75):
         ## Bound Norm of Control Vector over the whole phase
         phase.add_lu_norm_bound("Path", [7, 8, 9], 0.01, 1.0, 1)
 
+        # The time of flight is free: keep the solver away from zero and negative times.
+        phase.add_lower_delta_time_bound(1.0)
+
         # Add TOF objective
         phase.add_delta_time_objective(1.0)
 

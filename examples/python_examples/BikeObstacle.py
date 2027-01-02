@@ -127,6 +127,8 @@ phase.add_lu_var_bound("Path", 5, -accbound, accbound)
 phase.add_lu_var_bound("Path", 6, -np.pi / 6, np.pi / 6)
 phase.add_inequal_con("Path", ObstacleConstraint(xobs, yobs, obsrad, m), [0, 1])
 phase.add_boundary_value("Back", [0, 1], [xf, yf])
+# The final time is free: keep the solver away from zero and negative times.
+phase.add_lower_delta_time_bound(1.0)
 phase.add_delta_time_objective(1.0)
 # Tycho's tight limit on constraint violations makes this problem slow with the usual
 # starting barrier of 0.1; a smaller one avoids that.

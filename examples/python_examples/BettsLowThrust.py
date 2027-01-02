@@ -541,6 +541,8 @@ if __name__ == "__main__":
     phase.add_inequal_con("Back", IqBCon(), range(0, 6))
     phase.add_lu_var_bound("ODEParams", 0, -50, 0)
     phase.add_lower_var_bound("Back", 6, 0.05)
+    # The final time is free, and a flight backwards in time would gain weight.
+    phase.add_lower_delta_time_bound(0.1 * tfig)
     phase.add_value_objective("Back", 6, -1.0)
     phase.set_num_partitions(8)
     ipm = solvs.IPM(

@@ -58,6 +58,8 @@ def MakeOrbit(ode, OrbitIG, Jconst, nsegs=100):
     # Enforce planar perpendicular crossing
     phase.add_boundary_value("First", [1, 2, 3, 5, 6], [0, 0, 0, 0, 0])
     phase.add_boundary_value("Last", [1, 3], [0, 0])
+    # The period is free, and an orbit of length zero also meets these conditions.
+    phase.add_lower_delta_time_bound(1.0)
 
     # Specifying Jacobi constant, not amplitude of orbit
     phase.add_equal_con("First", JacobiFunc(ode.mu) - Jconst, range(0, 6))
@@ -194,8 +196,8 @@ def MakeHeteroclinic(ode, Man1, Man2, L1Orbit, L2Orbit):
     phase2.add_equal_con("Last", PosCon(OrbitTab2), [0, 1, 2, 6])
     phase2.add_state_objective("Last", DVObj(OrbitTab2), [3, 4, 5, 6])
 
-    phase1.add_lower_var_bound("Last", 6, -L2Orbit[-1][6])
-    phase1.add_upper_var_bound("Last", 6, 2 * L2Orbit[-1][6])
+    phase2.add_lower_var_bound("Last", 6, -L2Orbit[-1][6])
+    phase2.add_upper_var_bound("Last", 6, 2 * L2Orbit[-1][6])
 
     ocp = oc.OptimalControlProblem()
     ocp.add_phase(phase1)
