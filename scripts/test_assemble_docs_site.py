@@ -126,3 +126,11 @@ def test_build_fails_when_a_page_folder_has_the_name_of_a_version(tmp_path):
     result = _run(tmp_path, "build", [_release("v0.2.1")])
     assert result.returncode == 1
     assert "already contains dev" in result.stderr
+
+
+def test_build_leaves_an_existing_output_folder_alone(tmp_path):
+    _pages(tmp_path / "dev", "dev")
+    _pages(tmp_path / "site", "old")
+    result = _run(tmp_path, "build", [])
+    assert result.returncode != 0
+    assert (tmp_path / "site" / "index.html").read_text() == "old"

@@ -26,6 +26,7 @@ import shutil
 import sys
 from pathlib import Path
 
+BASE_URL = "/tycho/"  # path of the site
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 
 
@@ -61,14 +62,10 @@ def check_docs(folder: Path) -> None:
         raise SiteError(f"{folder} has no index.html")
 
 
-def build_site(
-    releases: list[dict], docs: Path, dev: Path, output: Path, base_url: str
-) -> None:
+def build_site(releases: list[dict], docs: Path, dev: Path, output: Path) -> None:
     tags = documented_tags(releases)
     for folder in [dev, *(docs / tag for tag in tags)]:
         check_docs(folder)
-    if output.exists():
-        raise SiteError(f"{output} exists already")
 
     root = docs / tags[0] if tags else dev
     # A page folder of the root version must not be mixed with another version.
@@ -87,13 +84,13 @@ def build_site(
                 {
                     "name": f"{version} (latest)",
                     "version": version,
-                    "url": base_url,
+                    "url": BASE_URL,
                     "preferred": True,
                 }
             )
         else:
-            entries.append({"version": version, "url": f"{base_url}{tag}/"})
-    entries.append({"version": "dev", "url": f"{base_url}dev/"})
+            entries.append({"version": version, "url": f"{BASE_URL}{tag}/"})
+    entries.append({"version": "dev", "url": f"{BASE_URL}dev/"})
     (output / "switcher.json").write_text(
         json.dumps(entries, indent=2) + "\n", encoding="utf-8"
     )
@@ -109,7 +106,6 @@ def main(argv: list[str] | None = None) -> int:
     build.add_argument("--docs", type=Path, required=True)
     build.add_argument("--dev", type=Path, required=True)
     build.add_argument("--output", type=Path, required=True)
-    build.add_argument("--base-url", default="/tycho/", help="path of the site")
     args = parser.parse_args(argv)
 
     try:
@@ -118,7 +114,7 @@ def main(argv: list[str] | None = None) -> int:
             for tag in documented_tags(releases):
                 print(tag)
         else:
-            build_site(releases, args.docs, args.dev, args.output, args.base_url)
+            build_site(releases, args.docs, args.dev, args.output)
     except SiteError as error:
         print(f"::error::{error}", file=sys.stderr)
         return 1

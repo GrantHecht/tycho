@@ -28,7 +28,7 @@ The version of a build is the CMake cache variable `TYCHO_DOCS_VERSION`:
 `dev`, `X.Y.Z`, or empty (the default, for local builds), which leaves out the
 version menu. The menu and the banner on old and dev pages are those of
 `pydata_sphinx_theme`. The addresses contain `/tycho/`; `conf.py`, the
-assembly script (`--base-url`) and this table have to change together if the
+assembly script (`BASE_URL`) and this table have to change together if the
 site moves.
 
 ## Publishing the docs of a release
