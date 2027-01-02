@@ -14,7 +14,8 @@ dependencies = [
     "matplotlib",
     "spiceypy",
     "seaborn",
-    "intel-openmp; sys_platform == 'win32'",
+    "intel-openmp>=2026.2,<2027; sys_platform == 'win32'",
+    "intel-openmp>=2026.2,<2027; sys_platform == 'linux' and platform_machine == 'x86_64'",
 ]
 
 [project.optional-dependencies]

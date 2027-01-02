@@ -30,27 +30,6 @@ else()
         "Expected 'AccelerateSparse' or 'MKL'.")
 endif()
 
-# OpenMP handling (macOS only -- consumers need the libomp runtime to link tycho).
-# On Linux/Windows, MKL_LIBRARIES includes Intel's libiomp5 for OpenMP linkage.
-# We use find_library instead of find_dependency(OpenMP) because AppleClang does
-# not support CMake's standard OpenMP detection.
-set(TYCHO_NEEDS_OPENMP "@TYCHO_NEEDS_OPENMP@")
-if(TYCHO_NEEDS_OPENMP)
-    set(_tycho_libomp_dir "@TYCHO_LIBOMP_DIR@")
-    find_library(_tycho_omp_lib omp
-        PATHS
-            "${_tycho_libomp_dir}/lib"
-            /opt/homebrew/opt/libomp/lib       # Apple Silicon Homebrew
-            /usr/local/opt/libomp/lib          # Intel Mac Homebrew
-    )
-    if(NOT _tycho_omp_lib)
-        message(FATAL_ERROR
-            "tycho: libomp not found. Install via: brew install libomp\n"
-            "  Searched: ${_tycho_libomp_dir}/lib, "
-            "/opt/homebrew/opt/libomp/lib, /usr/local/opt/libomp/lib")
-    endif()
-endif()
-
 # Installed include root, computed via configure_package_config_file's
 # PATH_VARS mechanism rather than hardcoding "include": a consumer that
 # installed tycho with -DCMAKE_INSTALL_INCLUDEDIR=<something else> would
@@ -203,12 +182,6 @@ elseif(TYCHO_SPARSE_SOLVER STREQUAL "AccelerateSparse")
     endif()
     set_property(TARGET tycho::tycho APPEND PROPERTY
         INTERFACE_LINK_LIBRARIES AccelerateSparse::AccelerateSparse)
-endif()
-
-# OpenMP (macOS only — libomp runtime)
-if(TYCHO_NEEDS_OPENMP AND _tycho_omp_lib)
-    set_property(TARGET tycho::tycho APPEND PROPERTY
-        INTERFACE_LINK_LIBRARIES "${_tycho_omp_lib}")
 endif()
 
 # System libraries

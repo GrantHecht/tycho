@@ -179,6 +179,16 @@ machine. For a wheel that runs on other machines, choose a fixed level,
 pip wheel . --no-deps -w dist/ -C cmake.define.TYCHO_SIMD_ARCH=x86-64-v3
 ```
 
+On Linux and Windows, such a wheel builds only if the files
+`notices/intel-mkl-*.txt` belong to the MKL version that is linked; otherwise
+the build names the file to replace.
+
+On Linux and Windows, the wheel needs Intel's OpenMP library, which `pip` and
+`uv` install with the package `intel-openmp`. A conda environment may already
+have this library, for example with a NumPy that uses MKL, and `pip` would
+overwrite the file. In such an environment, install the wheel with
+`pip install --no-deps` and the other dependencies with `conda`.
+
 ## Building the documentation
 
 The docs build is opt-in via the `BUILD_SPHINX_DOCS` CMake option.
