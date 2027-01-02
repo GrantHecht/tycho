@@ -466,10 +466,13 @@ class TestTypeCasters(unittest.TestCase):
 
         idx = []
 
-        class _ClearsIndex(int):
-            def __int__(self):
+        class _ClearsIndex:
+            def __init__(self, value):
+                self.value = value
+
+            def __index__(self):
                 idx.clear()
-                return int.__int__(self)
+                return self.value
 
         idx.extend([_ClearsIndex(0), 1])
         phase = _make_decay_ode().phase("LGL3", plain, 4)
