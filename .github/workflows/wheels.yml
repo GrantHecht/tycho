@@ -203,8 +203,23 @@ jobs:
             mkl-static==2026.2.2 mkl-include==2026.2.2 intel-openmp==2026.2.2
           echo "MKLROOT=$mkl/Library" >> "$GITHUB_ENV"
 
+      # The files that Visual Studio allows to pass on with a program. Those in
+      # System32 may be of another version.
+      - name: Find Microsoft's Visual C++ runtime
+        run: |
+          shopt -s nullglob
+          folders=("$(cygpath -u "${VCToolsRedistDir:?}")"/x64/Microsoft.VC*.CRT)
+          if [ "${#folders[@]}" -ne 1 ]; then
+            echo "::error::expected one folder x64/Microsoft.VC*.CRT in ${VCToolsRedistDir}, found: ${folders[*]}"
+            exit 1
+          fi
+          ls -l "${folders[0]}"
+          echo "MSVC_RUNTIME_DIR=$(cygpath -m "${folders[0]}")" >> "$GITHUB_ENV"
+
       - name: Build wheel
-        run: python -m pip wheel . --no-deps -w dist
+        run: |
+          python -m pip wheel . --no-deps -w dist \
+            -C "cmake.define.TYCHO_MSVC_RUNTIME_DIR=${MSVC_RUNTIME_DIR}"
 
       - name: Upload wheel artifact
         uses: actions/upload-artifact@v4
@@ -219,6 +234,15 @@ jobs:
         run: |
           python scripts/inspect_wheel_layout.py --platform-tag win_amd64 dist/*.whl
           PATH="/c/Program Files/LLVM/bin:$PATH" scripts/check_wheel_module.sh dist/*.whl
+
+      # Microsoft allows passing them on only unmodified.
+      - name: Compare the files of the Visual C++ runtime in the wheel with the originals
+        run: |
+          python -m zipfile -e dist/*.whl "${RUNNER_TEMP}/wheel"
+          sums=$(cd "$MSVC_RUNTIME_DIR" && sha256sum msvcp140.dll msvcp140_atomic_wait.dll)
+          echo "$sums"
+          cd "${RUNNER_TEMP}/wheel/tychopy/.libs"
+          sha256sum -c - <<< "$sums"
 
   # ---------------------------------------------------------------------------
   # Install the wheels as a user does, on runners that have built nothing. On each

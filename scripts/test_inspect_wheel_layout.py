@@ -18,6 +18,12 @@ import tomllib
 SCRIPT = Path(__file__).parent / "inspect_wheel_layout.py"
 PYPROJECT = Path(__file__).resolve().parent.parent / "pyproject.toml"
 WHEEL_NAME = "tycho_oc-0.2.1-cp310-abi3-manylinux_2_28_x86_64.whl"
+WINDOWS_WHEEL_NAME = "tycho_oc-0.2.1-cp310-abi3-win_amd64.whl"
+WINDOWS_LIBRARIES = [
+    "_tychopy.pyd",
+    "tychopy/.libs/msvcp140.dll",
+    "tychopy/.libs/msvcp140_atomic_wait.dll",
+]
 
 
 def _make_wheel(
@@ -108,14 +114,46 @@ def test_missing_stub_or_license_detected(tmp_path: Path, missing: str) -> None:
     assert f"::error::wheel is missing {missing}\n" in result.stdout
 
 
-def test_windows_module_passes(tmp_path: Path) -> None:
+def test_windows_wheel_passes(tmp_path: Path) -> None:
     wheel = _make_wheel(
         tmp_path,
-        ["_tychopy.pyd", "tychopy/__init__.py"],
-        filename="tycho_oc-0.2.1-cp310-abi3-win_amd64.whl",
+        [*WINDOWS_LIBRARIES, "tychopy/__init__.py"],
+        filename=WINDOWS_WHEEL_NAME,
     )
     result = _run(wheel, "--platform-tag", "win_amd64")
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("missing", WINDOWS_LIBRARIES)
+def test_missing_windows_library_detected(tmp_path: Path, missing: str) -> None:
+    names = [n for n in WINDOWS_LIBRARIES if n != missing]
+    result = _run(_make_wheel(tmp_path, names, filename=WINDOWS_WHEEL_NAME))
+    assert result.returncode == 1
+    assert f"::error::wheel is missing {missing}\n" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "library",
+    [
+        "msvcp140.dll",
+        "tychopy/msvcp140.dll",
+        "tycho_oc.libs/msvcp140-1a2b3c4d.dll",
+        "tychopy/.libs/msvcp140_1.dll",
+        "tychopy/.libs/vcruntime140.dll",
+        "tychopy/.libs/concrt140.dll",
+        "tychopy/.libs/VCOMP140.DLL",
+    ],
+)
+def test_other_windows_library_detected(tmp_path: Path, library: str) -> None:
+    wheel = _make_wheel(
+        tmp_path, [*WINDOWS_LIBRARIES, library], filename=WINDOWS_WHEEL_NAME
+    )
+    result = _run(wheel)
+    assert result.returncode == 1
+    assert f"::error::wheel contains other compiled libraries: ['{library}']" in (
+        result.stdout
+    )
+    assert "::error::wheel is missing" not in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -128,6 +166,8 @@ def test_windows_module_passes(tmp_path: Path) -> None:
         "_tychopy.cpython-313-x86_64-linux-gnu.so",
         "_tychopy.cp313-win_amd64.pyd",
         "tychopy/_tychopy.cpython-314-x86_64-linux-gnu.so",
+        "tychopy/.libs/msvcp140.dll",
+        "tychopy/.libs/msvcp140_atomic_wait.dll",
     ],
 )
 def test_other_library_detected(tmp_path: Path, library: str) -> None:

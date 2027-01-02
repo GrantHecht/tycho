@@ -193,6 +193,27 @@ endif()
 # Install rule for scikit-build-core: places _tychopy alongside the tychopy package in the wheel.
 install(TARGETS _tychopy LIBRARY DESTINATION .)
 
+# Windows: the module needs two files of Microsoft's Visual C++ runtime that neither
+# Windows nor Python brings. wheels.yml names the folder of Visual Studio that has
+# them, and tychopy/__init__.py lets Python look into tychopy/.libs. Microsoft allows
+# passing them on only unmodified (notices/microsoft-vc-runtime.txt).
+if(WIN32 AND SKBUILD)
+    set(TYCHO_MSVC_RUNTIME_DIR "" CACHE PATH
+        "Folder with the msvcp140.dll and msvcp140_atomic_wait.dll to put into the wheel (empty: none)")
+    if(TYCHO_MSVC_RUNTIME_DIR)
+        file(TO_CMAKE_PATH "${TYCHO_MSVC_RUNTIME_DIR}" _TYCHOPY_RUNTIME_DIR)
+        foreach(_TYCHOPY_RUNTIME_FILE msvcp140.dll msvcp140_atomic_wait.dll)
+            if(NOT EXISTS "${_TYCHOPY_RUNTIME_DIR}/${_TYCHOPY_RUNTIME_FILE}")
+                message(FATAL_ERROR
+                    "TYCHO_MSVC_RUNTIME_DIR: there is no ${_TYCHOPY_RUNTIME_FILE} in "
+                    "${_TYCHOPY_RUNTIME_DIR}")
+            endif()
+            install(FILES "${_TYCHOPY_RUNTIME_DIR}/${_TYCHOPY_RUNTIME_FILE}"
+                DESTINATION tychopy/.libs)
+        endforeach()
+    endif()
+endif()
+
 # Dev-install shortcut for PYTHON_LOCAL_INSTALL_DIR (e.g. config_and_build.sh):
 # copies _tychopy.so + the pure-Python package + the committed stub snapshot
 # directly to site-packages after every build. Skipped under scikit-build-core
