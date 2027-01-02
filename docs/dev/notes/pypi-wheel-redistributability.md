@@ -9,13 +9,20 @@ files on runners that have built nothing, and attaches them to the GitHub releas
 of a `v*` tag. If the tag has no release yet, it creates a draft. It never replaces
 a file of a published release.
 
+- **Moved tag:** if you move a tag, delete its draft. Until the new run is done, the
+  draft still has the wheels of the old commit.
+- **Interrupted upload:** if an upload to a published release stops halfway, add the
+  missing files by hand. A second run refuses, because the first files are there.
+
 | Wheel | Runs on | Built with |
 |---|---|---|
 | `manylinux_2_28_x86_64` | glibc 2.28: Ubuntu 20.04, Debian 11, RHEL 8 and newer | clang and GCC 14's libstdc++ in the manylinux_2_28 container |
-| `macosx_14_0_arm64` | macOS 14 and newer | Homebrew's LLVM, `MACOSX_DEPLOYMENT_TARGET=14.0` |
+| `macosx_14_0_arm64` | macOS 14 and newer | Homebrew's clang, `MACOSX_DEPLOYMENT_TARGET=14.0` |
 | `win_amd64` | Windows x64 | clang-cl |
 
-- **Processor:** AVX2 (`x86-64-v3`) or Apple M1.
+- **Compiler:** LLVM 22 on all three platforms, on Linux and Windows exactly 22.1.7.
+- **Processor:** AVX2 (`x86-64-v3`) or Apple M1. One Linux test runs on an emulated
+  processor without AVX-512.
 - **Name:** the distribution is `tycho-oc`, so the files begin with `tycho_oc-`.
   The package to import is `tychopy`.
 - **Linux:** the container's GCC links the parts of libstdc++ that RHEL 8 lacks
@@ -25,7 +32,17 @@ a file of a published release.
   of a newer one. GitHub has no runner with macOS 14, so
   `scripts/check_wheel_module.sh` compares the symbols with LLVM's list for the
   libc++ of macOS 14.
+- **Windows:** the module needs `msvcp140.dll` and `msvcp140_atomic_wait.dll` of
+  Microsoft's Visual C++ runtime. Neither Windows nor Python brings them. GitHub's
+  runners have them, so the tests pass there in any case.
 - **Size:** at most 95 MB per wheel; PyPI takes 100 MB.
+
+## Licences
+
+Every wheel contains tycho's licence, all files of `notices/`, and
+`dep/eigen/COPYING.BSD`. The last one is Intel's licence for Eigen's Pardiso
+interface, from which hven's is derived; it must go with every binary.
+`scripts/inspect_wheel_layout.py` checks that they are all there.
 
 ## Intel MKL
 
@@ -34,8 +51,7 @@ wheel passes on Intel's code. An earlier version of this note decided against
 that. MKL's licence allows redistribution without modification if its text and
 MKL's copyright notice go with it (`notices/intel-mkl-license.txt`). The
 third-party programs of MKL are listed in
-`notices/intel-mkl-third-party-programs.txt`. Every wheel contains all
-files of `notices/`.
+`notices/intel-mkl-third-party-programs.txt`.
 
 Both files belong to MKL 2026.2 and are the same in 2026.3; the list of 2026.1
 differs. CI builds the wheels for Linux and Windows with 2026.2; a new MKL version
