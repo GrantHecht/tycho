@@ -11,6 +11,8 @@ a file of a published release.
 
 - **Moved tag:** if you move a tag, delete its draft. Until the new run is done, the
   draft still has the wheels of the old commit.
+- **No macOS machine:** GitHub cancels a job that gets no machine within 15 minutes,
+  and then skips the release job. "Re-run failed jobs" repeats only what is missing.
 - **Interrupted upload:** if an upload to a published release stops halfway, add the
   missing files by hand. A second run refuses, because the first files are there.
 

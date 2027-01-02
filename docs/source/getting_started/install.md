@@ -234,6 +234,9 @@ again:
 uv pip uninstall tychopy tycho-oc
 ```
 
+Without uv, it is `python -m pip uninstall tychopy tycho-oc`, with the Python of the
+environment.
+
 If you have built Tycho from source before, Python may still load that build in a
 conda environment. This shows which file it loads:
 

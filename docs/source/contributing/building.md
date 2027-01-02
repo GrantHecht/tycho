@@ -114,11 +114,16 @@ conda install -n tycho -c conda-forge \
   libstdcxx-devel_linux-64 sysroot_linux-64
 ```
 
-Install system Ninja and ccache:
+Install system Ninja and ccache, on Debian and Ubuntu with
 
 ```bash
-sudo apt install ninja-build ccache    # Debian/Ubuntu
-sudo dnf install ninja-build ccache    # Fedora
+sudo apt install ninja-build ccache
+```
+
+and on Fedora with
+
+```bash
+sudo dnf install ninja-build ccache
 ```
 
 The sparse linear solver on Linux is **Intel oneAPI MKL**. Install
@@ -133,8 +138,10 @@ wget -O- https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCT
 echo "deb [signed-by=/usr/share/keyrings/oneapi-archive-keyring.gpg] https://apt.repos.intel.com/oneapi all main" \
   | sudo tee /etc/apt/sources.list.d/oneAPI.list
 sudo apt update && sudo apt install intel-oneapi-mkl-devel
-source /opt/intel/oneapi/setvars.sh       # add to ~/.bashrc
+source /opt/intel/oneapi/setvars.sh
 ```
+
+Add the last line to `~/.bashrc`, so that every new shell finds MKL.
 
 ```bash
 mkdir build
@@ -254,11 +261,14 @@ pip wheel . --no-deps -w dist -C "cmake.define.TYCHO_MSVC_RUNTIME_DIR=C:\Program
 The docs build is opt-in via the `BUILD_SPHINX_DOCS` CMake option.
 
 ```bash
-pip install -e ".[docs]"                       # Sphinx + theme + extensions (also compiles _tychopy)
+pip install -e ".[docs]"
 cmake --preset <preset-name> -DBUILD_SPHINX_DOCS=ON
 cd build && ninja tycho_docs
-xdg-open docs/html/index.html                  # from build/; or `open` on macOS
+xdg-open docs/html/index.html
 ```
+
+The first command installs Sphinx, the theme, and the extensions, and also compiles
+`_tychopy`. On macOS, the last command is `open docs/html/index.html`.
 
 Because the build backend is scikit-build-core, the editable
 `pip install -e ".[docs]"` also compiles the `_tychopy` extension — it is
