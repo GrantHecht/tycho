@@ -137,6 +137,9 @@ endif()
 
 option(ENABLE_PYTHON_BINDINGS "Build Python bindings (_tychopy nanobind module)"
     ${TYCHO_MASTER_PROJECT})
+option(TYCHO_NANOBIND_SPLIT
+    "Load nanobind's compiled part from the nanobind-backend package (stable ABI, Python 3.10+)"
+    OFF)
 option(BUILD_CPP_EXAMPLES "Build standalone C++ example executables" OFF)
 option(BUILD_CPP_BENCHMARKS "Build C++ benchmarks using Google Benchmark (requires FetchContent)" OFF)
 option(BUILD_CPP_BENCHMARKS_LEGACY "Build legacy hand-rolled benchmark executables" OFF)
@@ -152,6 +155,21 @@ option(BUILD_SPHINX_DOCS
 option(ENABLE_IPOPT
     "Link against an installed Ipopt (found via pkg-config; set CMAKE_PREFIX_PATH or PKG_CONFIG_PATH to a custom install) to enable the alternative NLP solver backend"
     OFF)
+
+if(TYCHO_NANOBIND_SPLIT AND CMAKE_VERSION VERSION_LESS "3.26")
+    message(FATAL_ERROR
+        "TYCHO_NANOBIND_SPLIT requires CMake 3.26 or newer for the "
+        "Development.SABIModule component of find_package(Python). "
+        "Upgrade CMake or configure with -DTYCHO_NANOBIND_SPLIT=OFF.")
+endif()
+
+if(SKBUILD AND NOT "${SKBUILD_SABI_VERSION}" STREQUAL "" AND NOT TYCHO_NANOBIND_SPLIT)
+    message(FATAL_ERROR
+        "scikit-build-core is building a stable-ABI wheel "
+        "(SKBUILD_SABI_VERSION=${SKBUILD_SABI_VERSION}) but TYCHO_NANOBIND_SPLIT "
+        "is OFF. Set TYCHO_NANOBIND_SPLIT=ON, or make wheel.py-api empty as "
+        "well: -C wheel.py-api= on pip's command line, or in pyproject.toml.")
+endif()
 
 if(ENABLE_IPOPT)
     find_package(PkgConfig REQUIRED)
@@ -442,7 +460,11 @@ if(NOT TARGET fmt::fmt-header-only)
 endif()
 
 if(ENABLE_PYTHON_BINDINGS)
-    find_package(Python ${PYVERSION_EXACT} COMPONENTS Interpreter Development REQUIRED)
+    set(_TYCHO_PYTHON_COMPONENTS Interpreter Development)
+    if(TYCHO_NANOBIND_SPLIT)
+        list(APPEND _TYCHO_PYTHON_COMPONENTS Development.SABIModule)
+    endif()
+    find_package(Python ${PYVERSION_EXACT} COMPONENTS ${_TYCHO_PYTHON_COMPONENTS} REQUIRED)
     add_subdirectory(dep/nanobind)
 endif()
 
@@ -496,7 +518,8 @@ if(ENABLE_PYTHON_BINDINGS)
     # remain pure C++ for find_package/FetchContent consumers.
     # nanobind handles Python symbol resolution on all platforms:
     #   - Linux: MODULE libraries resolve CPython symbols at runtime
-    #   - Windows: nanobind-static links Python::Module
+    #   - Windows: nanobind-static links Python::Module; in split mode
+    #     nanobind_add_module links Python::SABIModule
     #   - macOS: -undefined dynamic_lookup (Python symbols bound at load time)
 
 endif()

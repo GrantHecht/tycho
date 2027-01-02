@@ -171,6 +171,31 @@ compiler is on `$CC`/`$CXX` in the active env — the conda toolchain
 installed above provides a binary that imports cleanly under the conda
 env.
 
+By default the wheel is built in nanobind's split mode: one wheel per
+platform serves Python 3.10 and newer. The extension targets the 3.10 stable
+ABI (the file is `_tychopy.abi3.so` on Linux and macOS, `_tychopy.pyd` on
+Windows), carries the `cp310-abi3` wheel tag, and loads nanobind's compiled
+part at import time from the `nanobind-backend` package, which is a runtime
+dependency. Building such a wheel needs an ordinary Python, not a
+free-threaded one. Local CMake builds leave split mode off and link nanobind
+into `_tychopy` for the active Python version only.
+
+If a local build has copied its module into an environment, delete that file
+(`_tychopy.cpython-*.so`, on Windows `_tychopy.cp*.pyd`) before you install a
+wheel there. Python prefers it to the module of the wheel.
+
+To build a linked wheel for one Python version instead, switch split mode
+off and clear the stable ABI tag:
+
+```bash
+pip wheel . --no-deps -w dist/ \
+  -C cmake.define.TYCHO_NANOBIND_SPLIT=OFF -C wheel.py-api=
+```
+
+The wheel is then tagged for the building interpreter (for example
+`cp313-cp313`) and does not load `nanobind-backend`, although `pip` still
+installs that package as a dependency.
+
 By default, the wheel is compiled for the processor of the building
 machine. For a wheel that runs on other machines, choose a fixed level,
 `x86-64-v3` (any x86-64 processor with AVX2) or `apple-m1`:
@@ -187,7 +212,8 @@ On Linux and Windows, the wheel needs Intel's OpenMP library, which `pip` and
 `uv` install with the package `intel-openmp`. A conda environment may already
 have this library, for example with a NumPy that uses MKL, and `pip` would
 overwrite the file. In such an environment, install the wheel with
-`pip install --no-deps` and the other dependencies with `conda`.
+`pip install --no-deps`, `nanobind-backend` in the same way, because it is only
+on PyPI, and the other dependencies with `conda`.
 
 ## Building the documentation
 

@@ -76,8 +76,8 @@ jobs:
           retention-days: 1
 
       # Install a parallel system Python 3.13 for the fresh import/test venvs
-      # below. The wheel is cp313-cp313; ubuntu-latest's default Python is
-      # 3.12, which would refuse the wheel.
+      # below. The wheel carries the cp310-abi3 tag, so it installs on any
+      # Python 3.10 or newer.
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -168,7 +168,7 @@ jobs:
           mkdir -p /tmp/wheel-unpacked
           unzip -q "$wheel" -d /tmp/wheel-unpacked
           shopt -s nullglob
-          sos=(/tmp/wheel-unpacked/_tychopy.cpython-*.so)
+          sos=(/tmp/wheel-unpacked/_tychopy.abi3.so)
           if [ "${#sos[@]}" -ne 1 ]; then
             echo "::error::expected one _tychopy module in wheel, found ${#sos[@]}"
             exit 1
@@ -195,15 +195,20 @@ jobs:
           done
 
   # ---------------------------------------------------------------------------
-  # Install the wheel into a fresh environment with only its PyPI dependencies,
-  # verify the Intel OpenMP runtime comes from inside that environment, and
-  # solve a small optimal control problem.
+  # Install the same wheel into fresh environments with only its PyPI
+  # dependencies on Python 3.10 and 3.14, verify the Intel OpenMP runtime comes
+  # from inside that environment, solve a small optimal control problem, and
+  # run the test suite. The wheel is built with Python 3.13.
   # ---------------------------------------------------------------------------
   import-clean:
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.14']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -212,12 +217,12 @@ jobs:
           path: /tmp/wheels
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
+          python-version: ${{ matrix.python-version }}
       - name: Install wheel into a fresh environment
         run: |
           set -euo pipefail
           wheel=$(ls /tmp/wheels/tychopy-*.whl | head -1)
-          python3.13 -m venv /tmp/clean-venv
+          python${{ matrix.python-version }} -m venv /tmp/clean-venv
           /tmp/clean-venv/bin/python -m pip install --upgrade pip
           /tmp/clean-venv/bin/python -m pip install "$wheel"
       - name: Import wheel and verify loaded libiomp5.so
@@ -249,3 +254,26 @@ jobs:
       - name: Solve a small optimal control problem
         # Fails if the script fails or its solve does.
         run: /tmp/clean-venv/bin/python scripts/run_examples.py --filter Brachistochrone
+      - name: Run pytest suite (against the installed wheel)
+        env:
+          MPLBACKEND: Agg
+          # test_corpus_smoke.py needs tests/corpus/ and scripts/run_corpus.py,
+          # neither of which ships in the wheel; point it back at the real
+          # checkout since the suite itself is copied to /tmp below.
+          TYCHO_REPO_ROOT: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          # Expect exactly one wheel; a zero/multi-wheel build is a bug.
+          shopt -s nullglob
+          wheels=(/tmp/wheels/tychopy-*.whl)
+          [ "${#wheels[@]}" -eq 1 ] || { echo "::error::expected one wheel, found ${#wheels[@]}"; exit 1; }
+          wheel="${wheels[0]}"
+          python${{ matrix.python-version }} -m venv /tmp/test-venv
+          /tmp/test-venv/bin/pip install --upgrade pip
+          /tmp/test-venv/bin/pip install "${wheel}[test]"
+          # Copy the tests (and any in-tree fixtures) out of the checkout, then
+          # run from /tmp so ./tychopy source is not importable.
+          cp -r tychopy/test /tmp/suite
+          cd /tmp
+          /tmp/test-venv/bin/python -m pytest \
+            --import-mode=importlib /tmp/suite --durations=10

@@ -7,8 +7,29 @@ set(_TYCHO_BINDINGS_INCLUDES
     ${CMAKE_CURRENT_SOURCE_DIR}/integrators
 )
 
-# Ensure nanobind-static exists before pch_bindings uses it
-nanobind_build_library(nanobind-static)
+if(TYCHO_NANOBIND_SPLIT)
+    # Split mode loads nanobind's compiled part at import time from the
+    # nanobind-backend package, so the binding targets only need both include trees.
+    add_library(tycho_nanobind INTERFACE)
+    target_include_directories(tycho_nanobind INTERFACE
+        ${Python_INCLUDE_DIRS}
+        ${NB_DIR}/include)
+    if(WIN32)
+        # nanobind_add_module links _tychopy to Python::SABIModule; reuse it here
+        # so the PCH and heavy TUs see its Py_NO_LINK_LIB definition as well.
+        target_link_libraries(tycho_nanobind INTERFACE Python::SABIModule)
+    elseif(NOT APPLE)
+        # nanobind-static passes these on in linked mode; the linker uses them to
+        # drop unused functions.
+        target_compile_options(tycho_nanobind INTERFACE
+            $<${NB_OPT_SIZE}:-ffunction-sections -fdata-sections>)
+    endif()
+    set(_TYCHO_NANOBIND_TARGET tycho_nanobind)
+else()
+    # Ensure nanobind-static exists before pch_bindings uses it
+    nanobind_build_library(nanobind-static)
+    set(_TYCHO_NANOBIND_TARGET nanobind-static)
+endif()
 
 # Separate PCH compiled WITH TYCHO_PYTHON_BINDINGS so that nanobind headers
 # are baked into the precompiled header used by _tychopy and its binding sources.
@@ -27,7 +48,7 @@ target_compile_options(pch_bindings PUBLIC ${BINDING_COMPILE_FLAGS})
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     target_compile_options(pch_bindings PRIVATE -Xclang -fno-pch-timestamp)
 endif()
-target_link_libraries(pch_bindings PRIVATE nanobind-static)
+target_link_libraries(pch_bindings PRIVATE ${_TYCHO_NANOBIND_TARGET})
 # hven publishes HVEN_DEFAULT_IPM_THREADS as a PUBLIC compile definition because
 # its public header ipm_options.h reads it, so a target that compiles hven
 # headers has to LINK hven, not merely receive its include directory. Build-tree
@@ -49,7 +70,7 @@ add_library(_tychopy_heavy OBJECT
     astro/kepler_integrator.cpp
 )
 target_compile_options(_tychopy_heavy PRIVATE ${BINDING_COMPILE_FLAGS})
-target_link_libraries(_tychopy_heavy PRIVATE nanobind-static)
+target_link_libraries(_tychopy_heavy PRIVATE ${_TYCHO_NANOBIND_TARGET})
 target_link_libraries(_tychopy_heavy PRIVATE $<BUILD_INTERFACE:hven::hven>)
 target_compile_definitions(_tychopy_heavy PRIVATE TYCHO_PYTHON_BINDINGS)
 set_target_properties(_tychopy_heavy PROPERTIES DEFINE_SYMBOL "")
@@ -61,7 +82,13 @@ set_property(TARGET _tychopy_heavy PROPERTY JOB_POOL_COMPILE heavy_compile)
 # _tychopy nanobind module — light/medium binding TUs only.
 # Heavy TUs are compiled separately in _tychopy_heavy and linked as object files below.
 #-------------------------------------------------------------------------------
+set(_TYCHOPY_NANOBIND_ARGS)
+if(TYCHO_NANOBIND_SPLIT)
+    set(_TYCHOPY_NANOBIND_ARGS BACKEND_MODULE nanobind_backend)
+endif()
+
 nanobind_add_module(_tychopy
+    ${_TYCHOPY_NANOBIND_ARGS}
     # Utils bindings
     utils_bind.cpp
     bump_allocator_bind.cpp
@@ -104,6 +131,15 @@ nanobind_add_module(_tychopy
     # Integrators bindings
     integrators/rk_coeffs_bind.cpp
 )
+
+if(TYCHO_NANOBIND_SPLIT)
+    # A precompiled header must see exactly the definitions of the files that
+    # use it, down to their spelling (Py_LIMITED_API), so copy the definitions
+    # nanobind_add_module set on _tychopy instead of repeating them.
+    get_target_property(_tychopy_compile_definitions _tychopy COMPILE_DEFINITIONS)
+    target_compile_definitions(pch_bindings PRIVATE ${_tychopy_compile_definitions})
+    target_compile_definitions(_tychopy_heavy PRIVATE ${_tychopy_compile_definitions})
+endif()
 
 target_compile_options(_tychopy PRIVATE ${BINDING_COMPILE_FLAGS})
 set_property(TARGET _tychopy PROPERTY JOB_POOL_COMPILE heavy_compile)
@@ -162,11 +198,27 @@ install(TARGETS _tychopy LIBRARY DESTINATION .)
 # directly to site-packages after every build. Skipped under scikit-build-core
 # (see the SKBUILD guard in the root CMakeLists.txt).
 if(PYTHON_LOCAL_INSTALL_DIR)
+    # The two build modes produce different module file names. Python imports
+    # the version-tagged file before the stable-ABI one, so a stale module of
+    # the other kind would hide the freshly built one.
+    if(TYCHO_NANOBIND_SPLIT)
+        set(_TYCHOPY_OTHER_SUFFIX "${NB_SUFFIX}")
+    else()
+        set(_TYCHOPY_OTHER_SUFFIX "${NB_SUFFIX_S}")
+    endif()
+    if(_TYCHOPY_OTHER_SUFFIX)
+        set(_TYCHOPY_REMOVE_OTHER
+            COMMAND ${CMAKE_COMMAND} -E rm -f
+                    ${PYTHON_LOCAL_INSTALL_DIR}/_tychopy${_TYCHOPY_OTHER_SUFFIX})
+    else()
+        set(_TYCHOPY_REMOVE_OTHER)
+    endif()
     add_custom_command(TARGET _tychopy POST_BUILD
         # Ensure dest exists — `python -m site --user-site` returns a path
         # that may not exist yet on a fresh runner where no `pip install --user`
         # has ever been run; `cmake -E copy ... dest/` requires dest to exist.
         COMMAND ${CMAKE_COMMAND} -E make_directory ${PYTHON_LOCAL_INSTALL_DIR}
+        ${_TYCHOPY_REMOVE_OTHER}
         COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:_tychopy> ${PYTHON_LOCAL_INSTALL_DIR}/
         COMMAND ${CMAKE_COMMAND} -E rm -rf ${PYTHON_LOCAL_INSTALL_DIR}/tychopy
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/tychopy ${PYTHON_LOCAL_INSTALL_DIR}/tychopy
@@ -282,7 +334,7 @@ add_custom_target(tychopy_stubs_snapshot
     VERBATIM)
 
 # Install committed stubs at site-packages ROOT — type-checkers look for
-# _tychopy.pyi next to _tychopy.cpython-*.so, not nested under tychopy/.
+# _tychopy.pyi next to the _tychopy module, not nested under tychopy/.
 install(FILES "${_TYCHOPY_SNAPSHOT_DIR}/_tychopy.pyi"
         DESTINATION ".")
 install(DIRECTORY "${_TYCHOPY_SNAPSHOT_DIR}/_tychopy"

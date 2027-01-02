@@ -417,7 +417,7 @@ This ordering is enforced in `pch_nb.h`:
 
 ### Integer Arguments
 
-nanobind converts integer arguments (`int`, `size_t`, ...) itself. It accepts Python integers (also `bool`) and everything that implements `__index__`, such as NumPy integers and integer arrays without dimensions. Floating-point numbers (including `np.float32`), strings, `Decimal`, `np.bool_` and arrays with one element raise `TypeError`. Our own casters for index lists (`VectorXi`, `VarIndexType`) still convert each element with `int()`, so `[1.7]` becomes index 1.
+nanobind converts integer arguments (`int`, `size_t`, ...) itself. It accepts Python integers (also `bool`) and everything that implements `__index__`, such as NumPy integers and integer arrays without dimensions. Floating-point numbers (including `np.float32`), strings, `Decimal` and arrays with one element raise `TypeError`. So does `np.bool_` from NumPy 2.3 on; older versions still give it `__index__` (deprecated), so it is accepted as 0 or 1. Our own casters for index lists (`VectorXi`, `VarIndexType`) still convert each element with `int()`, so `[1.7]` becomes index 1.
 
 ### Caster Reference
 
@@ -564,13 +564,18 @@ It is **not** defined globally. This ensures that core C++ headers never see nan
 
 ### `_tychopy` Reuses `pch_bindings`
 
-The `_tychopy` target uses `REUSE_FROM pch_bindings` to share the precompiled header:
+The `_tychopy` and `_tychopy_heavy` targets use `REUSE_FROM pch_bindings` to
+share the precompiled header:
 
 ```cmake
 target_precompile_headers(_tychopy REUSE_FROM pch_bindings)
 ```
 
-This means `_tychopy` TUs must use **exactly the same compile flags** as `pch_bindings` to avoid PCH mismatches. Both use `BINDING_COMPILE_FLAGS`.
+This means their TUs must use **exactly the same compile flags** as
+`pch_bindings` to avoid PCH mismatches; all binding targets use
+`BINDING_COMPILE_FLAGS`. In split mode the definitions `nanobind_add_module`
+sets on `_tychopy` (including `Py_LIMITED_API`) are copied to `pch_bindings`
+and `_tychopy_heavy` before Tycho adds `TYCHO_PYTHON_BINDINGS`.
 
 ---
 
@@ -582,7 +587,7 @@ This means `_tychopy` TUs must use **exactly the same compile flags** as `pch_bi
 
 ```
 src/bindings/
-  CMakeLists.txt                  Build rules for pch_bindings + _tychopy
+  CMakeLists.txt                  Build rules for pch_bindings, _tychopy_heavy, and _tychopy
   tycho_module.cpp                NB_MODULE entry point
   function_registry.h             TychoBind<T> primary template, FunctionRegistry struct
   type_casters.h                  Custom nanobind type casters (Eigen, variants)
@@ -646,7 +651,23 @@ The split is driven by compile-time performance: template code must be in header
 
 ### `src/bindings/CMakeLists.txt`
 
-This file defines two targets:
+This file defines the binding targets (`pch_bindings`, `_tychopy_heavy`, and
+`_tychopy`). Two build modes are available:
+
+- **Linked (default, local CMake builds):** `nanobind_build_library(nanobind-static)`
+  provides nanobind's compiled part, and `_tychopy` links it. The module is
+  specific to the active Python version.
+- **Split (`TYCHO_NANOBIND_SPLIT=ON`, set by `pyproject.toml` for pip builds):**
+  the INTERFACE target `tycho_nanobind` supplies Python's and nanobind's
+  include directories, and
+  `nanobind_add_module(_tychopy ... BACKEND_MODULE nanobind_backend ...)`
+  builds a stable-ABI extension that loads nanobind's compiled part from the
+  `nanobind-backend` package at import time.
+
+In split mode `tycho_nanobind` replaces `nanobind-static` on `pch_bindings` and
+`_tychopy_heavy`.
+
+The targets, shown in linked mode:
 
 1. **`pch_bindings`** -- a static library that serves as the PCH donor:
 
@@ -663,15 +684,19 @@ target_compile_options(pch_bindings PUBLIC ${BINDING_COMPILE_FLAGS})
 target_link_libraries(pch_bindings PRIVATE nanobind-static)
 ```
 
-2. **`_tychopy`** -- the nanobind module listing all `.cpp` source files:
+2. **`_tychopy_heavy`** -- an object library with the files that need the most
+   memory to compile. It has the same options and definitions as `_tychopy`, and
+   its objects are linked into the module.
+
+3. **`_tychopy`** -- the nanobind module with all other `.cpp` source files (in
+   split mode the call also passes `BACKEND_MODULE nanobind_backend`):
 
 ```cmake
 nanobind_add_module(_tychopy
-    tycho_module.cpp
     utils_bind.cpp
     bump_allocator_bind.cpp
     vf/tycho_vector_functions.cpp
-    # ... all .cpp files listed explicitly
+    # ... all other .cpp files listed explicitly
 )
 target_compile_options(_tychopy PRIVATE ${BINDING_COMPILE_FLAGS})
 target_compile_definitions(_tychopy PUBLIC TYCHO_PYTHON_BINDINGS)
@@ -707,7 +732,10 @@ The `args_seg_build_part1..5.cpp` and `generic_odes_build_part1..6.cpp` files ex
 
 The build installs two things into the Python site-packages directory:
 
-1. **`_tychopy.cpython-<ver>-darwin.so`** -- the compiled extension module
+1. The compiled extension module: `_tychopy.abi3.so` on Linux and macOS or
+   `_tychopy.pyd` on Windows in split mode, and the version-tagged
+   `_tychopy.cpython-<ver>-<platform>.so` (on Windows
+   `_tychopy.cp<ver>-win_amd64.pyd`) in linked mode.
 2. **`tychopy/`** -- the entire pure-Python package directory (copied fresh each build)
 
 ```cmake
@@ -720,7 +748,7 @@ add_custom_command(TARGET pytychosrc POST_BUILD
 )
 ```
 
-`PYTHON_LOCAL_INSTALL_DIR` is resolved from `python -m site --user-site` or from `Python_SITEARCH` (Windows). The `config_and_build.sh` script sets this automatically from the `tycho` conda environment.
+`PYTHON_LOCAL_INSTALL_DIR` is resolved from `python -m site --user-site` or from `Python_SITEARCH` (Windows). The `config_and_build.sh` script sets this automatically from the `tycho` conda environment. Before copying, the local-install command removes a module of the other build mode from that directory, because Python imports the version-tagged file before the stable-ABI one.
 
 ---
 
@@ -957,7 +985,7 @@ Every file in `src/bindings/` with a one-line description:
 | File | Purpose |
 |---|---|
 | **Top-level** | |
-| `CMakeLists.txt` | Build rules for `pch_bindings` and `_tychopy` targets |
+| `CMakeLists.txt` | Build rules for `pch_bindings`, `_tychopy_heavy`, and `_tychopy` targets |
 | `tycho_module.cpp` | `NB_MODULE(_tychopy, m)` entry point; orchestrates all build functions |
 | `function_registry.h` | `TychoBind<T>` primary template; `FunctionRegistry` struct with submodule refs |
 | `type_casters.h` | Custom type casters: VectorXd, VectorXi, Tensor, VarIndexType, ScaleType, variants |
